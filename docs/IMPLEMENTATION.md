@@ -29,8 +29,14 @@ ggaze has **two complementary test tracks**. Both run under `meson test`.
   `preview-scale`, `logical-size`, and in the GEGL lane `loader/intact`).
   No GTK display needed.
 - GLib `GTest` framework; per-module `a(ss)`/path/EXIF fixtures.
-- **Coverage gate ≥80%** on these modules (gcov/lcov), flipped to *fail* at
-  M10, *warn* before.
+- **Coverage gate ≥80 % per module**, enforced: CI's `coverage` lane builds
+  the full feature set with `-Db_coverage=true`, runs both tracks and then
+  `build-aux/coverage-gate.sh build`, which fails the lane when any plain-C
+  module has under 80 % of its lines run (gcovr, per source file). The gated
+  modules are the "Plain-C modules" list in `AGENTS.md` ("Architecture
+  invariants") — the script reads the names from there, so that list, not the
+  shorter one above, is the scope. Both tracks count towards the number:
+  `clipboard`'s tests need a display. See `AGENTS.md`, "The coverage gate".
 - Each module lands its test file in the same milestone as the module.
 
 ### Integration tests — `tests/test_<flow>.c`
@@ -56,15 +62,27 @@ ggaze has **two complementary test tracks**. Both run under `meson test`.
   "no-grabs". Try GDK_DEBUG=help` to stderr, confirmed on this toolchain. So
   do **not** reach for it to work around the seat-grab problem below: it will
   appear to do something and will do nothing.
-- No coverage gate (they cross module boundaries), but they must be green in CI.
+- No coverage gate of their own (the widget modules they drive are measured
+  but not gated), but they must be green in CI. The lines they reach in the
+  plain-C modules do count towards those modules' gate.
 - Land at the milestone that first makes the flow possible, and grow with it.
 
 #### The X11 backend is the backend CI tests (5w0)
 
-`.woodpecker/ci.yml`'s last step is `xvfb-run -a meson test -C build --suite
-integration` on `fedora:40`, where no Wayland socket exists. Two consequences
-that cost a full investigation to learn, so they are written down here:
+`.woodpecker/ci.yml` runs the track as `xvfb-run -a -s "-screen 0
+1280x1024x24" meson test -C build --suite integration` on `fedora:40`, where
+no Wayland socket exists. Three consequences that each cost an investigation
+to learn, so they are written down here:
 
+- **The Xvfb screen has to be named.** `xvfb-run`'s default screen is the
+  packager's choice: 1280x1024 in the upstream script, **640x480 on
+  fedora:40**. The suites lay out windows up to 1280x800, and on 640x480
+  three of them fail on geometry alone (measured in a fedora:40 container:
+  `settings_ui` reads a 640 px wide window back for the 1000 it asked for,
+  `grid_cancel` gets 4 columns where it needs more than 7, `enhance_flow`'s
+  viewer is 354 px wide beside the panel and the suite bails out on its
+  first subtest) — so a lane without `-s` is red on CI's image and green on a
+  desktop whose `xvfb-run` is the upstream one.
 - **X11 seat grabs are display-global.** An autohide `GtkPopover` (all four of
   ggaze's `e`/`!`/`m`/`a` popups) is a `GdkPopup`, and on X11
   `gdk_x11_surface_present_popup()` takes a `gdk_seat_grab()` for it. Only one
@@ -86,7 +104,8 @@ that cost a full investigation to learn, so they are written down here:
 
   ```sh
   env -u WAYLAND_DISPLAY XDG_RUNTIME_DIR=$(mktemp -d) \
-    xvfb-run -a meson test -C build --suite integration
+    xvfb-run -a -s "-screen 0 1280x1024x24" \
+    meson test -C build --suite integration
   ```
 
   Backends are not equivalent, so a green Wayland run is not evidence about
@@ -138,11 +157,17 @@ that cost a full investigation to learn, so they are written down here:
   outlives (`test_thumbnail`'s queue drain read 23 == 24 once that way).
 - `tests/fixtures/` — curated images per format + a rotated-EXIF JPEG +
   progressive JPEG + RAW+JPEG pair + an injection-hostile filename (`;rm -rf /`).
-- CI runs **both tracks on all three lanes** (`.woodpecker/ci.yml`): each of
-  `minimal`, `gegl` and `asan` runs `meson test -C build --suite unit` and
-  then `xvfb-run -a meson test -C build --suite integration`; the `gegl` lane
-  additionally builds the GEGL-gated suites, and `minimal` also runs the
-  coverage build.
+- CI runs **both tracks on all five lanes** (`.woodpecker/ci.yml`): each of
+  `minimal`, `gegl`, `coverage`, `asan` and `asan-gegl` is one build, runs
+  `meson test -C build --suite unit` and then the integration suite under
+  `xvfb-run -a` on a named 1280x1024 screen. `minimal` and `asan` build with
+  every optional backend disabled; `gegl`, `coverage` and `asan-gegl` force
+  gegl, jxl, avif, heif and jpeg `enabled`, which is where the GEGL-gated
+  suites and the three `loader_{jxl,avif,heif}` suites are compiled and run
+  (HEIC decode needs RPM Fusion's `libheif-freeworld`: Fedora's libheif has
+  no HEVC decoder). `gegl` also builds `jpeg=disabled` a second time for its
+  unit suite; `coverage` ends with the coverage gate; the two `asan` lanes
+  are the sanitizer builds described under "Memory-leak profiling".
 
 ---
 
@@ -162,7 +187,9 @@ One commit. Lays the build/test/convention groundwork before any feature.
 - `meson.build` test infra: GLib `g_test_init`; `-Db_coverage=true` support; a
   `coverage` target; separate `unit`/`integration` suites.
 - CI matrix: `{minimal, gegl}` × `{x86_64}`, ASan/UBSan lane on minimal;
-  coverage upload; gate set to *warn* until M10.
+  a coverage build. (Phase 0's gate only warned; it has been enforced since
+  the `coverage` lane — see "Unit tests" above — and the sanitizers cover
+  the full feature set in `asan-gegl`.)
 - `LICENSE`.
 - **Top-level `README.md` for humans** — project pitch (the elevator
   pitch from PLAN.md), a screenshot placeholder, install/run quick-start
@@ -801,7 +828,8 @@ move/open/quit; minimal build reports "Editing is not available in this build" c
 - AppStream metainfo, app icons (symbolic + full).
 - Fedora RPM spec.
 - `ggaze(1)` man page (stub in M0, finalized here).
-- **Coverage gate → fail** at <80% on plain-C modules.
+- **Coverage gate → fail** at <80% on plain-C modules (in place: the
+  `coverage` CI lane and `build-aux/coverage-gate.sh`).
 - **Quality audit:** `auditing-code-quality` skill (C-adapted:
   c-best-practices + find-code-bugs + solid-principles + beyond-solid-principles),
   triage via `agent-task-management`, fix all HIGH/MEDIUM.
@@ -824,11 +852,33 @@ audit findings resolved; lifecycle integration green.
 - **Fixtures** grow per milestone; one known-good + one known-bad per format.
 - **Dependency risk:** pin libadwaita to a Fedora target; validate each
   `gegl:op` exists at M9 via a `gegl_operations` introspection test.
-- **Memory:** bounded texture LRU from M3; ASan/UBSan lane in CI.
+- **Memory:** bounded texture LRU from M3; two ASan/UBSan lanes in CI — `asan`
+  (every optional backend disabled) and `asan-gegl` (gegl, jxl, avif, heif
+  and jpeg forced on: the GEGL edit code, `loader/intact.c`'s
+  setjmp/longjmp around libjpeg and the decode backends). Both run the unit
+  and the integration track under `ASAN_OPTIONS=detect_leaks=1:abort_on_error=1
+  G_DEBUG=gc-friendly`, i.e. the suite half of the leak pass below on every
+  push. Two things the lanes rely on and must not set themselves:
+  `UBSAN_OPTIONS` (unset, `meson test` supplies `halt_on_error=1`, so
+  undefined behaviour fails its suite rather than only printing) and
+  `LSAN_OPTIONS` (`tests/meson.build` hands the suites the third-party
+  suppressions in `tests/lsan_suppressions.txt` through each test's
+  environment, by absolute path, in CI and locally alike). One leak on
+  fedora:40 no suppression can name — `gegl_init()` loads modules that are
+  unloaded again, four of GEGL's bring libgomp, and an unload that takes
+  libgomp along orphans the 96 bytes its constructor allocated, reported as
+  `calloc <- <unknown module>` — so `asan-gegl` links libgomp into its
+  executables, which keeps it loaded and its memory reachable. At the time
+  of writing both lanes still time out in `loader_pixbuf`: one subtest feeds
+  gdk-pixbuf 2.42's GIF loader 64 MiB of junk, which takes about 40 s in a
+  plain build and had not finished after 15 minutes under ASan
+  (`.woodpecker/ci.yml`, `TEST_TIMEOUT_MULT`).
 - **Memory-leak profiling (mandatory, per feature):** C has no GC, so **after
   every major feature milestone completes** (M1, M2, M3, M7, M8, M9, M10)
   run a dedicated leak-profiling pass before starting the next feature:
-  - Build with `-Db_sanitize=address` and `G_DEBUG=gc-friendly`;
+  - Build with `-Db_sanitize=address,undefined` and `G_DEBUG=gc-friendly`
+    (the commands are in `AGENTS.md`, "Build / test / coverage"; CI's
+    `asan-gegl` lane is the same build with the optional features forced on);
   - Run the full `meson test` suite under ASan (unit **and** integration) and
     assert zero leak reports for the plain-C modules (`navigator`, `loader`,
     `detect`, `thumbnail`, `trash`, `mover`, `opener`, `runner`, `enhancer`,
@@ -839,7 +889,8 @@ audit findings resolved; lifecycle integration green.
     ASan — open a folder, walk, `d`/`u`, mark, `m`, `e`, `!`, `a`, `s`, quit —
     and assert no leak at exit;
   - `valgrind --leak-check=full --error-exitcode=1` on a representative subset
-    where ASan is unavailable (e.g. the gegl lane), as a cross-check;
+    where ASan is unavailable, as a cross-check (the GEGL build is no longer
+    such a place: `asan-gegl` sanitizes it);
   - Any leak found is a **blocker** for progressing to the next milestone — fix
     it, re-run, then move on. Each leak pass is its own tracked task
     (`+leakcheck`) that depends on the feature milestone it follows.

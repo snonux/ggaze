@@ -21,15 +21,23 @@ meson test -C build
 meson test -C build --suite unit
 meson test -C build --suite integration
 
-# coverage (>=80% on plain-C modules; gate warns until M10, then fails)
-meson setup -Db_coverage=true build-cov && ninja -C build-cov
-meson test -C build-cov && ninja -C build-cov coverage
+# coverage gate: every plain-C module needs >=80% of its lines run (see
+# "The coverage gate" below). Needs gcovr and the full feature set.
+meson setup build-cov -Db_coverage=true -Dgegl=enabled -Djxl=enabled \
+  -Davif=enabled -Dheif=enabled -Djpeg=enabled
+ninja -C build-cov
+env -u WAYLAND_DISPLAY XDG_RUNTIME_DIR=$(mktemp -d) \
+  xvfb-run -a -s "-screen 0 1280x1024x24" meson test -C build-cov
+build-aux/coverage-gate.sh build-cov
 
 # run the tree's build without installing (builds build/, points
 # GSETTINGS_SCHEMA_DIR at it; no args = the current directory)
 ./run-ggaze [FILE|FOLDER]
 
-# leak check (run after every major feature — see "Memory" below)
+# leak check (run after every major feature — see "Memory" below); CI's
+# `asan-gegl` lane is this build with every optional feature forced on.
+# tests/meson.build hands each suite that needs them the LSan suppressions
+# (tests/lsan_suppressions.txt), here and in CI: no LSAN_OPTIONS to set.
 meson setup build-asan -Db_sanitize=address,undefined
 ASAN_OPTIONS=detect_leaks=1:abort_on_error=1 G_DEBUG=gc-friendly \
   meson test -C build-asan
@@ -46,25 +54,67 @@ per lane, each under its own `xvfb-run -a`); a developer running two of the
 commands above at once is not. See `tests/meson.build`, "SCOPE OF THE
 GUARANTEE", for the measured instances.
 
+### CI lanes
+
+`.woodpecker/ci.yml` runs five lanes on `fedora:40`, one build each. Every
+lane runs the unit track, then the integration track under `xvfb-run -a`.
+
+| Lane | Features | Extra |
+|------|----------|-------|
+| `minimal` | all optional backends disabled | |
+| `gegl` | gegl, jxl, avif, heif, jpeg all `enabled` | a second `jpeg=disabled` build, unit track only |
+| `coverage` | as `gegl`, `-Db_coverage=true` | `build-aux/coverage-gate.sh build` fails the lane below the gate |
+| `asan` | as `minimal`, `-Db_sanitize=address,undefined` | `ASAN_OPTIONS=detect_leaks=1:abort_on_error=1 G_DEBUG=gc-friendly` |
+| `asan-gegl` | as `gegl`, `-Db_sanitize=address,undefined` | the same environment; libgomp linked in, for a leak in fedora:40's GEGL module loading that LSan cannot attribute (the comment in `ci.yml` has the stack) |
+
+The full-feature lanes install `libjxl-devel`, `libavif-devel` and
+`libheif-devel` from Fedora, and `libheif-freeworld` from RPM Fusion: Fedora's
+own libheif has no HEVC decoder, and without one `test_loader_heif` fails on
+`tests/fixtures/tiny.heic` (it has no skip for that).
+
+Every lane passes `-t` to `meson test` (3 plain, 4 instrumented) for one slow
+subtest of `loader_pixbuf` on fedora:40's gdk-pixbuf 2.42. **Known red:**
+under ASan that subtest does not finish within 15 minutes, so `asan` and
+`asan-gegl` time out in `loader_pixbuf` until it is fixed; the comment on
+`TEST_TIMEOUT_MULT` in `.woodpecker/ci.yml` has the measurements.
+
+### The coverage gate
+
+**Every plain-C module must have at least 80 % of its lines run by the test
+suite; the `coverage` lane fails otherwise.** The modules are the "Plain-C
+modules" list under "Architecture invariants" below —
+`build-aux/coverage-gate.sh` reads the names from that list, so adding a
+module there puts it under the gate, and a listed module the build did not
+compile fails the gate rather than dropping out of it. The measure is gcovr's
+line coverage per source file over one run of **both** tracks on a
+full-feature build: `enhancer` and `intact` exist only with GEGL, and
+`clipboard`'s tests need a display. GTK widget modules and the decode
+backends are measured by the same run but not gated. Gate and target are the
+same number, 80; `coverage-gate.sh build-cov 90` asks for more.
+
 ## Two test tracks (both mandatory)
 
 | Track | Where | What | Gate |
 |-------|------|------|------|
-| unit | `tests/test_<module>.c` | plain-C modules, no display | >=80% line coverage (gcov) |
-| integration | `tests/test_<flow>.c` | cross-module flows, real temp dirs, real GTK on a real display | must be green, no coverage gate |
+| unit | `tests/test_<module>.c` | plain-C modules, no display | must be green; with the integration track, >=80% line coverage of every plain-C module |
+| integration | `tests/test_<flow>.c` | cross-module flows, real temp dirs, real GTK on a real display | must be green; no coverage gate on the widget modules |
 
 Integration tests are **not** offscreen and there is no headless GTK backend
 here: each `main()` returns 77 (meson SKIP) when `gtk_init_check()` fails, and
 on X11 they really do map popover surfaces. CI (`.woodpecker/ci.yml`) runs the
-track as `xvfb-run -a meson test -C build --suite integration` on `fedora:40`,
-so **the X11 backend is the backend CI tests**. On a Wayland desktop
+track as `xvfb-run -a -s "-screen 0 1280x1024x24" meson test -C build --suite
+integration` on `fedora:40`, so **the X11 backend is the backend CI tests**.
+The screen is named because `xvfb-run`'s default differs by packaging —
+fedora:40's is 640x480, on which `settings_ui`, `grid_cancel` and
+`enhance_flow` fail on window geometry alone. On a Wayland desktop
 `xvfb-run` alone does not reproduce that — GDK still finds the Wayland socket,
 and unsetting `WAYLAND_DISPLAY` is not enough because libwayland falls back to
 `$XDG_RUNTIME_DIR/wayland-0`. Reproduce the CI lane with:
 
 ```sh
 env -u WAYLAND_DISPLAY XDG_RUNTIME_DIR=$(mktemp -d) \
-  xvfb-run -a meson test -C build --suite integration
+  xvfb-run -a -s "-screen 0 1280x1024x24" \
+  meson test -C build --suite integration
 ```
 
 **Use that form for day-to-day local runs, not just for reproducing CI.**
@@ -138,7 +188,9 @@ the CI-portable baseline; `./sample-images/` is a local supplement.
 backend off `GGAZE_HAVE_ANY_BACKEND` is 0 and the `#else` branches of the
 loader's `#if GGAZE_HAVE_ANY_BACKEND` blocks are compiled and tested only
 there, so a lane that left `jpeg=auto` would never build them) and must stay
-green; the **gegl** lane forces `gegl=enabled`. Never break the minimal build
+green; the **gegl** lane forces all five `enabled`, so a missing `-devel`
+package fails the configure instead of shrinking the build (see "CI lanes"
+above). Never break the minimal build
 when adding an optional backend — gate code with `GGAZE_HAVE_*` from
 `ggaze-config.h` and toast "Editing is not available in this build
 (compiled without GEGL)" gracefully; the menu and the `?` help leave the
