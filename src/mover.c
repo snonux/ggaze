@@ -72,42 +72,64 @@ _dest_for(GFile *p_ddir, GFile *p_src) {
    return (p_dst);
 }
 
+/* Move p_src into p_ddir under a non-colliding name and add the pair to
+ * p_srcs / p_dsts (the record of the move in progress). FALSE with p_err
+ * set, and nothing added, when the file will not move. */
+static gboolean
+_move_one(GFile *p_ddir, GFile *p_src, GPtrArray *p_srcs, GPtrArray *p_dsts,
+          GError **p_err) {
+   GFile *p_dst = _dest_for(p_ddir, p_src);
+   if (p_dst == NULL) {
+      g_set_error(p_err, G_IO_ERROR, G_IO_ERROR_EXISTS,
+                  "could not find a non-colliding move destination");
+      return (FALSE);
+   }
+   if (!g_file_move(p_src, p_dst, G_FILE_COPY_NOFOLLOW_SYMLINKS, NULL, NULL,
+                    NULL, p_err)) {
+      g_object_unref(p_dst);
+      return (FALSE);
+   }
+   g_ptr_array_add(p_srcs, g_object_ref(p_src));
+   g_ptr_array_add(p_dsts, p_dst); /* take ownership */
+   return (TRUE);
+}
+
 gboolean
 mover_move(Mover *p_m, GList *p_files, const SettingsPair *p_dest,
            GError **p_err) {
    g_return_val_if_fail(p_m != NULL, FALSE);
    g_return_val_if_fail(p_dest != NULL, FALSE);
-   /* Per call, and reset before anything can fail: a move that never gets
-    * as far as its destination folder keeps the PREVIOUS move's undo
-    * record (below), which must not be read as this call's count. */
+   /* Per call, and reset before anything can fail: a move that moves
+    * nothing keeps the PREVIOUS move's undo record (below), which must not
+    * be read as this call's count. */
    p_m->u_moved  = 0;
    GFile *p_ddir = g_file_new_for_path(p_dest->c_value);
    if (!pathutil_ensure_dir(p_ddir, p_err)) {
       g_object_unref(p_ddir);
       return (FALSE);
    }
-   g_ptr_array_set_size(p_m->p_last_src, 0);
-   g_ptr_array_set_size(p_m->p_last_dst, 0);
-
-   gboolean b_ok = TRUE;
+   /* This call's pairs are collected apart and replace the undo record
+    * only once a file has really moved. The record used to be cleared
+    * right here, so a move that then moved nothing (a read-only
+    * destination, a file that was gone) threw away the undo of the move
+    * before it: `u` said "Nothing to undo" with that move's files still
+    * in their destination. */
+   GPtrArray *p_srcs = g_ptr_array_new_with_free_func(g_object_unref);
+   GPtrArray *p_dsts = g_ptr_array_new_with_free_func(g_object_unref);
+   gboolean   b_ok   = TRUE;
    for (GList *p_it = p_files; b_ok && p_it != NULL; p_it = p_it->next) {
-      GFile *p_src = G_FILE(p_it->data);
-      GFile *p_dst = _dest_for(p_ddir, p_src);
-      if (p_dst == NULL) {
-         g_set_error(p_err, G_IO_ERROR, G_IO_ERROR_EXISTS,
-                     "could not find a non-colliding move destination");
-         b_ok = FALSE;
-      } else if (!g_file_move(p_src, p_dst, G_FILE_COPY_NOFOLLOW_SYMLINKS, NULL,
-                              NULL, NULL, p_err)) {
-         g_object_unref(p_dst);
-         b_ok = FALSE;
-      } else {
-         g_ptr_array_add(p_m->p_last_src, g_object_ref(p_src));
-         g_ptr_array_add(p_m->p_last_dst, p_dst);
-         p_m->u_moved++;
-      }
+      b_ok = _move_one(p_ddir, G_FILE(p_it->data), p_srcs, p_dsts, p_err);
    }
    g_object_unref(p_ddir);
+   p_m->u_moved = p_srcs->len;
+   if (p_m->u_moved > 0) {
+      g_ptr_array_unref(p_m->p_last_src);
+      g_ptr_array_unref(p_m->p_last_dst);
+      p_m->p_last_src = g_steal_pointer(&p_srcs);
+      p_m->p_last_dst = g_steal_pointer(&p_dsts);
+   }
+   g_clear_pointer(&p_srcs, g_ptr_array_unref);
+   g_clear_pointer(&p_dsts, g_ptr_array_unref);
    return (b_ok);
 }
 
@@ -117,28 +139,49 @@ mover_get_moved_count(Mover *p_m) {
    return (p_m->u_moved);
 }
 
+/* Move p_dst back to its original path p_src. A failure names the file
+ * ("c.jpg: Target file exists"): GIO's own text for a taken name does not,
+ * and the caller reports one error for the whole set. */
+static gboolean
+_move_back(GFile *p_dst, GFile *p_src, GError **p_err) {
+   if (g_file_move(p_dst, p_src, G_FILE_COPY_NOFOLLOW_SYMLINKS, NULL, NULL,
+                   NULL, p_err)) {
+      return (TRUE);
+   }
+   char *c_name = g_file_get_basename(p_src);
+   g_prefix_error(p_err, "%s: ", c_name);
+   g_free(c_name);
+   return (FALSE);
+}
+
 gboolean
-mover_undo_last(Mover *p_m, GError **p_err) {
+mover_undo_last(Mover *p_m, guint *p_undone, guint *p_failed, GError **p_err) {
    g_return_val_if_fail(p_m != NULL, FALSE);
-   if (p_m->p_last_dst->len == 0) {
-      return (FALSE);
-   }
-   /* Restore from the end and drop each pair as soon as it is back, so a
-    * failure part-way leaves only the still-moved files recorded: the next
-    * undo then retries exactly those instead of failing forever on a file
-    * that was already restored. */
-   while (p_m->p_last_dst->len > 0) {
-      guint  u_i   = p_m->p_last_dst->len - 1;
-      GFile *p_dst = g_ptr_array_index(p_m->p_last_dst, u_i);
-      GFile *p_src = g_ptr_array_index(p_m->p_last_src, u_i);
-      if (!g_file_move(p_dst, p_src, G_FILE_COPY_NOFOLLOW_SYMLINKS, NULL, NULL,
-                       NULL, p_err)) {
-         return (FALSE);
+   guint u_back = 0;
+   guint u_fail = 0;
+   /* From the end, and EVERY pair is tried: returning at the first file
+    * that would not go back left the ones moved before it in the
+    * destination on every press of `u`. A pair is dropped as soon as it is
+    * back, so only the still-moved files stay recorded and the next undo
+    * retries exactly those, never a file that was already restored. */
+   for (guint u_i = p_m->p_last_dst->len; u_i >= 1; u_i--) {
+      GFile *p_dst = g_ptr_array_index(p_m->p_last_dst, u_i - 1);
+      GFile *p_src = g_ptr_array_index(p_m->p_last_src, u_i - 1);
+      if (_move_back(p_dst, p_src, (u_fail == 0) ? p_err : NULL)) {
+         g_ptr_array_remove_index(p_m->p_last_dst, u_i - 1);
+         g_ptr_array_remove_index(p_m->p_last_src, u_i - 1);
+         u_back++;
+      } else {
+         u_fail++;
       }
-      g_ptr_array_remove_index(p_m->p_last_dst, u_i);
-      g_ptr_array_remove_index(p_m->p_last_src, u_i);
    }
-   return (TRUE);
+   if (p_undone != NULL) {
+      *p_undone = u_back;
+   }
+   if (p_failed != NULL) {
+      *p_failed = u_fail;
+   }
+   return (u_back > 0 && u_fail == 0);
 }
 
 gboolean

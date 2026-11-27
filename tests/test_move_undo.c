@@ -11,7 +11,8 @@
  * the last move happened most recently (docs/ui-and-interactions.md
  * "Selection & moving"), that folder switches reset BOTH engines' undo
  * state so a stale record from a folder no longer open can never be
- * (re)undone, and negative cases (nothing to undo, every target colliding,
+ * (re)undone, that repeated `u` walks back through every `d` and names the
+ * restored file, and negative cases (nothing to undo, every target colliding,
  * a destination that is really a regular file). Uses the memory GSettings
  * backend + build-tree schema (set in the meson env); display-gated,
  * skipped without a display.
@@ -23,6 +24,7 @@
 #include "gridview.h"
 #include "gtk_helpers.h"
 #include "settings.h"
+#include "wait_until.h"
 #include "window.h"
 
 #include <gdk/gdk.h>
@@ -524,6 +526,74 @@ test_undo_nothing_to_undo(void) {
    reset_destinations();
 }
 
+/* What a status wait looks for: c_part in p_win's status line. */
+typedef struct {
+   GgazeWindow *p_win;
+   const char  *c_part;
+} StatusWait;
+
+static gboolean
+status_has(gpointer p_data) {
+   StatusWait *p_w   = (StatusWait *)p_data;
+   GtkWidget  *p_lbl = ggaze_window_get_info_label(p_w->p_win);
+   const char *c_txt = gtk_label_get_text(GTK_LABEL(p_lbl));
+   return (gtk_widget_get_visible(p_lbl) &&
+           g_strstr_len(c_txt, -1, p_w->c_part) != NULL);
+}
+
+/* TRUE once the status line reads c_part (the background `d` reports from
+ * the main loop when its file has left the disk and its cell is dimmed). */
+static gboolean
+wait_status(GgazeWindow *p_win, const char *c_part) {
+   StatusWait t_w = {p_win, c_part};
+   return (ggtest_wait_until(status_has, &t_w, 10 * G_USEC_PER_SEC));
+}
+
+/* ho4, through the window's own actions: `d d d` -- the documented culling
+ * rhythm, each with its "u to undo" toast -- then `u u u`. Only the last
+ * `d` could be undone ("Restored from Trash", then "Nothing to undo" twice,
+ * two pictures left in a dot-folder the grid never lists). Every `u` walks
+ * one trash back and names the file. */
+static void
+test_repeated_undo_restores_every_trash(void) {
+   reset_destinations();
+   GFile       *p_plain = NULL;
+   char        *c_dir   = setup_dir_with_three(&p_plain);
+   GgazeWindow *p_win   = new_window();
+   ggaze_window_open(p_win, p_plain);
+   drain_main(200);
+
+   fire(p_win, "win.trash");
+   g_assert_true(wait_status(p_win, "Trashed plain.jpg"));
+   fire(p_win, "win.trash");
+   g_assert_true(wait_status(p_win, "Trashed rot6.jpg"));
+   fire(p_win, "win.trash");
+   g_assert_true(wait_status(p_win, "Trashed small.png"));
+   g_assert_false(path_exists(c_dir, "plain.jpg"));
+   g_assert_false(path_exists(c_dir, "rot6.jpg"));
+   g_assert_false(path_exists(c_dir, "small.png"));
+
+   fire(p_win, "win.undo");
+   g_assert_true(wait_status(p_win, "Restored small.png from Trash"));
+   g_assert_true(path_exists(c_dir, "small.png"));
+   g_assert_false(path_exists(c_dir, "rot6.jpg"));
+   fire(p_win, "win.undo");
+   g_assert_true(wait_status(p_win, "Restored rot6.jpg from Trash"));
+   g_assert_true(path_exists(c_dir, "rot6.jpg"));
+   g_assert_false(path_exists(c_dir, "plain.jpg"));
+   fire(p_win, "win.undo");
+   g_assert_true(wait_status(p_win, "Restored plain.jpg from Trash"));
+   g_assert_true(path_exists(c_dir, "plain.jpg"));
+   fire(p_win, "win.undo");
+   g_assert_true(wait_status(p_win, "Nothing to undo"));
+
+   g_object_unref(p_plain);
+   gtk_window_destroy(GTK_WINDOW(p_win));
+   drain_main(300);
+   cleanup_temp_dir(c_dir);
+   reset_destinations();
+}
+
 /* All marked targets collide with a pre-existing file at the destination:
  * every one of them must land collision-suffixed, not just the first. */
 static void
@@ -713,6 +783,8 @@ main(int i_argc, char **c_argv) {
    g_test_add_func("/move/undo_folder_switch_does_not_undo_stale_move",
                    test_undo_folder_switch_does_not_undo_stale_move);
    g_test_add_func("/move/undo_nothing_to_undo", test_undo_nothing_to_undo);
+   g_test_add_func("/move/repeated_undo_restores_every_trash",
+                   test_repeated_undo_restores_every_trash);
    g_test_add_func("/move/all_targets_collide", test_move_all_targets_collide);
    g_test_add_func("/move/destination_not_a_directory",
                    test_move_destination_not_a_directory);

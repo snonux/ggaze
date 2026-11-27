@@ -60,9 +60,9 @@ Keyboard first: every action has a vi-style key and a traditional one
 | `0` / `Ctrl+0`     | zoom fit ↔ 100% (large) · reset thumbnail size (grid) |
 | `i`               | toggle info overlay (EXIF + colour space + RGB/luminance histogram) |
 | `v` / `V` / `Ctrl+a` | mark / range-mark / mark all |
-| `d` / `Delete`     | trash the marked images (else the current one) to `.Trash`, then next; `u` restores the whole batch |
+| `d` / `Delete`     | trash the marked images (else the current one) to `.Trash`, then next; `u` restores the whole batch, another `u` the `d` before it |
 | `D` / `Shift+Delete` | delete permanently |
-| `u` / `Ctrl+z`     | undo last `d` or `m` — with the edit panel open, undo the last **edit step** instead |
+| `u` / `Ctrl+z`     | undo the last `d` or `m`; again to walk back through earlier `d`s (the status line names what came back) — with the edit panel open, undo the last **edit step** instead |
 | `U` / `Ctrl+Shift+Z` | redo the edit step undone last (edit panel open) |
 | `E`               | empty this folder's `.Trash` (asks first) |
 | `m`               | move marks → destination popup (`1`, `2`, …) |

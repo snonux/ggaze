@@ -116,6 +116,11 @@ locked in decision #37.
 ## P. Undo depth
 - One level: `u` undoes the last `d` or `m`.
 - **Lean:** one level; no stack.
+- **Decision (ho4, 2026-11-27):** trash undo is a bounded stack (64 `d`
+  batches per folder session), walked back one batch per `u` — every trash
+  toast says "u to undo", and after `d d d` only the last file could be
+  brought back. Move undo stays one level. See
+  `docs/ui-and-interactions.md` "Undo".
 
 ## Q. Marks vs re-sort / view switch / trash
 - Marks are path-based and held by the navigator: a re-sort reflows but keeps

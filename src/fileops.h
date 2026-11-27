@@ -63,7 +63,7 @@ gboolean fileops_files_include_current(FileOps *p_fo, GList *p_files);
  * again. A `d` target that is no longer in the folder is refused at once
  * ("Nothing trashed — the file is gone"). The trash takes the whole
  * captured set (the marks, else the current file) as ONE undo batch: `u`
- * brings all of it back. */
+ * brings all of it back, and the `u` after that the batch before it. */
 void fileops_trash_async(FileOps *p_fo, GList *p_files);
 void fileops_delete_files_async(FileOps *p_fo, GList *p_files);
 
@@ -81,8 +81,20 @@ void fileops_flush(FileOps *p_fo);
  * a move. TRUE iff the mover reported overall success. */
 gboolean fileops_move(FileOps *p_fo, guint u_dest_idx, GList *p_files);
 
-/* `u`: undo the most recent of trash / move (unified), reporting the
- * outcome, including "Nothing to undo". */
+/* `u`: undo ONE step, the most recent across trash and move (unified), and
+ * say what came back: "Restored IMG_0003.jpg from Trash", "Restored 5 images
+ * from Trash", "Move undone". Repeated calls walk back: every `d` batch
+ * still on the Trash's undo stack (trash.h), and the one move the mover
+ * holds, in the order they happened. With nothing left it says "Nothing to
+ * undo" -- or, when .Trash still holds files `u` cannot reach (binned before
+ * the folder was opened, or older than the stack is deep), "Nothing more to
+ * undo — N earlier files are still in .Trash".
+ *
+ * Every file of a step that will go back goes back; when some will not, the
+ * status says both and names the first ("Restored 2 images from Trash, 1
+ * failed: c.jpg: ...", "Undo failed: c.jpg: ..."). They stay undoable, but
+ * step aside: the next `u` goes on with the earlier steps and the other
+ * engine, and comes back to them last. */
 void fileops_undo(FileOps *p_fo);
 
 G_END_DECLS
