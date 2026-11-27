@@ -239,6 +239,16 @@ decodes the whole file through GEGL for its source — once per image.
   cancel never stopped it, it only got a written file reported as failed.
   With two exports in flight the save asked for last decides what "saved"
   means, whichever lands last.
+- **A running export is shown, and is finished (2o4).** For as long as an
+  export runs — seconds on a camera file — the panel's state line reads
+  *"Saving IMG_0001-enhanced.jpg…"* (in place of *Unsaved edits* / *No
+  edits yet*, whatever the edit has become meanwhile). An export is never
+  cancelled, and it **holds the application** (`g_application_hold`) until
+  it has landed: quitting over it — the prompt's Discard, or `q` after the
+  preset was toggled off — closes the window at once, and the process ends
+  when the file is written (it used to end with `main()`, exit status 0,
+  and no file). A SIGTERM or a session logout still kills it; the temp
+  file of zn4 is then what is left, never a partial `-enhanced` file.
 - **An export belongs to the image it was made from (1o4).** One that
   lands after the user moved on is reported (*Saved IMG_0001-enhanced.jpg*)
   but is not the saved state of the image now on screen: the same preset

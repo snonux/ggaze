@@ -428,9 +428,16 @@ const gdouble *enhance_ctrl_get_strengths(EnhanceCtrl *p_ctrl);
  * a non-colliding <stem>-enhanced[-<n>].<ext>, in a worker (the full decode
  * + chain + encode takes seconds and used to freeze the UI). On success the
  * preview counts as saved (no longer dirty) unless the mask changed while
- * the export ran. Reports status itself; fn_done (may be NULL) is called on
- * the main thread with the outcome. Called with nothing to save it reports
- * and completes with FALSE at once. */
+ * the export ran -- or the image did (1o4: an export says nothing about
+ * another file's edit). Reports status itself; fn_done (may be NULL) is
+ * called on the main thread with the outcome. Called with nothing to save
+ * it reports and completes with FALSE at once.
+ *
+ * An export, once started, is finished: a second save while it runs gets
+ * the next file name and both are written (0o4), and neither that nor a
+ * dispose cancels it -- it holds the default GApplication (when there is
+ * one) until it has landed, so quitting over it does not lose the file,
+ * and the panel's state line reads "Saving <name>…" meanwhile (2o4). */
 void enhance_ctrl_save_async(EnhanceCtrl *p_ctrl, EnhanceSaveDoneFn fn_done,
                              gpointer p_done_data);
 /* TRUE iff there is actually an enhance preview to export right now (a

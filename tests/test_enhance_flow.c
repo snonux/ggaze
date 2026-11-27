@@ -1563,6 +1563,104 @@ test_export_landing_after_navigation_is_not_the_new_files(void) {
    fixture_teardown(&fx);
 }
 
+/* 2o4: while an export runs the panel's state line says so. It used to
+ * keep reading "Unsaved edits · original kept" for the seconds a real
+ * export takes -- nothing showed that `s` had been heard -- which is how a
+ * `q` came to be pressed over a running export. With the edit reverted
+ * meanwhile the line still names the save in flight; when it lands the
+ * line is back to the state. */
+static void
+test_state_line_says_saving_while_an_export_runs(void) {
+   DirtyFixture fx = {0};
+   fixture_open(&fx, "ggaze-enhance-saving-XXXXXX");
+   HoldFirst t_hold = {0, 0};
+   fire(fx.p_win, "win.enhance"); /* the panel, with its state line */
+   wait_for_settled(fx.p_win);
+   GtkWidget *p_panel = find_panel(fx.p_win);
+   g_assert_nonnull(find_label_prefix(p_panel, "Unsaved edits"));
+   g_assert_null(find_label_prefix(p_panel, "Saving "));
+   enhancer_test_set_load_hook(hold_first_load, &t_hold);
+   fire(fx.p_win, "win.enhance-save"); /* held in its decode */
+   g_assert_nonnull(find_label_prefix(p_panel, "Saving plain-enhanced.jpg"));
+   g_assert_null(find_label_prefix(p_panel, "Unsaved edits"));
+   fire(fx.p_win, "win.edit-revert"); /* x: no edit left, the save goes on */
+   ggtest_drain_main(100);
+   g_assert_nonnull(find_label_prefix(p_panel, "Saving plain-enhanced.jpg"));
+   g_atomic_int_set(&t_hold.i_release, 1);
+   wait_for_status_prefix(fx.p_win, "Saved plain-enhanced.jpg");
+   enhancer_test_set_load_hook(NULL, NULL);
+   g_assert_null(find_label_prefix(p_panel, "Saving "));
+   g_assert_nonnull(find_label_prefix(p_panel, "No edits yet"));
+   g_assert_true(file_exists_in(fx.c_dir, "plain-enhanced.jpg"));
+   wait_for_settled(fx.p_win);
+   fixture_teardown(&fx);
+}
+
+/* The scenario of the subtest below, run from the application's
+ * "activate": a dirty window, `s` (the export held in its decode), the
+ * window closed over it, the hold released a moment later. */
+typedef struct {
+   HoldFirst t_hold;
+   char     *c_out; /* the export's path, owned */
+} QuitUnderExport;
+
+static gboolean
+release_the_export(gpointer p_data) {
+   g_atomic_int_set(&((QuitUnderExport *)p_data)->t_hold.i_release, 1);
+   return (G_SOURCE_REMOVE);
+}
+
+static void
+quit_under_an_export(GApplication *p_app, gpointer p_data) {
+   (void)p_app;
+   QuitUnderExport *p_q = (QuitUnderExport *)p_data;
+   DirtyFixture     fx  = {0};
+   fixture_open(&fx, "ggaze-enhance-quit-XXXXXX");
+   p_q->c_out = g_build_filename(fx.c_dir, "plain-enhanced.jpg", NULL);
+   enhancer_test_set_load_hook(hold_first_load, &p_q->t_hold);
+   fire(fx.p_win, "win.enhance-save");
+   fire(fx.p_win, "win.enhance-1"); /* preset off: nothing to prompt for */
+   g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win));
+   g_object_unref(fx.p_file);
+   gtk_window_destroy(GTK_WINDOW(fx.p_win)); /* the user quits */
+   g_object_unref(fx.p_win);
+   g_free(fx.c_path);
+   g_clear_object(&fx.p_orig);
+   g_clear_object(&fx.p_mod);
+   g_free(fx.c_dir);
+   g_timeout_add(300, release_the_export, p_q);
+}
+
+/* 2o4: quitting while an export is in flight must not kill it. Nothing
+ * held the application, so with the last window closed g_application_run
+ * returned, main() ended and the worker died with the process: ggaze
+ * exited 0 and no file was written. The export now holds the application
+ * until it has landed -- so when the run returns here, the file exists.
+ * (Without the hold the run returns as soon as "activate" does, with the
+ * export still held in its decode and nothing on disk.) */
+static void
+test_export_in_flight_holds_the_application(void) {
+   QuitUnderExport t_q = {{0, 0}, NULL};
+   GApplication   *p_app =
+      g_application_new("org.buetow.ggaze.TestHold", G_APPLICATION_NON_UNIQUE);
+   g_assert_true(g_application_get_default() == p_app);
+   g_signal_connect(p_app, "activate", G_CALLBACK(quit_under_an_export), &t_q);
+   g_assert_cmpint(g_application_run(p_app, 0, NULL), ==, 0);
+   gboolean b_written = g_file_test(t_q.c_out, G_FILE_TEST_EXISTS);
+   /* Whatever happened, let the export end before anything is asserted
+    * or torn down: it must not outlive the hook it is held in. */
+   g_atomic_int_set(&t_q.t_hold.i_release, 1);
+   wait_for_file(t_q.c_out);
+   ggtest_drain_main(300);
+   enhancer_test_set_load_hook(NULL, NULL);
+   g_application_set_default(NULL);
+   g_object_unref(p_app);
+   g_assert_true(b_written);
+   char *c_dir = g_path_get_dirname(t_q.c_out);
+   ggtest_cleanup_temp_dir(c_dir);
+   g_free(t_q.c_out);
+}
+
 /* Requirement 7 (partial, see file header): the dirty gate's non-dialog
  * branch is what every OTHER navigation test in this suite already
  * exercises. This subtest instead asserts the flag itself is correctly FALSE
@@ -6458,6 +6556,10 @@ add_feature_tests(void) {
    g_test_add_func("/enhance_flow/export_landing_after_navigation_is_not_"
                    "the_new_files",
                    test_export_landing_after_navigation_is_not_the_new_files);
+   g_test_add_func("/enhance_flow/state_line_says_saving_while_an_export_runs",
+                   test_state_line_says_saving_while_an_export_runs);
+   g_test_add_func("/enhance_flow/export_in_flight_holds_the_application",
+                   test_export_in_flight_holds_the_application);
    g_test_add_func("/enhance_flow/navigate_when_not_dirty_is_immediate",
                    test_navigate_when_not_dirty_is_immediate);
    g_test_add_func("/enhance_flow/grid_select_gates_dirty_enhance",

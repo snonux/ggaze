@@ -238,14 +238,17 @@ struct EnhanceCtrl {
    guint u_orig_gen;               /* bumped by _drop_managed: a fetch that
                                     * lands under an older value is stale */
    GCancellable *p_enhance_cancel; /* in-flight enhance-apply GTask */
-   GCancellable *p_save_cancel;    /* every export (`s`) of this controller
-                                    * (created with the first); cancelled
-                                    * on dispose ALONE, which skips an
-                                    * export whose worker has not started.
-                                    * A new save does not cancel the one
-                                    * before it (0o4): that never stopped
-                                    * a running export, only got it
-                                    * reported as failed */
+   GPtrArray    *p_saving;         /* the file names (owned strings) of the
+                                    * exports (`s`) in flight, oldest first
+                                    * (NULL until the first save): the last
+                                    * is the panel's "Saving <name>…". An
+                                    * export is never cancelled: not by a
+                                    * newer save (0o4: that never stopped a
+                                    * running export, only got it reported
+                                    * as failed) and not by dispose (2o4: a
+                                    * save the user asked for is finished,
+                                    * the export holding the application
+                                    * meanwhile) */
    guint u_save_seq;               /* saves requested so far: each export
                                     * carries its number ... */
    guint u_saved_seq;              /* ... and this is the number of the one
@@ -476,7 +479,6 @@ enhance_ctrl_delete(EnhanceCtrl *p_ctrl) {
    }
    /* dispose should already have run; clear any leftover defensively. */
    g_clear_object(&p_ctrl->p_enhance_cancel);
-   g_clear_object(&p_ctrl->p_save_cancel);
    g_clear_object(&p_ctrl->p_preview_cancel);
    g_clear_object(&p_ctrl->p_enhance_tex);
    g_clear_object(&p_ctrl->p_orig_tex);
@@ -491,6 +493,7 @@ enhance_ctrl_delete(EnhanceCtrl *p_ctrl) {
    g_clear_pointer(&p_ctrl->p_enhancer, enhancer_delete);
    g_clear_pointer(&p_ctrl->p_history, edit_history_delete);
    g_free(p_ctrl->c_saved_name);
+   g_clear_pointer(&p_ctrl->p_saving, g_ptr_array_unref);
    g_free(p_ctrl);
 }
 
@@ -503,8 +506,9 @@ enhance_ctrl_dispose(EnhanceCtrl *p_ctrl) {
    _destroy(p_ctrl);
    g_cancellable_cancel(p_ctrl->p_enhance_cancel);
    g_clear_object(&p_ctrl->p_enhance_cancel);
-   g_cancellable_cancel(p_ctrl->p_save_cancel);
-   g_clear_object(&p_ctrl->p_save_cancel);
+   /* An export in flight is NOT cancelled (2o4): it holds a ref on the
+    * host and on the application, finishes its file, and its completion
+    * (_save_done_cb) sees _disposed() and only releases. */
    _drop_managed(p_ctrl); /* cancels a managed-original fetch too */
    _drop_source(p_ctrl);  /* and a source build */
    g_clear_pointer(&p_ctrl->p_wait_req, _req_free);
@@ -895,10 +899,12 @@ enhance_ctrl_can_save(EnhanceCtrl *p_ctrl) {
  * report), the (mask, strengths, transform) state the export writes (so
  * the completion records exactly what is on disk, and for which image,
  * whatever the state and the navigator did meanwhile), the caller's
- * continuation, and a ref on the host so the completion can run after a dispose
- * without dangling (it then only releases). */
+ * continuation, a ref on the host so the completion can run after a dispose
+ * without dangling (it then only releases), and the hold on the
+ * application that lets the export finish after the last window closed. */
 typedef struct {
    gpointer          p_host; /* ref'd window */
+   GApplication     *p_app;  /* held and ref'd; NULL = there is none */
    EnhanceCtrl      *p_ctrl; /* borrowed, valid while p_host is alive */
    GFile            *p_src;  /* owned: the image this is an export OF */
    GFile            *p_out;  /* owned */
@@ -942,13 +948,94 @@ _record_saved(EnhanceCtrl *p_ctrl, const _SaveReq *p_req) {
    _refresh_saved(p_ctrl);
 }
 
-/* A finished export records the pair it wrote as the saved one; the preview
+/* --- exports in flight (2o4) ---------------------------------------------
+ *
+ * An export takes seconds on a camera file, and for that long nothing
+ * said so (the state line kept reading "Unsaved edits") and nothing kept
+ * the process alive: `q` over a running export closed the last window,
+ * g_application_run returned and the worker died with main() -- ggaze
+ * exited 0 and no file was written. So each export is listed for the
+ * panel's "Saving <name>…" and HOLDS the application until it has landed.
+ * The default application is the one the window runs in (app.c creates
+ * one per process); a window without any -- the test suites build theirs
+ * bare -- has nothing to hold. */
+
+/* The export in flight the panel names: the newest. NULL = none. */
+static const char *
+_saving_name(const EnhanceCtrl *p_ctrl) {
+   const GPtrArray *p_names = p_ctrl->p_saving;
+   if (p_names == NULL || p_names->len == 0) {
+      return (NULL);
+   }
+   return ((const char *)g_ptr_array_index(p_names, p_names->len - 1));
+}
+
+/* List the export to p_out as in flight / take it off the list again. */
+static void
+_saving_add(EnhanceCtrl *p_ctrl, GFile *p_out) {
+   if (p_ctrl->p_saving == NULL) {
+      p_ctrl->p_saving = g_ptr_array_new_with_free_func(g_free);
+   }
+   g_ptr_array_add(p_ctrl->p_saving, g_file_get_basename(p_out));
+}
+
+static void
+_saving_remove(EnhanceCtrl *p_ctrl, GFile *p_out) {
+   char *c_name = g_file_get_basename(p_out);
+   guint u_at   = 0;
+   if (p_ctrl->p_saving != NULL &&
+       g_ptr_array_find_with_equal_func(p_ctrl->p_saving, c_name, g_str_equal,
+                                        &u_at)) {
+      g_ptr_array_remove_index(p_ctrl->p_saving, u_at);
+   }
+   g_free(c_name);
+}
+
+/* Keep the application running until _release_application(): returns it
+ * held and ref'd, or NULL when the process has none. */
+static GApplication *
+_hold_application(void) {
+   GApplication *p_app = g_application_get_default();
+   if (p_app == NULL) {
+      return (NULL);
+   }
+   g_application_hold(p_app);
+   return ((GApplication *)g_object_ref(p_app));
+}
+
+static void
+_release_application(GApplication *p_app) {
+   if (p_app != NULL) {
+      g_application_release(p_app);
+      g_object_unref(p_app);
+   }
+}
+
+/* A finished export, on a live controller: it leaves the "Saving" line,
+ * is reported, and records the pair it wrote as the saved one; the preview
  * is then saved iff the state still is (or comes back to) that pair -- a
  * mask that moved on while the worker ran stays dirty, as before, but is
  * saved again the moment it is toggled back. An export that is not the
- * saved state (_save_is_the_saved_state: the preset rows moved, or a later
- * save already landed) is reported but not recorded; at worst the screen
- * stays unsaved (a prompt too many, never a lost edit). */
+ * saved state (_save_is_the_saved_state: another image is up, the preset
+ * rows moved, or a later save already landed) is reported but not
+ * recorded; at worst the screen stays unsaved (a prompt too many, never a
+ * lost edit). */
+static void
+_save_landed(EnhanceCtrl *p_ctrl, const _SaveReq *p_req, gboolean b_ok,
+             const GError *p_err) {
+   _saving_remove(p_ctrl, p_req->p_out);
+   _save_report(p_ctrl, p_req->p_out, b_ok, p_err);
+   if (b_ok && _save_is_the_saved_state(p_ctrl, p_req)) {
+      _record_saved(p_ctrl, p_req);
+   }
+   _sync_panel(p_ctrl); /* "Saving …" goes, whatever the outcome */
+   /* The reserved name is on disk now, or free again: -1, -2 ... */
+   _sync_save_target(p_ctrl);
+}
+
+/* Export completion. After a dispose (the window was closed over the
+ * export, which was left to finish) it only releases what the request
+ * held -- the application last, so the process can end now. */
 static void
 _save_done_cb(GObject *p_src, GAsyncResult *p_res, gpointer p_data) {
    (void)p_src;
@@ -957,13 +1044,7 @@ _save_done_cb(GObject *p_src, GAsyncResult *p_res, gpointer p_data) {
    GError      *p_err  = NULL;
    gboolean     b_ok   = enhancer_export_chain_finish(p_res, &p_err);
    if (!_disposed(p_ctrl)) {
-      _save_report(p_ctrl, p_req->p_out, b_ok, p_err);
-      if (b_ok && _save_is_the_saved_state(p_ctrl, p_req)) {
-         _record_saved(p_ctrl, p_req);
-         _sync_panel(p_ctrl);
-      }
-      /* The reserved name is on disk now, or free again: -1, -2 ... */
-      _sync_save_target(p_ctrl);
+      _save_landed(p_ctrl, p_req, b_ok, p_err);
    }
    if (p_req->fn_done != NULL) {
       p_req->fn_done(b_ok, p_req->p_done_data);
@@ -972,6 +1053,7 @@ _save_done_cb(GObject *p_src, GAsyncResult *p_res, gpointer p_data) {
    g_object_unref(p_req->p_src);
    g_object_unref(p_req->p_out);
    g_object_unref(p_req->p_host);
+   _release_application(p_req->p_app);
    g_free(p_req);
 }
 
@@ -981,6 +1063,7 @@ _save_req_new(EnhanceCtrl *p_ctrl, GFile *p_out, EnhanceSaveDoneFn fn_done,
               gpointer p_done_data) {
    _SaveReq *p_req = g_new0(_SaveReq, 1);
    p_req->p_host   = g_object_ref(p_ctrl->p_host);
+   p_req->p_app    = _hold_application();
    p_req->p_ctrl   = p_ctrl;
    p_req->p_src    = (GFile *)g_object_ref(p_ctrl->p_enhance_file);
    p_req->p_out    = p_out;
@@ -996,7 +1079,8 @@ _save_req_new(EnhanceCtrl *p_ctrl, GFile *p_out, EnhanceSaveDoneFn fn_done,
 
 /* Start the export p_req describes, of the state on screen. An export
  * already running is left alone (0o4): it writes another file, and
- * cancelling it never stopped it. */
+ * cancelling it never stopped it. No cancellable at all, in fact: nothing
+ * may skip a save the user asked for, a closing window included (2o4). */
 static void
 _save_launch(EnhanceCtrl *p_ctrl, _SaveReq *p_req) {
    char *c_name = g_file_get_basename(p_req->p_out);
@@ -1004,17 +1088,16 @@ _save_launch(EnhanceCtrl *p_ctrl, _SaveReq *p_req) {
    _show_status(p_ctrl, c_msg);
    g_free(c_msg);
    g_free(c_name);
-   if (p_ctrl->p_save_cancel == NULL) {
-      p_ctrl->p_save_cancel = g_cancellable_new();
-   }
+   _saving_add(p_ctrl, p_req->p_out);
    /* The strengths go in as resolved graphs; the export snapshots the
     * list, so it is released right away. */
    GPtrArray *p_resolved = enhancer_presets_resolve(
       enhancer_get_presets(p_ctrl->p_enhancer), p_ctrl->d_strength);
    enhancer_export_chain_async(p_req->p_src, p_resolved, p_req->u_mask,
-                               &p_req->t_xf, p_req->p_out,
-                               p_ctrl->p_save_cancel, _save_done_cb, p_req);
+                               &p_req->t_xf, p_req->p_out, NULL, _save_done_cb,
+                               p_req);
    g_ptr_array_unref(p_resolved);
+   _sync_panel(p_ctrl);       /* the state line: "Saving <name>…" */
    _sync_save_target(p_ctrl); /* the next save gets the name after it */
 }
 
@@ -1104,7 +1187,8 @@ _sync_panel(EnhanceCtrl *p_ctrl) {
    if (p_ctrl->p_state != NULL) {
       enhance_ui_set_save_state(p_ctrl->p_state, p_ctrl->p_save_btn,
                                 _has_work(p_ctrl), p_ctrl->b_saved,
-                                p_ctrl->c_saved_name, p_ctrl->b_busy);
+                                p_ctrl->c_saved_name, _saving_name(p_ctrl),
+                                p_ctrl->b_busy);
    }
    _sync_history(p_ctrl);
 }
