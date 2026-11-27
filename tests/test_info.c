@@ -21,7 +21,9 @@
 #include "info.h"
 
 #include <glib.h>
+#include <libexif/exif-data.h>
 #include <libexif/exif-tag.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -579,6 +581,137 @@ test_colorspace_description_is_capped_and_one_line(void) {
    g_string_free(p_desc, TRUE);
 }
 
+/* --- EXIF text on the card (task yn4) -------------------------------------
+ *
+ * Make, Model, the lens name and the rest are the file's text, not ggaze's,
+ * exactly like an ICC profile's description: nothing in them may start a
+ * card line of its own or hand GtkLabel bytes that are not UTF-8. */
+
+/* Every text field goes through the same clean-up: a line break of any
+ * kind (control characters, and the Unicode line / paragraph separators
+ * Pango also breaks at) becomes a space. Pre-fix a Make of "Evil\nColor
+ * space: FAKE LINE" put a forged "Color space:" line on the card. */
+static void
+test_exif_text_stays_on_its_line(void) {
+   GgazeInfo t_info  = {0};
+   t_info.c_camera   = "Evil\nColor space: FAKE LINE";
+   t_info.c_lens     = "tab\there\r\nand a C1 \xc2\x85 break";
+   t_info.c_focal    = "line\xe2\x80\xa8sep";       /* U+2028 */
+   t_info.c_aperture = "para\xe2\x80\xa9graph";     /* U+2029 */
+   t_info.c_datetime = "Zuik\xc3\xb6 \xe6\x97\xa5"; /* valid: kept as is */
+   char  *c_fmt      = info_format(&t_info);
+   char **a_lines    = g_strsplit(c_fmt, "\n", -1);
+   g_assert_cmpuint(g_strv_length(a_lines), ==, 7);
+   g_assert_cmpstr(a_lines[0], ==, "Size unknown (not decodable)");
+   g_assert_cmpstr(a_lines[1], ==, "Camera: Evil Color space: FAKE LINE");
+   g_assert_cmpstr(a_lines[2], ==, "Lens: tab here  and a C1   break");
+   g_assert_cmpstr(a_lines[3], ==, "Focal: line sep");
+   g_assert_cmpstr(a_lines[4], ==, "Aperture: para graph");
+   g_assert_cmpstr(a_lines[5], ==, "Date: Zuik\xc3\xb6 \xe6\x97\xa5");
+   g_assert_true(g_str_has_prefix(a_lines[6], "Color space: sRGB"));
+   g_strfreev(a_lines);
+   g_free(c_fmt);
+}
+
+/* Bytes that are not UTF-8 (a Latin-1 Model, as cameras and editors do
+ * write) come out as U+FFFD, so the card text is always valid UTF-8.
+ * Pre-fix info_format returned them untouched and the text went to
+ * gtk_label_set_text() invalid. */
+static void
+test_exif_text_is_valid_utf8(void) {
+   GgazeInfo t_info = {0};
+   t_info.c_camera  = "caf\xe9 \xff\xfe";
+   t_info.c_iso     = "\xc3"; /* a sequence cut off at the end */
+   char *c_fmt      = info_format(&t_info);
+   g_assert_true(g_utf8_validate(c_fmt, -1, NULL));
+   g_assert_nonnull(
+      strstr(c_fmt, "\nCamera: caf\xef\xbf\xbd \xef\xbf\xbd\xef\xbf\xbd\n"));
+   g_assert_nonnull(strstr(c_fmt, "\nISO: \xef\xbf\xbd\n"));
+   g_free(c_fmt);
+}
+
+/* One ASCII entry of p_exif's IFD0 holding c_text's bytes as they are. */
+static void
+_exif_add_ascii(ExifData *p_exif, ExifTag e_tag, const char *c_text) {
+   ExifEntry *p_entry = exif_entry_new();
+   exif_content_add_entry(p_exif->ifd[EXIF_IFD_0], p_entry);
+   p_entry->tag        = e_tag;
+   p_entry->format     = EXIF_FORMAT_ASCII;
+   p_entry->components = strlen(c_text) + 1;
+   p_entry->size       = (unsigned int)p_entry->components;
+   p_entry->data       = malloc(p_entry->size); /* libexif frees it */
+   g_assert_nonnull(p_entry->data);
+   memcpy(p_entry->data, c_text, p_entry->size);
+   exif_entry_unref(p_entry);
+}
+
+/* A temp copy of plain.jpg (caller unlinks and frees the path) with a new
+ * EXIF block, built by libexif, as its first segment: Make = c_make and
+ * Model = c_model, byte for byte. */
+static gchar *
+_write_jpeg_with_camera(const char *c_make, const char *c_model) {
+   ExifData *p_exif = exif_data_new();
+   _exif_add_ascii(p_exif, EXIF_TAG_MAKE, c_make);
+   _exif_add_ascii(p_exif, EXIF_TAG_MODEL, c_model);
+   unsigned char *p_blob = NULL; /* "Exif\0\0" + TIFF */
+   unsigned int   u_blob = 0;
+   exif_data_save_data(p_exif, &p_blob, &u_blob);
+   exif_data_unref(p_exif);
+   g_assert_cmpuint(u_blob, >, 6);
+   g_assert_cmpuint(u_blob, <, 0xfff0);
+
+   const gchar *c_dir = g_getenv("GGAZE_FIXTURES_DIR");
+   gchar       *c_src = g_build_filename(c_dir, "plain.jpg", NULL);
+   gchar       *c_jpg = NULL;
+   gsize        u_jpg = 0;
+   g_assert_true(g_file_get_contents(c_src, &c_jpg, &u_jpg, NULL));
+   g_free(c_src);
+   guint       u_seg    = u_blob + 2; /* APP1 length: itself + the block */
+   guint8      a_app1[] = {0xff, 0xe1, (guint8)(u_seg >> 8), (guint8)u_seg};
+   GByteArray *p_out    = g_byte_array_new();
+   g_byte_array_append(p_out, (const guint8 *)c_jpg, 2); /* SOI */
+   g_byte_array_append(p_out, a_app1, sizeof(a_app1));
+   g_byte_array_append(p_out, p_blob, u_blob);
+   g_byte_array_append(p_out, (const guint8 *)c_jpg + 2, (guint)(u_jpg - 2));
+   free(p_blob);
+   g_free(c_jpg);
+
+   gchar *c_tmp = NULL;
+   gint   i_fd  = g_file_open_tmp("ggaze-info-exif-XXXXXX.jpg", &c_tmp, NULL);
+   g_assert_cmpint(i_fd, >=, 0);
+   close(i_fd);
+   g_assert_true(g_file_set_contents(c_tmp, (const gchar *)p_out->data,
+                                     (gssize)p_out->len, NULL));
+   g_byte_array_unref(p_out);
+   return (c_tmp);
+}
+
+/* The whole path, from a file: libexif hands Make and Model over byte for
+ * byte, and the card built from info_new()'s result still has one Camera
+ * line, one Color space line and valid UTF-8. */
+static void
+test_exif_hostile_make_model_from_file(void) {
+   gchar *c_tmp =
+      _write_jpeg_with_camera("Evil\nColor space: FAKE LINE", "caf\xe9");
+
+   GFile     *p_file = g_file_new_for_path(c_tmp);
+   GgazeInfo *p_info = info_new(p_file);
+   g_assert_nonnull(p_info);
+   char *c_fmt = info_format(p_info);
+   g_assert_true(g_utf8_validate(c_fmt, -1, NULL));
+   g_assert_nonnull(
+      strstr(c_fmt, "\nCamera: Evil Color space: FAKE LINE caf\xef\xbf\xbd\n"));
+   const char *c_real = strstr(c_fmt, "\nColor space: ");
+   g_assert_nonnull(c_real);
+   g_assert_null(strstr(c_real + 1, "\nColor space: "));
+   g_assert_nonnull(strstr(c_real, "sRGB (assumed"));
+   g_free(c_fmt);
+   info_delete(p_info);
+   g_object_unref(p_file);
+   unlink(c_tmp);
+   g_free(c_tmp);
+}
+
 /* Stray bytes between two JPEG segments, which libjpeg skips: an untagged
  * file is still "sRGB (assumed)" -- not "unreadable" -- and a profiled one
  * still names its profile (xb2 review). */
@@ -663,6 +796,12 @@ main(int i_argc, char **c_argv) {
                    test_colorspace_unreadable_profile);
    g_test_add_func("/info/colorspace_description_is_capped_and_one_line",
                    test_colorspace_description_is_capped_and_one_line);
+   g_test_add_func("/info/exif_text_stays_on_its_line",
+                   test_exif_text_stays_on_its_line);
+   g_test_add_func("/info/exif_text_is_valid_utf8",
+                   test_exif_text_is_valid_utf8);
+   g_test_add_func("/info/exif_hostile_make_model_from_file",
+                   test_exif_hostile_make_model_from_file);
    g_test_add_func("/info/colorspace_padded_jpeg", test_colorspace_padded_jpeg);
    g_test_add_func("/info/exif_orientation_alone", test_exif_orientation_alone);
    g_test_add_func("/info/dnl_zero_height_jpeg_size_unknown",

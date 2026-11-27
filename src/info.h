@@ -63,9 +63,13 @@ void       info_delete(GgazeInfo *p_info);
  * one is cut there with an ellipsis. */
 #define INFO_ICC_DESC_MAX 64
 
-/* Format the info as a multi-line string (caller frees). An embedded
- * profile's description is shown on one line: control characters become
- * spaces and it is capped at INFO_ICC_DESC_MAX characters. */
+/* Format the info as a multi-line string (caller frees): always valid
+ * UTF-8, one line per field. The text fields are the file's (EXIF, an
+ * embedded profile's description) and are held as read; here bytes that
+ * are not UTF-8 become U+FFFD and anything that would break the line
+ * (control characters, Unicode line/paragraph separators) a space, so a
+ * field cannot forge a card line. The profile description is also capped
+ * at INFO_ICC_DESC_MAX characters. */
 char *info_format(const GgazeInfo *p_info);
 
 /* The EXIF Orientation (1-8) of the file at c_path, or 0 when it has none
