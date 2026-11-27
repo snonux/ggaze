@@ -302,6 +302,38 @@ test_timer_hides_card_and_plot(void) {
    fx_close(&fx);
 }
 
+/* no4: a standing message describes what is on screen ("Cannot show
+ * x.jpg: ..." over a cleared canvas) and stays until that changes. A
+ * status line would be gone after two seconds (this one is short), leaving
+ * a blank view and no word why. */
+static void
+test_standing_message_stays(void) {
+   OverlayFx fx;
+   fx_open(&fx);
+
+   info_overlay_show_standing(fx.p_io, "Cannot show x.jpg: damaged");
+   g_assert_true(gtk_widget_get_visible(label_of(&fx)));
+   drain_main(3200); /* past a status line's 2 s */
+   g_assert_true(gtk_widget_get_visible(label_of(&fx)));
+   g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(label_of(&fx))), ==,
+                   "Cannot show x.jpg: damaged");
+   g_assert_false(info_overlay_card_is_wanted(fx.p_io)); /* it is no card */
+
+   /* The picture arrived after all: it goes. A card or a status line that
+    * is up instead is not a standing message and stays. */
+   info_overlay_clear_standing(fx.p_io);
+   g_assert_false(gtk_widget_get_visible(label_of(&fx)));
+   info_overlay_show_status(fx.p_io, "Trashed x.jpg");
+   info_overlay_clear_standing(fx.p_io);
+   g_assert_true(gtk_widget_get_visible(label_of(&fx)));
+
+   /* Navigation takes it down like everything else on the card. */
+   info_overlay_show_standing(fx.p_io, "Cannot show y.jpg: damaged");
+   info_overlay_dismiss(fx.p_io);
+   g_assert_false(gtk_widget_get_visible(label_of(&fx)));
+   fx_close(&fx);
+}
+
 /* After dispose every entry point is a no-op: no widget is touched (the
  * card is gone with its window) and a request in flight at dispose time is
  * dropped by its completion. The label/plot getters return NULL by then,
@@ -426,6 +458,8 @@ main(int i_argc, char **c_argv) {
                    test_null_texture_clears_and_cancels);
    g_test_add_func("/info_overlay/timer_hides_card_and_plot",
                    test_timer_hides_card_and_plot);
+   g_test_add_func("/info_overlay/standing_message_stays",
+                   test_standing_message_stays);
    g_test_add_func("/info_overlay/disposed_overlay_is_inert",
                    test_disposed_overlay_is_inert);
    g_test_add_func("/info_overlay/histogram_view_draws",

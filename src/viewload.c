@@ -26,6 +26,8 @@ struct ViewLoad {
    GCancellable          *p_cancel; /* visible load; cancelled on each nav */
    GCancellable *p_prefetch_cancel; /* prefetch round; cancelled per round */
    gboolean      b_disposed;
+   gboolean      b_loading; /* a visible load is in flight and the host
+                             * was told so (_set_loading) */
 };
 
 /* One per loader_load_async call. Carries the source GFile identity so the
@@ -299,9 +301,23 @@ _report_failure(ViewLoad *p_vl, GFile *p_file, const GError *p_err) {
    g_debug("ggaze: failed to load %s: %s", c_name,
            p_err != NULL ? p_err->message : "?");
    p_vl->p_ops->show_texture(p_vl->p_host, NULL);
-   p_vl->p_ops->show_status(p_vl->p_host, c_msg);
+   p_vl->p_ops->show_failure(p_vl->p_host, c_msg);
    g_free(c_msg);
    g_free(c_name);
+}
+
+/* Tell the host that a visible load is in flight, or over -- on a real
+ * change only. Until it lands the screen still shows the previous file's
+ * picture under the new title, and the host says so ("Loading..."). */
+static void
+_set_loading(ViewLoad *p_vl, gboolean b_loading) {
+   if (p_vl->b_loading == b_loading) {
+      return;
+   }
+   p_vl->b_loading = b_loading;
+   if (p_vl->p_ops->set_loading != NULL) {
+      p_vl->p_ops->set_loading(p_vl->p_host, b_loading);
+   }
 }
 
 /* Visible-load callback: only if this is still the current file
@@ -319,6 +335,12 @@ _load_finish_cb(GObject *p_src, GAsyncResult *p_res, gpointer p_data) {
    ViewLoad   *p_vl  = p_ctx->p_vl;
    GError     *p_err = NULL;
    GdkTexture *p_tex = loader_load_finish(p_res, &p_err);
+   /* The load the user is waiting for is over, whichever way: a superseded
+    * one (its cancellable is not the live one any more) says nothing --
+    * the load that replaced it is still on its way. */
+   if (p_ctx->p_cancel == p_vl->p_cancel && !p_vl->b_disposed) {
+      _set_loading(p_vl, FALSE);
+   }
    /* GTask's default check-cancellable already turns a result that lost
     * the race with a cancel into CANCELLED; checking the load's own
     * cancellable too keeps a superseded same-file load's older pixels off
@@ -362,6 +384,8 @@ viewload_load_current(ViewLoad *p_vl) {
    }
    GFile *p_cur = navigator_get_current(p_vl->p_nav);
    if (p_cur == NULL) {
+      _restart_visible_cancel(p_vl); /* whatever was loading is moot */
+      _set_loading(p_vl, FALSE);
       p_vl->p_ops->show_texture(p_vl->p_host, NULL);
       p_vl->p_ops->update_header(p_vl->p_host);
       return;
@@ -379,6 +403,7 @@ viewload_load_current(ViewLoad *p_vl) {
        * it already queued, which would otherwise pass _is_current (same
        * file) and replace this full picture (_on_progress_main). */
       _restart_visible_cancel(p_vl);
+      _set_loading(p_vl, FALSE);
       p_vl->p_ops->show_texture(p_vl->p_host, p_cached);
       p_vl->p_ops->update_header(p_vl->p_host);
       _prefetch(p_vl);
@@ -393,6 +418,7 @@ viewload_load_current(ViewLoad *p_vl) {
    LoadCtx *p_ctx = _load_ctx_new(p_vl, p_cur, &t_stamp, p_vl->p_cancel);
    loader_load_async(p_cur, p_vl->p_cancel, _load_progress_cb, p_ctx,
                      _load_finish_cb, p_ctx);
+   _set_loading(p_vl, TRUE);
    p_vl->p_ops->update_header(p_vl->p_host);
 }
 

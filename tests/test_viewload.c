@@ -36,7 +36,10 @@ typedef struct {
                             * low-res stand-in; never counted as a show) */
    guint    u_clears;      /* show_texture(NULL) calls */
    guint    u_headers;     /* update_header calls */
-   char    *c_status;      /* last status line */
+   char    *c_status;      /* last failure message */
+   gboolean b_loading;     /* what set_loading said last */
+   guint    u_load_starts; /* set_loading(TRUE) calls */
+   guint    u_load_ends;   /* set_loading(FALSE) calls */
    gboolean b_dead;        /* set after dispose: any call is a bug */
 } FakeHost;
 
@@ -85,18 +88,32 @@ _fh_update_header(gpointer p_host) {
 }
 
 static void
-_fh_show_status(gpointer p_host, const char *c_msg) {
+_fh_show_failure(gpointer p_host, const char *c_msg) {
    FakeHost *p_h = (FakeHost *)p_host;
    _fh_check(p_h);
    g_free(p_h->c_status);
    p_h->c_status = g_strdup(c_msg);
 }
 
+static void
+_fh_set_loading(gpointer p_host, gboolean b_loading) {
+   FakeHost *p_h = (FakeHost *)p_host;
+   _fh_check(p_h);
+   g_assert_true(b_loading != p_h->b_loading); /* only real changes */
+   p_h->b_loading = b_loading;
+   if (b_loading) {
+      p_h->u_load_starts++;
+   } else {
+      p_h->u_load_ends++;
+   }
+}
+
 static const ViewLoadHostOps FAKE_OPS = {
    .show_texture  = _fh_show_texture,
    .show_partial  = _fh_show_partial,
    .update_header = _fh_update_header,
-   .show_status   = _fh_show_status,
+   .show_failure  = _fh_show_failure,
+   .set_loading   = _fh_set_loading,
 };
 
 /* --- helpers ------------------------------------------------------------- */
@@ -450,6 +467,51 @@ test_last_write_wins(void) {
 }
 
 /* A current file that fails to decode clears the canvas and reports it. */
+/* no4: the host is told while a visible load is in flight, so it can say
+ * "Loading..." instead of leaving the previous picture under the new
+ * title with no sign that it is not the file named there. A cache miss
+ * turns it on and its result (the picture, or a failure) turns it off; a
+ * load superseded by the next one keeps it on until the LAST one lands; a
+ * cache hit never turns it on. */
+static void
+test_host_is_told_while_a_load_is_in_flight(void) {
+   char *c_dir = make_folder();
+   write_bytes(c_dir, "zz-bad.jpg", "\xff\xd8\xff garbage");
+   GFile     *p_dir = g_file_new_for_path(c_dir);
+   Navigator *p_nav = navigator_new(p_dir, GGAZE_SORT_NAME, FALSE, TRUE);
+   FakeHost   st_h  = {0};
+   ViewLoad  *p_vl  = viewload_new(&FAKE_OPS, &st_h, 4);
+   viewload_set_navigator(p_vl, p_nav);
+
+   viewload_load_current(p_vl); /* a.jpg: a miss */
+   g_assert_true(st_h.b_loading);
+   navigator_next(p_nav);
+   viewload_load_current(p_vl); /* b.png supersedes it: still loading */
+   g_assert_true(st_h.b_loading);
+   g_assert_cmpuint(st_h.u_load_starts, ==, 1);
+   pump_until_cached(p_vl, navigator_get_current(p_nav));
+   g_assert_false(st_h.b_loading);
+   g_assert_cmpuint(st_h.u_load_ends, ==, 1);
+
+   pump(300); /* the prefetch round: not a visible load, says nothing */
+   viewload_load_current(p_vl); /* a hit */
+   g_assert_false(st_h.b_loading);
+   g_assert_cmpuint(st_h.u_load_starts, ==, 1);
+
+   g_assert_true(navigator_last(p_nav)); /* zz-bad.jpg: a miss that fails */
+   viewload_load_current(p_vl);
+   g_assert_true(st_h.b_loading);
+   pump_until_clears(&st_h, 1);
+   g_assert_false(st_h.b_loading);
+   g_assert_true(g_str_has_prefix(st_h.c_status, "Cannot show zz-bad.jpg"));
+
+   viewload_delete(p_vl);
+   fake_host_clear(&st_h);
+   navigator_delete(p_nav);
+   g_object_unref(p_dir);
+   cleanup_temp_dir(c_dir);
+}
+
 static void
 test_failure_clears_and_reports(void) {
    char *c_dir = make_folder();
@@ -607,6 +669,8 @@ main(int i_argc, char **c_argv) {
                    test_stale_partial_after_same_file_reload);
 #endif
    g_test_add_func("/viewload/last_write_wins", test_last_write_wins);
+   g_test_add_func("/viewload/host_is_told_while_a_load_is_in_flight",
+                   test_host_is_told_while_a_load_is_in_flight);
    g_test_add_func("/viewload/failure_clears_and_reports",
                    test_failure_clears_and_reports);
    g_test_add_func("/viewload/rewritten_file_is_reloaded",

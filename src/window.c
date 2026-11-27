@@ -99,6 +99,8 @@ struct _GgazeWindow {
                             * a preview render taking a while (8l2) */
    InfoOverlay *p_info;    /* info card + status line over the stack */
    guint        u_slideshow; /* slideshow timeout id (0=off) */
+   GtkWidget   *p_loading;   /* the "Loading…" pill over the view */
+   guint        u_loading;   /* its show-after-a-moment timeout id (0=none) */
    gint64       i_esc_at;    /* monotonic us of the last grid Esc (two-step
                               * quit), 0 = none */
    GtkWidget *p_status_page; /* AdwStatusPage: the "empty" stack child */
@@ -3722,7 +3724,13 @@ _load_current(GgazeWindow *p_win) {
 
 static void
 _vl_show_texture(gpointer p_host, GdkTexture *p_tex) {
-   _show_texture(GGAZE_WINDOW(p_host), p_tex, TRUE);
+   GgazeWindow *p_win = GGAZE_WINDOW(p_host);
+   if (p_tex != NULL && p_win->p_info != NULL) {
+      /* The picture is here: a "Cannot show ..." left by an earlier
+       * attempt at this file (rewritten since, or refreshed) is over. */
+      info_overlay_clear_standing(p_win->p_info);
+   }
+   _show_texture(p_win, p_tex, TRUE);
 }
 
 /* A low-res stand-in for the file still decoding: shown like any texture
@@ -3738,16 +3746,51 @@ _vl_update_header(gpointer p_host) {
    _update_header(GGAZE_WINDOW(p_host));
 }
 
+/* The current file cannot be shown and the canvas is blank: the reason
+ * stays on screen until the user navigates on. It used to be a status
+ * line -- gone after a few seconds, leaving a black view and no word. */
 static void
-_vl_show_status(gpointer p_host, const char *c_msg) {
-   _show_status(GGAZE_WINDOW(p_host), c_msg);
+_vl_show_failure(gpointer p_host, const char *c_msg) {
+   info_overlay_show_standing(GGAZE_WINDOW(p_host)->p_info, c_msg);
+}
+
+/* How long a load may take before the view says "Loading…": shorter ones
+ * (nearly all, with the prefetch) would only make the pill flicker. */
+#define GGAZE_LOADING_NOTICE_MS 300
+
+static gboolean
+_loading_notice_cb(gpointer p_data) {
+   GgazeWindow *p_win = GGAZE_WINDOW(p_data);
+   p_win->u_loading   = 0;
+   gtk_widget_set_visible(p_win->p_loading, TRUE);
+   return (G_SOURCE_REMOVE);
+}
+
+/* A visible load started or ended (viewload). While one is in flight the
+ * picture on screen is still the PREVIOUS file's, under the new file's
+ * title: after a moment the view says so, so nobody judges -- or trashes
+ * -- an image by a picture that is not its own. */
+static void
+_vl_set_loading(gpointer p_host, gboolean b_loading) {
+   GgazeWindow *p_win = GGAZE_WINDOW(p_host);
+   if (p_win->u_loading != 0) {
+      g_source_remove(p_win->u_loading);
+      p_win->u_loading = 0;
+   }
+   if (b_loading) {
+      p_win->u_loading =
+         g_timeout_add(GGAZE_LOADING_NOTICE_MS, _loading_notice_cb, p_win);
+   } else if (p_win->p_loading != NULL) {
+      gtk_widget_set_visible(p_win->p_loading, FALSE);
+   }
 }
 
 static const ViewLoadHostOps _VIEWLOAD_OPS = {
    .show_texture  = _vl_show_texture,
    .show_partial  = _vl_show_partial,
    .update_header = _vl_update_header,
-   .show_status   = _vl_show_status,
+   .show_failure  = _vl_show_failure,
+   .set_loading   = _vl_set_loading,
 };
 
 #if GGAZE_HAVE_GEGL
@@ -3898,6 +3941,10 @@ ggaze_window_dispose(GObject *p_obj) {
       g_source_remove(p_win->u_slideshow);
       p_win->u_slideshow = 0;
    }
+   if (p_win->u_loading != 0) {
+      g_source_remove(p_win->u_loading);
+      p_win->u_loading = 0;
+   }
    info_overlay_dispose(p_win->p_info); /* timer + in-flight decode; no
                                          * widget touch after this */
    fileops_set_folder(p_win->p_fileops, NULL, NULL);
@@ -4032,6 +4079,26 @@ static const char _GGAZE_CSS[] =
    "  padding: 6px 12px;\n"
    "}\n";
 
+/* A pill over the view: a spinner and c_text, centred horizontally, hidden
+ * until someone shows it. It takes no clicks, so it never steals a drag or
+ * a tool's gesture. */
+static GtkWidget *
+_new_pill(GtkOverlay *p_overlay, const char *c_text, GtkAlign e_valign) {
+   GtkWidget *p_box  = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+   GtkWidget *p_spin = gtk_spinner_new();
+   gtk_spinner_start(GTK_SPINNER(p_spin));
+   gtk_box_append(GTK_BOX(p_box), p_spin);
+   gtk_box_append(GTK_BOX(p_box), gtk_label_new(c_text));
+   gtk_widget_add_css_class(p_box, "ggaze-info");
+   gtk_widget_set_halign(p_box, GTK_ALIGN_CENTER);
+   gtk_widget_set_valign(p_box, e_valign);
+   gtk_widget_set_margin_top(p_box, 12);
+   gtk_widget_set_can_target(p_box, FALSE);
+   gtk_widget_set_visible(p_box, FALSE);
+   gtk_overlay_add_overlay(p_overlay, p_box);
+   return (p_box);
+}
+
 /* Load _GGAZE_CSS once for the display. */
 static void
 _ensure_css(void) {
@@ -4082,25 +4149,13 @@ _init_enhance_state(GgazeWindow *p_win) {
  * modes' keys must be claimed before the global shortcut table sees them.
  * The router's key-hint bar goes under the large view, in the column
  * _init_info_overlay built around the overlay. */
-/* The "Rendering…" pill: a spinner and a label at the top of the view,
- * over the picture, hidden until a preview render has been pending for a
- * while (_ec_show_busy, 8l2). It takes no clicks, so it never steals a
- * drag from the crop tool under it. */
+/* The "Rendering…" pill at the top of the view, over the picture, hidden
+ * until a preview render has been pending for a while (_ec_show_busy,
+ * 8l2). */
 static void
 _init_busy_indicator(GgazeWindow *p_win) {
-   GtkWidget *p_box  = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-   GtkWidget *p_spin = gtk_spinner_new();
-   gtk_spinner_start(GTK_SPINNER(p_spin));
-   gtk_box_append(GTK_BOX(p_box), p_spin);
-   gtk_box_append(GTK_BOX(p_box), gtk_label_new("Rendering…"));
-   gtk_widget_add_css_class(p_box, "ggaze-info");
-   gtk_widget_set_halign(p_box, GTK_ALIGN_CENTER);
-   gtk_widget_set_valign(p_box, GTK_ALIGN_START);
-   gtk_widget_set_margin_top(p_box, 12);
-   gtk_widget_set_can_target(p_box, FALSE);
-   gtk_widget_set_visible(p_box, FALSE);
-   gtk_overlay_add_overlay(GTK_OVERLAY(p_win->p_overlay), p_box);
-   p_win->p_busy = p_box;
+   p_win->p_busy = _new_pill(GTK_OVERLAY(p_win->p_overlay), "Rendering\u2026",
+                             GTK_ALIGN_START);
 }
 
 static void
@@ -4390,7 +4445,9 @@ static void
 _init_info_overlay(GgazeWindow *p_win) {
    p_win->p_overlay = gtk_overlay_new();
    gtk_overlay_set_child(GTK_OVERLAY(p_win->p_overlay), p_win->p_stack);
-   p_win->p_info = info_overlay_new(GTK_OVERLAY(p_win->p_overlay));
+   p_win->p_info    = info_overlay_new(GTK_OVERLAY(p_win->p_overlay));
+   p_win->p_loading = _new_pill(GTK_OVERLAY(p_win->p_overlay), "Loading\u2026",
+                                GTK_ALIGN_CENTER);
    gtk_widget_set_hexpand(p_win->p_overlay, TRUE);
    gtk_widget_set_vexpand(p_win->p_overlay, TRUE);
    GtkWidget *p_column = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);

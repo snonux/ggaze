@@ -53,6 +53,15 @@ void info_overlay_delete(InfoOverlay *p_io);
  * the user had not read yet. */
 void info_overlay_show_status(InfoOverlay *p_io, const char *c_msg);
 
+/* Show a message that describes what is on screen and so stays until that
+ * changes: "Cannot show x.jpg: ..." over the cleared canvas. No auto-hide;
+ * it goes with info_overlay_dismiss (navigation), is replaced by a status
+ * line or a card, and info_overlay_clear_standing takes it down when the
+ * picture did arrive after all (a reload). A failure used to be a status
+ * line: a few seconds, then a blank view with no explanation. */
+void info_overlay_show_standing(InfoOverlay *p_io, const char *c_msg);
+void info_overlay_clear_standing(InfoOverlay *p_io);
+
 /* Gather + show the EXIF/dimensions card for p_file, with a histogram of
  * p_tex when one is given. p_tex must be a texture of p_file's pixels (or
  * an enhance preview of them); the overlay cannot check that, so the caller

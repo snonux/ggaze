@@ -37,7 +37,9 @@ struct InfoOverlay {
    /* Texture the plot shows or is being binned from, or NULL. A ref: the
     * pointer must stay unique for the identity check in texture_changed. */
    GdkTexture *p_plot_tex;
-   gboolean    b_disposed; /* no widget touch after this */
+   gboolean    b_standing; /* the text on screen is a standing message
+                            * (info_overlay_show_standing) */
+   gboolean b_disposed;    /* no widget touch after this */
 };
 
 /* One request: what the worker reads (file + the texture on screen for it,
@@ -166,6 +168,7 @@ _set_histogram(InfoOverlay *p_io, Histogram *p_hist) {
  * getting the card's answer, as they did when the label was the card. */
 static void
 _hide(InfoOverlay *p_io) {
+   p_io->b_standing = FALSE;
    g_clear_object(&p_io->p_info_file);
    g_clear_object(&p_io->p_plot_tex); /* the next card starts plot-free */
    if (!p_io->b_disposed) {
@@ -184,7 +187,8 @@ _hide_tick(gpointer p_data) {
    return (G_SOURCE_REMOVE);
 }
 
-/* Show c_text and arm the auto-hide for u_secs. */
+/* Show c_text and arm the auto-hide for u_secs (0: no auto-hide, a
+ * standing message). */
 static void
 _show_text(InfoOverlay *p_io, const char *c_text, guint u_secs) {
    if (p_io->b_disposed) {
@@ -194,7 +198,22 @@ _show_text(InfoOverlay *p_io, const char *c_text, guint u_secs) {
    gtk_widget_set_visible(p_io->p_label, TRUE);
    gtk_widget_set_visible(p_io->p_box, TRUE);
    _cancel_timer(p_io);
-   p_io->u_hide = g_timeout_add_seconds(u_secs, _hide_tick, p_io);
+   p_io->b_standing = (u_secs == 0); /* 0: stays until taken down */
+   if (u_secs > 0) {
+      p_io->u_hide = g_timeout_add_seconds(u_secs, _hide_tick, p_io);
+   }
+}
+
+/* Put a plain message on the card: no file, no plot, and nothing on its
+ * way that could land over it. */
+static void
+_show_message(InfoOverlay *p_io, const char *c_msg, guint u_secs) {
+   _cancel_async(p_io); /* a card on its way must not land over the text */
+   g_clear_object(&p_io->p_pending);
+   g_clear_object(&p_io->p_info_file); /* a message is not a file card */
+   g_clear_object(&p_io->p_plot_tex);  /* ... carries no plot ... */
+   _set_histogram(p_io, NULL);         /* ... and texture changes skip it */
+   _show_text(p_io, c_msg, u_secs);
 }
 
 void
@@ -203,13 +222,22 @@ info_overlay_show_status(InfoOverlay *p_io, const char *c_msg) {
    g_return_if_fail(c_msg != NULL);
    /* A short confirmation vanishes quickly; a long failure text gets time to
     * be read: 2 s + 1 s per 40 characters, capped at 8 s. */
-   guint u_secs = (guint)CLAMP(2 + strlen(c_msg) / 40, 2, 8);
-   _cancel_async(p_io); /* a card on its way must not land over the status */
-   g_clear_object(&p_io->p_pending);
-   g_clear_object(&p_io->p_info_file); /* a status is not a file card */
-   g_clear_object(&p_io->p_plot_tex);  /* ... carries no plot ... */
-   _set_histogram(p_io, NULL);         /* ... and texture changes skip it */
-   _show_text(p_io, c_msg, u_secs);
+   _show_message(p_io, c_msg, (guint)CLAMP(2 + strlen(c_msg) / 40, 2, 8));
+}
+
+void
+info_overlay_show_standing(InfoOverlay *p_io, const char *c_msg) {
+   g_return_if_fail(p_io != NULL);
+   g_return_if_fail(c_msg != NULL);
+   _show_message(p_io, c_msg, 0);
+}
+
+void
+info_overlay_clear_standing(InfoOverlay *p_io) {
+   g_return_if_fail(p_io != NULL);
+   if (p_io->b_standing && !p_io->b_disposed) {
+      _hide(p_io);
+   }
 }
 
 /* GTask worker (off the main thread): fill the job's results -- the

@@ -52,8 +52,16 @@ typedef struct {
    void (*show_partial)(gpointer p_host, GdkTexture *p_tex);
    /* Refresh the title after the current file changed. */
    void (*update_header)(gpointer p_host);
-   /* Transient status line for a load failure. */
-   void (*show_status)(gpointer p_host, const char *c_msg);
+   /* The current file could not be shown (the canvas was just cleared):
+    * c_msg says why. It describes what is on screen -- nothing -- so the
+    * host keeps it up until the next navigation rather than for a moment. */
+   void (*show_failure)(gpointer p_host, const char *c_msg);
+   /* A visible load is in flight (TRUE) or over (FALSE): between the two
+    * the picture on screen is still the PREVIOUS file's, under the new
+    * title. Called on real changes only; a cache hit never turns it on,
+    * a superseded load keeps it on until the last one lands. Optional
+    * (may be NULL). */
+   void (*set_loading)(gpointer p_host, gboolean b_loading);
 } ViewLoadHostOps;
 
 /* u_cache_cap is the texture LRU capacity (AGENTS.md: 4). */
