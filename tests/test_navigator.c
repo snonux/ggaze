@@ -1020,18 +1020,14 @@ test_remaining_ignores_unlisted_removed(void) {
 /* ln4: a file announced as "removal pending" that is gone at the next
  * re-read stays listed, as a removed placeholder where it was -- the worker
  * took it off the disk and the main thread has not dimmed it yet. Pending
- * alone changes nothing while the file is still there, and a file that is
- * NOT pending (or no longer) and vanishes is an external delete as before:
- * its cell goes. */
+ * alone changes nothing while the file is still there. */
 static void
 test_pending_removal_keeps_placeholder(void) {
    char *c_dir = make_temp_dir();
    touch_file(c_dir, "a.jpg");
    touch_file(c_dir, "b.jpg");
    touch_file(c_dir, "c.jpg");
-   GFile     *p_a    = file_ref(c_dir, "a.jpg");
    GFile     *p_b    = file_ref(c_dir, "b.jpg");
-   GFile     *p_c    = file_ref(c_dir, "c.jpg");
    GFile     *p_dirf = g_file_new_for_path(c_dir);
    Navigator *p_nav  = navigator_new(p_dirf, GGAZE_SORT_NAME, TRUE, TRUE);
    navigator_set_current_file(p_nav, p_b);
@@ -1056,22 +1052,41 @@ test_pending_removal_keeps_placeholder(void) {
    g_assert_cmpuint(navigator_get_count(p_nav), ==, 3);
    assert_name(navigator_get_file(p_nav, 1), "b.jpg");
 
-   /* Not pending: an external delete, the cell goes. */
-   g_assert_true(g_file_delete(p_c, NULL, NULL));
+   navigator_delete(p_nav);
+   g_object_unref(p_b);
+   g_object_unref(p_dirf);
+   cleanup_temp_dir(c_dir);
+}
+
+/* The negatives of the above: a file that is NOT pending and vanishes is an
+ * external delete as before -- its cell goes -- and so is one whose
+ * announcement was taken back before it left. */
+static void
+test_not_pending_removal_drops_the_cell(void) {
+   char *c_dir = make_temp_dir();
+   touch_file(c_dir, "a.jpg");
+   touch_file(c_dir, "b.jpg");
+   touch_file(c_dir, "c.jpg");
+   GFile     *p_a    = file_ref(c_dir, "a.jpg");
+   GFile     *p_c    = file_ref(c_dir, "c.jpg");
+   GFile     *p_dirf = g_file_new_for_path(c_dir);
+   Navigator *p_nav  = navigator_new(p_dirf, GGAZE_SORT_NAME, TRUE, TRUE);
+
+   g_assert_true(g_file_delete(p_c, NULL, NULL)); /* never announced */
    navigator_rescan(p_nav);
    g_assert_cmpuint(navigator_get_count(p_nav), ==, 2);
    g_assert_false(navigator_is_removed(p_nav, p_c));
-   /* Announced and taken back before the file left: the same. */
+
    navigator_set_removal_pending(p_nav, p_a, TRUE);
-   navigator_set_removal_pending(p_nav, p_a, FALSE);
+   navigator_set_removal_pending(p_nav, p_a, FALSE); /* taken back */
    g_assert_true(g_file_delete(p_a, NULL, NULL));
    navigator_rescan(p_nav);
-   g_assert_cmpuint(navigator_get_count(p_nav), ==, 1); /* b's placeholder */
-   g_assert_cmpuint(navigator_get_remaining(p_nav), ==, 0);
+   g_assert_cmpuint(navigator_get_count(p_nav), ==, 1); /* b.jpg only */
+   g_assert_cmpuint(navigator_get_removed_count(p_nav), ==, 0);
+   g_assert_cmpuint(navigator_get_remaining(p_nav), ==, 1);
 
    navigator_delete(p_nav);
    g_object_unref(p_a);
-   g_object_unref(p_b);
    g_object_unref(p_c);
    g_object_unref(p_dirf);
    cleanup_temp_dir(c_dir);
@@ -1137,6 +1152,8 @@ add_removed_tests(void) {
                    test_remaining_ignores_unlisted_removed);
    g_test_add_func("/navigator/pending_removal_keeps_placeholder",
                    test_pending_removal_keeps_placeholder);
+   g_test_add_func("/navigator/not_pending_removal_drops_the_cell",
+                   test_not_pending_removal_drops_the_cell);
 }
 
 int
