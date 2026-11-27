@@ -21,8 +21,9 @@
  * oversized-JPEG guard is the loader's, not a copy. The cache READ is
  * guarded too: an entry is read into memory once, bounded at
  * GGAZE_THUMB_ENTRY_MAX_BYTES (thumbnail.h), and those bytes reach a
- * GdkPixbufLoader only after loader_sniff_bytes() says they are a PNG (see
- * _read_entry_bounded() and _read_png_entry()).
+ * GdkPixbufLoader only after loader_sniff_bytes() says they are a PNG and
+ * the PNG's header declares no more than the bucket the entry sits in (see
+ * _read_entry_bounded(), _entry_fits_bucket() and _read_png_entry()).
  *
  * Copyright (c) 2026 ggaze contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -38,6 +39,7 @@
 #include <glib/gstdio.h>
 #include <unistd.h>
 
+#include "loader/detect.h"
 #include "loader/loader.h"
 #include "loader/pixbuf-util.h"
 
@@ -199,21 +201,52 @@ _read_entry_bounded(const char *c_path, GCancellable *p_cancel, gsize *p_len) {
    return (g_byte_array_free(p_buf, !b_ok));
 }
 
+/* TRUE when the PNG in p_buf declares a size an entry of the i_bucket
+ * bucket can have: an IHDR where every decoder reads it
+ * (detect_header_dims(), the loader's own header reader), neither side 0
+ * and neither over i_bucket. The TMS makes the bucket the bound -- a
+ * thumbnail fits a 128, 256 or 512 px square -- so an entry declaring
+ * more was not written by a conforming program, and its Thumb::* keys
+ * (which anyone can write) are no reason to believe the rest of it.
+ *
+ * Checked on the header bytes BEFORE the decode, which is the point (task
+ * cp4): the decode used to run first and the only bound behind it was the
+ * loader's 100-megapixel cap, so a 12 KB entry declaring 10001x10001 cost
+ * a pool worker some 400 MB before it was refused (measured: 425 MB peak
+ * RSS, up to GGAZE_THUMB_MAX_WORKERS of them at once), and one just under
+ * that cap with the right keys was handed to the grid at its full size
+ * as the "thumbnail". The bucket is far inside detect.h's caps, so
+ * detect_header_within_bounds() has nothing left to refuse here, its
+ * "first chunk is not IHDR" case included. */
+static gboolean
+_entry_fits_bucket(const guint8 *p_buf, gsize u_len, int i_bucket) {
+   guint32 u_w = 0;
+   guint32 u_h = 0;
+   if (!detect_header_dims(p_buf, u_len, &u_w, &u_h)) {
+      return (FALSE); /* a size no decoder would read where we looked */
+   }
+   return (u_w >= 1 && u_h >= 1 && u_w <= (guint32)i_bucket &&
+           u_h <= (guint32)i_bucket);
+}
+
 /* The cache entry at c_path as a GdkPixbuf, or NULL when it is missing,
- * unreadable, oversize, not a PNG or undecodable -- every one of which
- * means "regenerate". The entry is read into memory ONCE (bounded, see
- * _read_entry_bounded()) and both the gate and the decode run on that
+ * unreadable, oversize in bytes, not a PNG, larger in pixels than the
+ * i_bucket bucket it sits in or undecodable -- every one of which means
+ * "regenerate". The entry is read into memory ONCE (bounded, see
+ * _read_entry_bounded()) and the gates and the decode all run on that
  * buffer: gdk-pixbuf never gets the path, so there is no second open for
  * a foreign writer to race, and no gdk-pixbuf sniff of its own to
- * disagree with ours. The gate is the loader's (loader_sniff_bytes():
- * empty, truncated, JXL without libjxl) plus "is a PNG": the length gate
- * alone would not do -- a JXL longer than its minimum but garbage still
- * hangs glycin-jxl forever (task tb2), and this pool worker cannot be
- * cancelled once a GdkPixbufLoader has the bytes. The tEXt options
- * _load_cached() verifies survive the loader path (they are read from the
- * PNG chunks, not from the file name). */
+ * disagree with ours. The gates are the loader's (loader_sniff_bytes():
+ * empty, truncated, JXL without libjxl), "is a PNG" and the declared size
+ * (_entry_fits_bucket()): the length gate alone would not do -- a JXL
+ * longer than its minimum but garbage still hangs glycin-jxl forever
+ * (task tb2), and this pool worker cannot be cancelled once a
+ * GdkPixbufLoader has the bytes -- and a PNG says in 24 bytes how much
+ * memory decoding it takes. The tEXt options _load_cached() verifies
+ * survive the loader path (they are read from the PNG chunks, not from
+ * the file name). */
 static GdkPixbuf *
-_read_png_entry(const char *c_path, GCancellable *p_cancel) {
+_read_png_entry(const char *c_path, int i_bucket, GCancellable *p_cancel) {
    gsize   u_len = 0;
    guint8 *p_buf = _read_entry_bounded(c_path, p_cancel, &u_len);
    if (p_buf == NULL) {
@@ -222,7 +255,8 @@ _read_png_entry(const char *c_path, GCancellable *p_cancel) {
    GgazeFormat e_format = GGAZE_FMT_UNKNOWN;
    GdkPixbuf  *p_pix    = NULL;
    if (loader_sniff_bytes(p_buf, u_len, &e_format, NULL) &&
-       e_format == GGAZE_FMT_PNG) {
+       e_format == GGAZE_FMT_PNG &&
+       _entry_fits_bucket(p_buf, u_len, i_bucket)) {
       p_pix = pixbuf_util_decode_bytes(p_buf, u_len, NULL);
    }
    g_free(p_buf);
@@ -272,14 +306,16 @@ _entry_is_current(GdkPixbuf *p_pix, GFile *p_file, gint64 i_mtime,
  * NULL, which makes the caller regenerate. A cache must never be able to turn
  * a displayable image into an error.
  *
- * Only a PNG is decoded at all: a TMS entry is a PNG by spec, so anything
- * else under our name is someone's junk (a foreign writer, a torn write, a
- * mislabelled file), to be regenerated rather than decoded -- see
- * _read_png_entry() for why the check is on the loaded bytes. */
+ * Only a PNG is decoded at all, and only one that declares no more pixels
+ * a side than i_bucket, the bucket c_path is in: a TMS entry is a PNG of
+ * at most its bucket's size by spec, so anything else under our name is
+ * someone's junk (a foreign writer, a torn write, a mislabelled file), to
+ * be regenerated rather than decoded -- see _read_png_entry() for why the
+ * checks are on the loaded bytes and ahead of the decode. */
 static GdkTexture *
-_load_cached(GFile *p_file, const char *c_path, gint64 i_mtime, gint64 i_size,
-             GCancellable *p_cancel) {
-   GdkPixbuf *p_pix = _read_png_entry(c_path, p_cancel);
+_load_cached(GFile *p_file, const char *c_path, int i_bucket, gint64 i_mtime,
+             gint64 i_size, GCancellable *p_cancel) {
+   GdkPixbuf *p_pix = _read_png_entry(c_path, i_bucket, p_cancel);
    if (p_pix == NULL) {
       return (NULL);
    }
@@ -442,8 +478,8 @@ _thumb_run(GTask *p_task) {
 
    _ensure_cache_dir(p_tt->c_cache_path);
 
-   GdkTexture *p_tex =
-      _load_cached(p_tt->p_file, p_tt->c_cache_path, i_mtime, i_size, p_cancel);
+   GdkTexture *p_tex = _load_cached(p_tt->p_file, p_tt->c_cache_path,
+                                    p_tt->i_bucket, i_mtime, i_size, p_cancel);
    if (p_tex == NULL) {
       /* The decode is the expensive step; re-check cancellation first so a
        * detached grid doesn't pay for a decode of the source plus a cache

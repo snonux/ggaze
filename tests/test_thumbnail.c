@@ -12,7 +12,12 @@
  * ~/.cache/thumbnails is written by every TMS app, so the cache read needs
  * the gate as much as the source decode does, only a PNG may be decoded
  * from it at all, and its size is bounded (test_oversize_entry_regenerated
- * pins GGAZE_THUMB_ENTRY_MAX_BYTES from both sides). The cancellation pair
+ * pins GGAZE_THUMB_ENTRY_MAX_BYTES from both sides) -- in bytes and, by
+ * the header it declares them in, in pixels: an entry larger than the
+ * bucket it sits in is regenerated without being decoded
+ * (test_entry_over_bucket_regenerated pins the bucket from both sides,
+ * test_huge_declared_entry_not_decoded what such a decode cost; cp4). The
+ * cancellation pair
  * at the end proves a pre-cancelled request opens neither the entry nor the
  * source (inotify, test_precancelled_request) and that the task's
  * GCancellable reaches the cache read itself (test_cancel_mid_entry_read
@@ -50,6 +55,7 @@
 #include "ggaze-config.h"
 #include "loader/detect.h"
 #include "open_counter.h"
+#include "png_build.h"
 #include "tiny_images.h"
 #include "wait_until.h"
 
@@ -1220,6 +1226,206 @@ test_oversize_entry_regenerated(void) {
    g_free(c_tmp);
 }
 
+/* --- an entry's declared size (task cp4) --------------------------------- */
+
+/* Plant, at c_ent, a valid u_w x u_h PNG (1-bit, a few KB whatever the
+ * size: png_build.h) that passes for a CURRENT entry of p_file: its true
+ * Thumb::URI and Thumb::MTime, as _entry_is_current() wants them. Nothing
+ * but its declared size can be held against it, so what a request then
+ * returns says whether that size was looked at -- an entry without the
+ * keys is regenerated as stale either way and shows nothing. */
+static void
+_plant_current_png(GFile *p_file, const char *c_ent, guint32 u_w, guint32 u_h) {
+   char *c_uri = g_file_get_uri(p_file);
+   char  c_mtime[32];
+   g_snprintf(c_mtime, sizeof(c_mtime), "%" G_GINT64_FORMAT, _mtime_of(p_file));
+   const char *const c_text[] = {"Thumb::URI", c_uri, "Thumb::MTime", c_mtime,
+                                 NULL};
+
+   GByteArray *p_png = ggtest_png_1bit_new(u_w, u_h, c_text);
+   char       *c_dir = g_path_get_dirname(c_ent);
+   g_assert_cmpint(g_mkdir_with_parents(c_dir, 0700), ==, 0);
+   g_free(c_dir);
+   g_assert_true(g_file_set_contents(c_ent, (const gchar *)p_png->data,
+                                     (gssize)p_png->len, NULL));
+   g_byte_array_unref(p_png);
+   g_free(c_uri);
+}
+
+/* The size the PNG at c_path declares, read from its header bytes alone
+ * (detect.h) -- never by decoding it: the entries these tests plant are
+ * the ones no decoder may see. */
+static void
+_declared_size(const char *c_path, guint32 *p_w, guint32 *p_h) {
+   gchar *c_buf = NULL;
+   gsize  u_len = 0;
+   g_assert_true(g_file_get_contents(c_path, &c_buf, &u_len, NULL));
+   g_assert_true(detect_header_dims((const guint8 *)c_buf, u_len, p_w, p_h));
+   g_free(c_buf);
+}
+
+/* One request for p_file at i_size against a planted u_w x u_h entry that
+ * is current in every other respect. TRUE when the planted entry was
+ * SERVED (its exact size came back and the entry is untouched); FALSE when
+ * it was regenerated -- then the texture is the source's own 6x3 (plain.jpg
+ * is never enlarged) and the entry on disk is that thumbnail again. Any
+ * third outcome fails here. */
+static gboolean
+_planted_size_is_served(GFile *p_file, int i_size, guint32 u_w, guint32 u_h) {
+   char *c_ent = thumbnail_cache_path(p_file, i_size);
+   _plant_current_png(p_file, c_ent, u_w, u_h);
+   GdkTexture *p_tex = _get_thumb_fresh(p_file, i_size);
+   g_assert_nonnull(p_tex);
+   guint32 u_got_w = (guint32)gdk_texture_get_width(p_tex);
+   guint32 u_got_h = (guint32)gdk_texture_get_height(p_tex);
+   g_object_unref(p_tex);
+   guint32 u_ent_w = 0;
+   guint32 u_ent_h = 0;
+   _declared_size(c_ent, &u_ent_w, &u_ent_h);
+   g_free(c_ent);
+   gboolean b_served = (u_got_w == u_w && u_got_h == u_h);
+   g_test_message("%ux%u entry, request %d: got %ux%u, entry now %ux%u", u_w,
+                  u_h, i_size, u_got_w, u_got_h, u_ent_w, u_ent_h);
+   if (b_served) {
+      g_assert_cmpuint(u_ent_w, ==, u_w);
+      g_assert_cmpuint(u_ent_h, ==, u_h);
+   } else {
+      g_assert_cmpuint(u_got_w, ==, 6);
+      g_assert_cmpuint(u_got_h, ==, 3);
+      g_assert_cmpuint(u_ent_w, ==, 6);
+      g_assert_cmpuint(u_ent_h, ==, 3);
+   }
+   return (b_served);
+}
+
+/* A cache entry may be as large as the bucket it sits in and no larger
+ * (freedesktop TMS: normal 128, large 256, x-large 512 a side). One that
+ * declares more was not written by a conforming program, whatever its
+ * Thumb::* keys say, and pre-fix it was decoded at its declared size and
+ * handed to the grid as the "thumbnail": a current-looking 129x1 entry
+ * came back 129 wide from the 128 bucket, and nothing but the loader's
+ * 100-megapixel cap stood between a planted entry and a 400 MB texture
+ * per pool worker (task cp4). Pinned from both sides, per bucket and per
+ * axis: exactly the bucket is served from disk, one pixel more is
+ * regenerated -- and the 129 the normal bucket refuses is fine in the
+ * large one, so the bound is the bucket's and not a constant. */
+static void
+test_entry_over_bucket_regenerated(void) {
+   static const int i_buckets[] = {128, 256, 512};
+   char            *c_tmp       = _copy_fixture_to_tmp("plain.jpg");
+   GFile           *p_file      = g_file_new_for_path(c_tmp);
+
+   for (gsize u = 0; u < G_N_ELEMENTS(i_buckets); u++) {
+      int     i_size = i_buckets[u];
+      guint32 u_max  = (guint32)i_size;
+      g_assert_true(_planted_size_is_served(p_file, i_size, u_max, 1));
+      g_assert_true(_planted_size_is_served(p_file, i_size, 1, u_max));
+      g_assert_false(_planted_size_is_served(p_file, i_size, u_max + 1, 1));
+      g_assert_false(_planted_size_is_served(p_file, i_size, 1, u_max + 1));
+   }
+   g_assert_true(_planted_size_is_served(p_file, 256, 129, 1));
+
+   for (gsize u = 0; u < G_N_ELEMENTS(i_buckets); u++) {
+      char *c_ent = thumbnail_cache_path(p_file, i_buckets[u]);
+      unlink(c_ent);
+      g_free(c_ent);
+   }
+   g_object_unref(p_file);
+   unlink(c_tmp);
+   g_free(c_tmp);
+}
+
+/* Start a new peak-memory measurement for this process: "5" written to
+ * /proc/self/clear_refs sets VmHWM back to the current resident size
+ * (Linux 4.0 on). FALSE when the kernel will not have it. */
+static gboolean
+_peak_rss_reset(void) {
+   int i_fd = open("/proc/self/clear_refs", O_WRONLY);
+   if (i_fd < 0) {
+      return (FALSE);
+   }
+   gboolean b_ok = (write(i_fd, "5", 1) == 1);
+   close(i_fd);
+   return (b_ok);
+}
+
+/* A field of /proc/self/status in kB: "VmHWM:" is the peak resident size
+ * since the last reset, "VmRSS:" the current one. */
+static guint64
+_status_kb(const char *c_field) {
+   gchar *c_status = NULL;
+   g_assert_true(
+      g_file_get_contents("/proc/self/status", &c_status, NULL, NULL));
+   const char *c_at = strstr(c_status, c_field);
+   g_assert_nonnull(c_at);
+   guint64 u_kb = g_ascii_strtoull(c_at + strlen(c_field), NULL, 10);
+   g_free(c_status);
+   return (u_kb);
+}
+
+/* The most a thumbnail request for a 6x3 JPEG may add to this process's
+ * resident memory while it runs. A request that regenerates costs a few
+ * MiB (the pool's threads, gdk-pixbuf's modules); the decode this bounds
+ * out is 100 megapixels, 300 MiB as RGB before anything looks at it. */
+#define GGAZE_ENTRY_DECODE_RSS_BUDGET_KB (96u * 1024u)
+
+/* The task's own case: a 12 KB entry declaring 10001x10001 -- just over
+ * the loader's pixel cap, so the decode was refused AFTERWARDS and the
+ * request ended exactly as it does now (regenerated, entry rewritten);
+ * what it cost on the way is the defect, once per pool worker. So the
+ * outcome is asserted and then the cost: the request's peak resident
+ * memory, measured from a reset just before it. Without the header check
+ * the peak was 425 MB against 29 MB before the request (gdk-pixbuf 2.44,
+ * whose glycin loader decodes in a sandbox process and still hands the
+ * whole picture back to this one); gdk-pixbuf 2.42's libpng module, CI's,
+ * decodes in this process outright. A kernel that will not reset the peak
+ * leaves the cost unmeasured, and the test says so (SKIP) instead of
+ * passing on the outcome alone -- test_entry_over_bucket_regenerated is
+ * the check that needs no measurement. */
+static void
+test_huge_declared_entry_not_decoded(void) {
+   char  *c_tmp  = _copy_fixture_to_tmp("plain.jpg");
+   GFile *p_file = g_file_new_for_path(c_tmp);
+   char  *c_ent  = thumbnail_cache_path(p_file, 128);
+   _plant_current_png(p_file, c_ent, 10001, 10001);
+   struct stat st;
+   g_assert_cmpint(stat(c_ent, &st), ==, 0);
+   g_assert_cmpuint((guint64)st.st_size, <, 64 * 1024);
+
+   gboolean    b_reset  = _peak_rss_reset();
+   guint64     u_before = _status_kb(b_reset ? "VmHWM:" : "VmRSS:");
+   GdkTexture *p_tex    = _get_thumb_fresh(p_file, 128);
+   guint64     u_peak   = _status_kb("VmHWM:");
+
+   g_assert_nonnull(p_tex);
+   g_assert_cmpint(gdk_texture_get_width(p_tex), ==, 6);
+   g_assert_cmpint(gdk_texture_get_height(p_tex), ==, 3);
+   g_object_unref(p_tex);
+   guint32 u_w = 0;
+   guint32 u_h = 0;
+   _declared_size(c_ent, &u_w, &u_h);
+   g_assert_cmpuint(u_w, ==, 6);
+   g_assert_cmpuint(u_h, ==, 3);
+   g_assert_cmpint(_cached_mtime(c_ent), ==, _mtime_of(p_file));
+
+   g_test_message("peak RSS %" G_GUINT64_FORMAT " kB, %" G_GUINT64_FORMAT
+                  " kB before the request (reset %s)",
+                  u_peak, u_before, b_reset ? "ok" : "refused");
+   if (b_reset) {
+      g_assert_cmpuint(u_peak, <, u_before + GGAZE_ENTRY_DECODE_RSS_BUDGET_KB);
+   }
+
+   unlink(c_ent);
+   g_free(c_ent);
+   g_object_unref(p_file);
+   unlink(c_tmp);
+   g_free(c_tmp);
+   if (!b_reset) {
+      g_test_skip("cannot reset VmHWM (/proc/self/clear_refs): the request's "
+                  "peak memory was not measured");
+   }
+}
+
 /* --- cancellation -------------------------------------------------------- */
 
 /* One request for p_file at i_size with p_cancel through a fresh Thumbnail,
@@ -1594,6 +1800,10 @@ _add_gate_tests(void) {
                    test_non_png_entry_regenerated);
    g_test_add_func("/thumbnail/oversize_entry_regenerated",
                    test_oversize_entry_regenerated);
+   g_test_add_func("/thumbnail/entry_over_bucket_regenerated",
+                   test_entry_over_bucket_regenerated);
+   g_test_add_func("/thumbnail/huge_declared_entry_not_decoded",
+                   test_huge_declared_entry_not_decoded);
 }
 
 static void
