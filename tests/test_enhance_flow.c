@@ -1734,9 +1734,9 @@ test_save_exports_then_applies_deferred_select(void) {
  * read-only folder / full disk lost the enhancement AND navigated away,
  * painting the error message onto a window nobody would look at again.
  *
- * The failure is provoked by making the folder read-only, so the export
- * cannot be created; enhancer.c's _save_buffer stats the destination
- * afterwards and reports failure. */
+ * The failure is provoked by making the folder read-only, so the export's
+ * temp file cannot be created there; enhancer.c's _write_export reports
+ * the OS's reason (zn4) and leaves nothing behind. */
 static void
 test_failed_save_keeps_preview_and_aborts(void) {
    if (geteuid() == 0) {

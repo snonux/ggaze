@@ -19,7 +19,9 @@
 
 #include "enhancer.h"
 
+#include <errno.h>
 #include <math.h>
+#include <unistd.h> /* W_OK */
 
 #include <glib.h>
 #include <glib/gstdio.h>
@@ -31,6 +33,13 @@
 #include "enhancer-gegl.h"
 #include "enhancer-private.h"
 #include "ggaze-config.h"
+
+#if GGAZE_HAVE_JPEG
+#include <stdio.h> /* jpeglib.h needs FILE */
+#include <jpeglib.h>
+#include <setjmp.h>
+#endif
+
 #include "icc.h"                /* is there a profile to manage at all? */
 #include "info.h"               /* EXIF Orientation for the GEGL decode */
 #include "loader/detect.h"      /* format sniff + the shared size caps */
@@ -804,7 +813,8 @@ enhancer_apply(GeglBuffer *p_in, const EnhancerPreset *p_preset,
 /* --- export (decision #45: the profile travels with the pixels) ---------
  *
  * The buffer's babl format carries the image's colour space (see the
- * ICC-aware load below). gegl:png-save and gegl:jpg-save embed that space's
+ * ICC-aware load below). gegl:png-save and the JPEG encoder below (as
+ * gegl:jpg-save did before zn4, see further down) embed that space's
  * profile, i.e. the bytes babl keeps for the space: the source's own when
  * babl made the space from them, but babl answers a profile equivalent to
  * one it has seen (the same curves, primaries within 0.001:
@@ -813,17 +823,49 @@ enhancer_apply(GeglBuffer *p_in, const EnhancerPreset *p_preset,
  * export carries an equivalent profile -- same colours, possibly another
  * file's description -- and the source's bytes only when it was the first
  * of its kind this process met. Embedding the source's own bytes would mean
- * writing the PNG / JPEG profile chunk ourselves after GEGL's saver; not
+ * carrying them beside the buffer down to the savers; not
  * worth it for identical colours. gegl:webp-save embeds nothing -- and needs no
  * conversion node for it: it reads the buffer as "R'G'B'A u8" with no space,
  * i.e. sRGB, so babl converts the pixels on the way out (a test with
  * gegl:convert-space hidden proves it), and an untagged WebP is exactly what
  * every viewer reads as sRGB. An sRGB buffer (every file without a managed
- * profile) exports exactly as before. */
+ * profile) exports exactly as before.
+ *
+ * How the file reaches the disk (zn4). Nothing appears at the destination
+ * until the whole file exists: every format is written to a hidden sibling
+ * temp file (the same folder, so the final rename is atomic and needs no
+ * space of its own; the navigator lists no dotfile), checked there, and
+ * renamed over the destination. On any failure the temp file is unlinked,
+ * the destination is left as it was, and the GError says what the OS
+ * said.
+ *
+ * PNG and WebP are written by GEGL's savers, which report a failed write
+ * as a g_warning and nothing else: they returned over a truncated file,
+ * which the check this replaces ("a new non-empty file appeared") called a
+ * success -- status "Saved", preview no longer dirty, the edit gone. So the
+ * temp file is verified (_png_whole, _webp_whole), and when it is not
+ * whole the OS is asked why with one more byte (_write_errno).
+ *
+ * JPEG is no longer written by gegl:jpg-save: it runs libjpeg under the
+ * default error manager, whose error_exit() calls exit(). A write that
+ * failed ("Suspension not allowed here") or a side over 65500 pixels ended
+ * the whole process from the export worker, leaving a partial file. ggaze
+ * encodes the JPEG itself, with gegl:jpg-save's settings: libjpeg under a
+ * longjmp handler (the pattern of loader/intact.c), or gdk-pixbuf's encoder
+ * in a build without the `jpeg` feature; an oversized image is refused
+ * before either sees it. */
 
-/* Pick the GEGL saver op and (for jpeg) quality from the output extension.
- * Returns the op name, or NULL if the extension is unsupported / the op is
- * not installed. ju0: never write JPEG bytes into a .png. */
+/* The export's own JPEG encoder (_save_jpeg), in the place of a GEGL saver
+ * op's name. Compared by pointer. */
+static const char SAVER_JPEG[] = "ggaze:jpeg";
+
+#define ENHANCER_JPEG_QUALITY 95
+/* The most a side of a JPEG may be (libjpeg's JPEG_MAX_DIMENSION). */
+#define ENHANCER_JPEG_MAX_SIDE 65500
+
+/* Pick the saver from the output extension: a GEGL op's name for PNG and
+ * WebP, SAVER_JPEG for JPEG. NULL if the extension is unsupported / the op
+ * is not installed. ju0: never write JPEG bytes into a .png. */
 static const char *
 _saver_for_ext(GFile *p_out) {
    char       *c_base = g_file_get_basename(p_out);
@@ -835,53 +877,467 @@ _saver_for_ext(GFile *p_out) {
       } else if (g_ascii_strcasecmp(c_dot, ".webp") == 0) {
          c_op = "gegl:webp-save";
       } else {
-         c_op = "gegl:jpg-save";
+         c_op = SAVER_JPEG;
       }
    }
    g_free(c_base);
    /* webp-save ships as a plugin; only promise it if installed. */
-   if (c_op != NULL && !_has_op(c_op)) {
+   if (c_op != NULL && c_op != SAVER_JPEG && !_has_op(c_op)) {
       return (NULL);
    }
    return (c_op);
 }
 
-/* Run the save graph: buffer-source -> the saver op at c_path. */
+/* What a failed write or open is reported as: GIO's error, which carries
+ * the OS's own words ("Error writing to file: No space left on device")
+ * under the matching G_IO_ERROR code, behind what the export was doing. */
+#define WRITE_FAILED "enhancer: cannot write the export: "
+
+/* --- the JPEG encoder ---------------------------------------------------- */
+
+#if GGAZE_HAVE_JPEG
+
+/* libjpeg's error manager with a way back: error_exit() longjmps instead
+ * of calling exit(). */
+typedef struct {
+   struct jpeg_error_mgr pub;
+   jmp_buf               buf;
+} _JpegErr;
+
+static void
+_jpeg_error_exit(j_common_ptr p_cinfo) {
+   longjmp(((_JpegErr *)p_cinfo->err)->buf, 1);
+}
+
+/* The destination manager: libjpeg fills c_block, which goes straight to
+ * the temp file's stream, so the encoded file is never held in memory and
+ * a failed write is known by its own error (p_write_err; NULL when the
+ * longjmp was for an error of libjpeg's). On the heap, so what is set
+ * after setjmp() can be read after the longjmp. */
+typedef struct {
+   struct jpeg_destination_mgr pub;
+   GOutputStream              *p_os; /* borrowed */
+   GError                     *p_write_err;
+   JOCTET                      c_block[65536];
+} _JpegDest;
+
+static void
+_jpeg_dest_init(j_compress_ptr p_c) {
+   _JpegDest *p_dest            = (_JpegDest *)p_c->dest;
+   p_dest->pub.next_output_byte = p_dest->c_block;
+   p_dest->pub.free_in_buffer   = sizeof(p_dest->c_block);
+}
+
+/* Write the first u_len bytes of the block and start it over. A failed
+ * write leaves through the error handler with its error kept: returning
+ * FALSE would only make libjpeg raise "Suspension not allowed here". */
+static void
+_jpeg_dest_flush(j_compress_ptr p_c, gsize u_len) {
+   _JpegDest *p_dest = (_JpegDest *)p_c->dest;
+   if (!g_output_stream_write_all(p_dest->p_os, p_dest->c_block, u_len, NULL,
+                                  NULL, &p_dest->p_write_err)) {
+      longjmp(((_JpegErr *)p_c->err)->buf, 1);
+   }
+   _jpeg_dest_init(p_c);
+}
+
+/* libjpeg calls this with the block FULL, whatever free_in_buffer says. */
+static boolean
+_jpeg_dest_empty(j_compress_ptr p_c) {
+   _jpeg_dest_flush(p_c, sizeof(((_JpegDest *)p_c->dest)->c_block));
+   return (TRUE);
+}
+
+static void
+_jpeg_dest_term(j_compress_ptr p_c) {
+   _JpegDest *p_dest = (_JpegDest *)p_c->dest;
+   _jpeg_dest_flush(p_c, sizeof(p_dest->c_block) - p_dest->pub.free_in_buffer);
+}
+
+/* gegl:jpg-save's settings, so the copy is the file it always was: RGB
+ * rows, quality 95, optimised Huffman tables, progressive, no chroma
+ * subsampling. */
+static void
+_jpeg_configure(j_compress_ptr p_c, _JpegDest *p_dest, gint i_w, gint i_h) {
+   p_dest->pub.init_destination    = _jpeg_dest_init;
+   p_dest->pub.empty_output_buffer = _jpeg_dest_empty;
+   p_dest->pub.term_destination    = _jpeg_dest_term;
+   p_c->dest                       = &p_dest->pub;
+   p_c->image_width                = (JDIMENSION)i_w;
+   p_c->image_height               = (JDIMENSION)i_h;
+   p_c->input_components           = 3;
+   p_c->in_color_space             = JCS_RGB;
+   jpeg_set_defaults(p_c);
+   jpeg_set_quality(p_c, ENHANCER_JPEG_QUALITY, TRUE);
+   p_c->optimize_coding = TRUE;
+   jpeg_simple_progression(p_c);
+   for (gint i = 0; i < 3; i++) {
+      p_c->comp_info[i].h_samp_factor = 1;
+      p_c->comp_info[i].v_samp_factor = 1;
+   }
+}
+
+/* One APP2 segment holds this much of a profile: 65533 bytes of payload
+ * less the 14 of "ICC_PROFILE\0", the segment's number and their count. */
+#define JPEG_ICC_PART 65519
+
+/* Embed p_space's ICC profile (the bytes babl keeps for it, see "export"
+ * above) as APP2 segments, right after the header as the ICC spec asks.
+ * A profile past 255 segments cannot be numbered and is left out. */
+static void
+_jpeg_write_icc(j_compress_ptr p_c, const Babl *p_space) {
+   static const char TAG[12] = "ICC_PROFILE";
+   int               i_len   = 0;
+   const char       *p_icc   = babl_space_get_icc(p_space, &i_len);
+   guint             u_len   = p_icc != NULL && i_len > 0 ? (guint)i_len : 0;
+   guint             u_parts = (u_len + JPEG_ICC_PART - 1) / JPEG_ICC_PART;
+   for (guint u = 0; u_parts <= 255 && u < u_parts; u++) {
+      const char *p_part = p_icc + (gsize)u * JPEG_ICC_PART;
+      guint       u_part = MIN(u_len - u * JPEG_ICC_PART, JPEG_ICC_PART);
+      jpeg_write_m_header(p_c, JPEG_APP0 + 2, u_part + 14);
+      for (guint i = 0; i < sizeof(TAG); i++) {
+         jpeg_write_m_byte(p_c, TAG[i]);
+      }
+      jpeg_write_m_byte(p_c, (int)u + 1);
+      jpeg_write_m_byte(p_c, (int)u_parts);
+      for (guint i = 0; i < u_part; i++) {
+         jpeg_write_m_byte(p_c, (guchar)p_part[i]);
+      }
+   }
+}
+
+/* What the longjmp was for: the failed write (taken from p_dest), else
+ * libjpeg's own message. */
+static void
+_jpeg_set_error(j_compress_ptr p_c, _JpegDest *p_dest, GError **p_err) {
+   if (p_dest->p_write_err != NULL) {
+      g_propagate_prefixed_error(p_err, g_steal_pointer(&p_dest->p_write_err),
+                                 WRITE_FAILED);
+      return;
+   }
+   char c_msg[JMSG_LENGTH_MAX] = "";
+   (*p_c->err->format_message)((j_common_ptr)p_c, c_msg);
+   g_set_error(p_err, G_IO_ERROR, G_IO_ERROR_FAILED,
+               "enhancer: JPEG encoder: %s", c_msg);
+}
+
+/* Encode p_buf to p_os as a JPEG, a row at a time (as gegl:jpg-save read
+ * it), in the buffer's own colour space with that space's profile
+ * embedded. FALSE with p_err set when a write fails or libjpeg gives up;
+ * never exits. No local set after setjmp() is read after the longjmp. */
+static gboolean
+_encode_jpeg(GeglBuffer *p_buf, GOutputStream *p_os, GError **p_err) {
+   const GeglRectangle *p_ext = gegl_buffer_get_extent(p_buf);
+   const Babl *p_space = babl_format_get_space(gegl_buffer_get_format(p_buf));
+   const Babl *p_fmt   = babl_format_with_space("R'G'B' u8", p_space);
+   struct jpeg_compress_struct t_c;
+   _JpegErr                    t_err;
+   _JpegDest                  *p_dest = g_new0(_JpegDest, 1);
+   JSAMPLE                    *p_row  = g_malloc((gsize)p_ext->width * 3);
+   p_dest->p_os                       = p_os;
+   t_c.err                            = jpeg_std_error(&t_err.pub);
+   t_err.pub.error_exit               = _jpeg_error_exit;
+   if (setjmp(t_err.buf)) {
+      _jpeg_set_error(&t_c, p_dest, p_err);
+      jpeg_destroy_compress(&t_c);
+      g_free(p_row);
+      g_free(p_dest);
+      return (FALSE);
+   }
+   jpeg_create_compress(&t_c);
+   _jpeg_configure(&t_c, p_dest, p_ext->width, p_ext->height);
+   jpeg_start_compress(&t_c, TRUE);
+   _jpeg_write_icc(&t_c, p_space);
+   while (t_c.next_scanline < t_c.image_height) {
+      GeglRectangle t_line = {p_ext->x, p_ext->y + (gint)t_c.next_scanline,
+                              p_ext->width, 1};
+      gegl_buffer_get(p_buf, &t_line, 1.0, p_fmt, p_row, GEGL_AUTO_ROWSTRIDE,
+                      GEGL_ABYSS_NONE);
+      jpeg_write_scanlines(&t_c, &p_row, 1);
+   }
+   jpeg_finish_compress(&t_c);
+   jpeg_destroy_compress(&t_c);
+   g_free(p_row);
+   g_free(p_dest);
+   return (TRUE);
+}
+
+#else /* !GGAZE_HAVE_JPEG */
+
+/* The same JPEG from gdk-pixbuf's encoder, for a build without the `jpeg`
+ * feature (no libjpeg to link): quality 95 and the space's profile, but
+ * the encoder's own sampling and scan layout, and the whole image held as
+ * RGB8 beside the encoded file while it runs. It reports a failure as a
+ * GError and never exits, which is what matters here. */
+static gboolean
+_encode_jpeg(GeglBuffer *p_buf, GOutputStream *p_os, GError **p_err) {
+   const GeglRectangle *p_ext = gegl_buffer_get_extent(p_buf);
+   const Babl *p_space = babl_format_get_space(gegl_buffer_get_format(p_buf));
+   const Babl *p_fmt   = babl_format_with_space("R'G'B' u8", p_space);
+   gint        i_w = p_ext->width, i_h = p_ext->height, i_len = 0;
+   guchar     *p_px = g_malloc((gsize)i_w * i_h * 3);
+   gegl_buffer_get(p_buf, p_ext, 1.0, p_fmt, p_px, i_w * 3, GEGL_ABYSS_NONE);
+   GdkPixbuf *p_pix = gdk_pixbuf_new_from_data(
+      p_px, GDK_COLORSPACE_RGB, FALSE, 8, i_w, i_h, i_w * 3, NULL, NULL);
+   const char *p_icc = babl_space_get_icc(p_space, &i_len);
+   char       *c_icc = p_icc != NULL && i_len > 0
+                          ? g_base64_encode((const guchar *)p_icc, (gsize)i_len)
+                          : NULL;
+   char       *c_q   = g_strdup_printf("%d", ENHANCER_JPEG_QUALITY);
+   gchar      *p_out = NULL;
+   gsize       u_out = 0;
+   gboolean    b_ok  = gdk_pixbuf_save_to_buffer(
+      p_pix, &p_out, &u_out, "jpeg", p_err, "quality", c_q,
+      c_icc != NULL ? "icc-profile" : NULL, c_icc, NULL);
+   if (!b_ok) {
+      g_prefix_error(p_err, "enhancer: JPEG encoder: ");
+   } else if (!g_output_stream_write_all(p_os, p_out, u_out, NULL, NULL,
+                                         p_err)) {
+      g_prefix_error(p_err, WRITE_FAILED);
+      b_ok = FALSE;
+   }
+   g_free(p_out);
+   g_free(c_q);
+   g_free(c_icc);
+   g_object_unref(p_pix);
+   g_free(p_px);
+   return (b_ok);
+}
+
+#endif /* GGAZE_HAVE_JPEG */
+
+/* Encode p_buf as a JPEG into the NEW file c_tmp (created exclusively,
+ * with the mode any new file gets). A side JPEG cannot hold is refused
+ * here, before any encoder runs (libjpeg's own refusal was the exit()
+ * described above). */
+static gboolean
+_save_jpeg(GeglBuffer *p_buf, const char *c_tmp, GError **p_err) {
+   gint i_w = gegl_buffer_get_width(p_buf);
+   gint i_h = gegl_buffer_get_height(p_buf);
+   if (i_w < 1 || i_h < 1 || i_w > ENHANCER_JPEG_MAX_SIDE ||
+       i_h > ENHANCER_JPEG_MAX_SIDE) {
+      g_set_error(p_err, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
+                  "enhancer: a JPEG holds 1 to %d pixels a side "
+                  "(the image is %dx%d)",
+                  ENHANCER_JPEG_MAX_SIDE, i_w, i_h);
+      return (FALSE);
+   }
+   GFile             *p_tmp = g_file_new_for_path(c_tmp);
+   GFileOutputStream *p_os =
+      g_file_create(p_tmp, G_FILE_CREATE_NONE, NULL, p_err);
+   g_object_unref(p_tmp);
+   if (p_os == NULL) {
+      g_prefix_error(p_err, WRITE_FAILED);
+      return (FALSE);
+   }
+   gboolean b_ok = _encode_jpeg(p_buf, G_OUTPUT_STREAM(p_os), p_err);
+   if (b_ok && !g_output_stream_close(G_OUTPUT_STREAM(p_os), NULL, p_err)) {
+      g_prefix_error(p_err, WRITE_FAILED);
+      b_ok = FALSE;
+   }
+   g_object_unref(p_os); /* closes it, if a failure above left it open */
+   return (b_ok);
+}
+
+/* --- GEGL's savers (PNG, WebP) and the check of what they wrote ---------- */
+
+/* Run the save graph: buffer-source -> the saver op at c_path. The op
+ * reports nothing: see _save_via_gegl. */
 static void
 _run_save_graph(GeglBuffer *p_buf, const char *c_op, const char *c_path) {
    GeglNode *p_graph = gegl_node_new();
    GeglNode *p_src   = gegl_node_new_child(
       p_graph, "operation", "gegl:buffer-source", "buffer", p_buf, NULL);
-   GeglNode *p_save;
-   if (g_str_equal(c_op, "gegl:jpg-save")) {
-      p_save = gegl_node_new_child(p_graph, "operation", c_op, "path", c_path,
-                                   "quality", 95, NULL);
-   } else {
-      p_save =
-         gegl_node_new_child(p_graph, "operation", c_op, "path", c_path, NULL);
-   }
+   GeglNode *p_save =
+      gegl_node_new_child(p_graph, "operation", c_op, "path", c_path, NULL);
    gegl_node_link(p_src, p_save);
    gegl_node_process(p_save);
    g_object_unref(p_graph);
 }
 
-/* ku0: a real write is a non-empty file that is new, or changed since the
- * stat taken before the save (a pre-existing path proves nothing). */
+/* Read u_n bytes of c_path into p_out -- its last u_n with b_tail, else its
+ * first -- and its size into *pu_size. FALSE if it cannot be read or is
+ * shorter than that. */
 static gboolean
-_save_produced_file(const char *c_path, gboolean b_existed,
-                    const GStatBuf *p_before) {
-   GStatBuf st_after;
-   if (g_stat(c_path, &st_after) != 0 || st_after.st_size <= 0) {
-      return (FALSE);
+_read_edge(const char *c_path, gboolean b_tail, guint8 *p_out, gsize u_n,
+           guint64 *pu_size) {
+   GFile            *p_file = g_file_new_for_path(c_path);
+   GFileInputStream *p_in   = g_file_read(p_file, NULL, NULL);
+   GSeekable        *p_seek = (GSeekable *)p_in;
+   gsize             u_got  = 0;
+   gboolean          b_ok =
+      p_in != NULL && g_seekable_seek(p_seek, 0, G_SEEK_END, NULL, NULL);
+   if (b_ok) {
+      *pu_size     = (guint64)g_seekable_tell(p_seek);
+      goffset i_at = b_tail ? (goffset)(*pu_size - u_n) : 0;
+      b_ok = *pu_size >= u_n &&
+             g_seekable_seek(p_seek, i_at, G_SEEK_SET, NULL, NULL) &&
+             g_input_stream_read_all(G_INPUT_STREAM(p_in), p_out, u_n, &u_got,
+                                     NULL, NULL) &&
+             u_got == u_n;
    }
-   return (!b_existed || st_after.st_mtime != p_before->st_mtime ||
-           st_after.st_size != p_before->st_size);
+   g_clear_object(&p_in);
+   g_object_unref(p_file);
+   return (b_ok);
 }
 
-/* Save p_buf to p_out with the format chosen by the output extension.
- * ju0: pick the saver by extension (jpg q95 / png / webp). ku0: verify the
- * save actually produced a non-empty, newer file instead of trusting a
- * pre-existing path. Returns TRUE on a real write. */
+/* TRUE iff the PNG at c_tmp is whole: intact_png's walk -- every chunk
+ * within the file up to IEND, the critical CRCs, the image data inflating
+ * to the size IHDR declares. An export past the LOADER's size caps (a
+ * straighten without auto-crop grows the image) is refused by that walk
+ * for its size alone; it is whole iff it ends with the IEND chunk, which
+ * a saver that only ever appends writes last. */
+static gboolean
+_png_whole(const char *c_tmp, GError **p_err) {
+   static const guint8 IEND[12] = {0,   0,   0,    0,    'I',  'E',
+                                   'N', 'D', 0xae, 0x42, 0x60, 0x82};
+   GFile              *p_tmp    = g_file_new_for_path(c_tmp);
+   GError             *p_why    = NULL;
+   gboolean            b_ok     = intact_png(p_tmp, NULL, NULL, &p_why);
+   g_object_unref(p_tmp);
+   if (!b_ok && g_error_matches(p_why, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED)) {
+      guint8  c_end[sizeof(IEND)];
+      guint64 u_size = 0;
+      b_ok           = _read_edge(c_tmp, TRUE, c_end, sizeof(c_end), &u_size) &&
+                       memcmp(c_end, IEND, sizeof(IEND)) == 0;
+      if (b_ok) {
+         g_clear_error(&p_why);
+      }
+   }
+   if (!b_ok) {
+      g_propagate_error(p_err, p_why);
+   }
+   return (b_ok);
+}
+
+/* TRUE iff the WebP at c_tmp is whole: the RIFF header (which libwebp
+ * writes first, with the final size in it) accounts for exactly the
+ * file's length. The saver only ever appends, so any write that failed
+ * leaves the file shorter than that; no decode is needed to tell, and no
+ * WebP decoder is certain to be installed. */
+static gboolean
+_webp_whole(const char *c_tmp, GError **p_err) {
+   guint8  c_hdr[12];
+   guint64 u_size = 0;
+   guint32 u_riff = 0;
+   if (_read_edge(c_tmp, FALSE, c_hdr, sizeof(c_hdr), &u_size)) {
+      memcpy(&u_riff, c_hdr + 4, sizeof(u_riff));
+      if (memcmp(c_hdr, "RIFF", 4) == 0 && memcmp(c_hdr + 8, "WEBP", 4) == 0 &&
+          (guint64)GUINT32_FROM_LE(u_riff) + 8 == u_size) {
+         return (TRUE);
+      }
+   }
+   g_set_error(p_err, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+               "WebP is missing or cut short");
+   return (FALSE);
+}
+
+/* Why could the saver not write c_tmp whole? GEGL keeps the reason to
+ * itself, so ask the OS the same question: append one byte (creating the
+ * file if the saver never could). FALSE with that write's error -- what a
+ * full disk, a quota, a read-only or missing folder answer -- or TRUE when
+ * the write now goes through. The caller unlinks c_tmp either way. */
+static gboolean
+_can_append(const char *c_tmp, GError **p_err) {
+   GFile             *p_tmp = g_file_new_for_path(c_tmp);
+   GFileOutputStream *p_os =
+      g_file_append_to(p_tmp, G_FILE_CREATE_NONE, NULL, p_err);
+   GOutputStream *p_out = (GOutputStream *)p_os;
+   gboolean b_ok = p_os != NULL &&
+                   g_output_stream_write_all(p_out, "", 1, NULL, NULL, p_err) &&
+                   g_output_stream_close(p_out, NULL, p_err);
+   g_clear_object(&p_os);
+   g_object_unref(p_tmp);
+   return (b_ok);
+}
+
+/* Have the GEGL saver c_op write p_buf to c_tmp and verify the file: the
+ * op itself returns nothing to go by. FALSE with the OS's reason when
+ * there is one, else with what the check found. */
+static gboolean
+_save_via_gegl(GeglBuffer *p_buf, const char *c_op, const char *c_tmp,
+               GError **p_err) {
+   GError *p_why = NULL;
+   _run_save_graph(p_buf, c_op, c_tmp);
+   gboolean b_ok = g_str_equal(c_op, "gegl:png-save")
+                      ? _png_whole(c_tmp, &p_why)
+                      : _webp_whole(c_tmp, &p_why);
+   if (b_ok) {
+      return (TRUE);
+   }
+   if (!_can_append(c_tmp, p_err)) {
+      g_prefix_error(p_err, WRITE_FAILED);
+   } else {
+      g_set_error(p_err, G_IO_ERROR, G_IO_ERROR_FAILED,
+                  "enhancer: the export was not written whole (%s)",
+                  p_why->message);
+   }
+   g_clear_error(&p_why);
+   return (FALSE);
+}
+
+/* --- temp file, then rename ---------------------------------------------- */
+
+/* An error for a call that failed with i_errno: c_what, then the OS's own
+ * words for it, under the matching G_IO_ERROR code. */
+static void
+_set_errno_error(GError **p_err, const char *c_what, int i_errno) {
+   g_set_error(p_err, G_IO_ERROR, g_io_error_from_errno(i_errno),
+               "enhancer: %s: %s", c_what, g_strerror(i_errno));
+}
+
+/* A destination that already exists must be one the user may overwrite.
+ * The rename below would replace a read-only file as readily as any other
+ * (the FOLDER's permissions decide a rename), which a saver opening the
+ * destination itself never did (ku0). */
+static gboolean
+_dest_writable(const char *c_path, GError **p_err) {
+   if (g_access(c_path, F_OK) != 0 || g_access(c_path, W_OK) == 0) {
+      return (TRUE);
+   }
+   _set_errno_error(p_err, "cannot replace the file there", errno);
+   return (FALSE);
+}
+
+/* A hidden name beside c_path for the file in the making. Short and
+ * fixed-length, so a destination near NAME_MAX still gets one. */
+static char *
+_temp_sibling(const char *c_path) {
+   char *c_dir  = g_path_get_dirname(c_path);
+   char *c_name = g_strdup_printf(".ggaze-save-%08x.part", g_random_int());
+   char *c_tmp  = g_build_filename(c_dir, c_name, NULL);
+   g_free(c_name);
+   g_free(c_dir);
+   return (c_tmp);
+}
+
+/* Write p_buf with saver c_op to a temp file beside c_path and rename it
+ * into place. TRUE iff c_path is now the whole new file; otherwise the
+ * temp file is gone, c_path is untouched and p_err names the cause. */
+static gboolean
+_write_export(GeglBuffer *p_buf, const char *c_op, const char *c_path,
+              GError **p_err) {
+   if (!_dest_writable(c_path, p_err)) {
+      return (FALSE);
+   }
+   char    *c_tmp = _temp_sibling(c_path);
+   gboolean b_ok  = c_op == SAVER_JPEG
+                       ? _save_jpeg(p_buf, c_tmp, p_err)
+                       : _save_via_gegl(p_buf, c_op, c_tmp, p_err);
+   if (b_ok && g_rename(c_tmp, c_path) != 0) {
+      _set_errno_error(p_err, "cannot put the export in place", errno);
+      b_ok = FALSE;
+   }
+   if (!b_ok) {
+      g_unlink(c_tmp);
+   }
+   g_free(c_tmp);
+   return (b_ok);
+}
+
+/* Save p_buf to p_out with the format chosen by the output extension
+ * (ju0: jpg q95 / png / webp), through a temp file (zn4, "export" above).
+ * Returns TRUE iff p_out is the complete new file. */
 static gboolean
 _save_buffer(GeglBuffer *p_buf, GFile *p_out, GError **p_err) {
    char *c_path = g_file_get_path(p_out);
@@ -897,17 +1353,9 @@ _save_buffer(GeglBuffer *p_buf, GFile *p_out, GError **p_err) {
                   "enhancer: unsupported export extension");
       return (FALSE);
    }
-   GStatBuf st_before;
-   gboolean b_existed = (g_stat(c_path, &st_before) == 0);
-   _run_save_graph(p_buf, c_op, c_path);
-   gboolean b_ok = _save_produced_file(c_path, b_existed, &st_before);
+   gboolean b_ok = _write_export(p_buf, c_op, c_path, p_err);
    g_free(c_path);
-   if (!b_ok) {
-      g_set_error(p_err, G_IO_ERROR, G_IO_ERROR_FAILED,
-                  "enhancer: export produced no valid file");
-      return (FALSE);
-   }
-   return (TRUE);
+   return (b_ok);
 }
 
 gboolean

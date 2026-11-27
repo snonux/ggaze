@@ -4,7 +4,10 @@
 #include "transform.h"
 #include <glib.h>
 #include <glib/gstdio.h>
+#include <errno.h>
+#include <signal.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <unistd.h>
 
 /* Query the platform content type for p_path; return a non-NULL string
@@ -63,6 +66,23 @@ test_builtin_presets(void) {
    enhancer_delete(e);
 }
 
+/* The names in c_dir, hidden ones included: the destination AND anything
+ * an export left beside it (zn4: it writes a sibling temp file first). */
+static guint
+_dir_entries(const char *c_dir) {
+   GDir *p_dir = g_dir_open(c_dir, 0, NULL);
+   g_assert_nonnull(p_dir);
+   guint u_n = 0;
+   while (g_dir_read_name(p_dir) != NULL) {
+      u_n++;
+   }
+   g_dir_close(p_dir);
+   return (u_n);
+}
+
+/* /enhancer/export: a JPEG export of a 2x2 buffer writes a file that
+ * decodes at 2x2 and leaves nothing else in the folder. (It used to accept
+ * a failed export too, so it passed if enhancer_export did nothing.) */
 static void
 test_export(void) {
    Enhancer     *e    = enhancer_new();
@@ -72,39 +92,157 @@ test_export(void) {
 
    const EnhancerPreset *preset =
       g_ptr_array_index((GPtrArray *)enhancer_get_presets(e), 0);
-   GError  *err  = NULL;
-   char    *tmp  = g_dir_make_tmp("ggaze-enhance-XXXXXX", NULL);
-   char    *path = g_build_filename(tmp, "out.jpg", NULL);
-   GFile   *out  = g_file_new_for_path(path);
-   gboolean ok   = enhancer_export(buf, preset, out, &err);
-   /* Export may fail if the op isn't available, but it shouldn't crash. */
-   if (ok) {
-      g_assert_true(g_file_query_exists(out, NULL));
-   } else {
-      g_clear_error(&err);
-   }
+   GError *err  = NULL;
+   char   *tmp  = g_dir_make_tmp("ggaze-enhance-XXXXXX", NULL);
+   char   *path = g_build_filename(tmp, "out.jpg", NULL);
+   GFile  *out  = g_file_new_for_path(path);
+   g_assert_true(enhancer_export(buf, preset, out, &err));
+   g_assert_no_error(err);
+   GdkTexture *tex = gdk_texture_new_from_file(out, &err);
+   g_assert_no_error(err);
+   g_assert_cmpint(gdk_texture_get_width(tex), ==, 2);
+   g_assert_cmpint(gdk_texture_get_height(tex), ==, 2);
+   g_object_unref(tex);
+   g_assert_cmpuint(_dir_entries(tmp), ==, 1); /* no temp file left */
+   g_assert_cmpint(g_remove(path), ==, 0);
+   g_assert_cmpint(g_rmdir(tmp), ==, 0);
    g_free(path);
+   g_free(tmp);
    g_object_unref(out);
    g_object_unref(buf);
    enhancer_delete(e);
+}
 
-   /* Cleanup. */
-   GFile           *td = g_file_new_for_path(tmp);
-   GFileEnumerator *en = g_file_enumerate_children(
-      td, "standard::name", G_FILE_QUERY_INFO_NONE, NULL, NULL);
-   if (en) {
-      GFileInfo *i;
-      while ((i = g_file_enumerator_next_file(en, NULL, NULL))) {
-         GFile *c = g_file_get_child(td, g_file_info_get_name(i));
-         g_file_delete(c, NULL, NULL);
-         g_object_unref(c);
-         g_object_unref(i);
-      }
-      g_object_unref(en);
+/* --- zn4: an export whose write fails -------------------------------------
+ *
+ * Each case runs in a g_test_trap_subprocess child: gegl:jpg-save used to
+ * call exit() from libjpeg's default error handler, and a regression to
+ * that must fail one test, not end the suite. */
+
+/* An i_w x i_h opaque RGBA8 buffer of noise: no format compresses the
+ * 800x600 one under the 16 KiB file-size limit the cases below set. */
+static GeglBuffer *
+_noise_buffer(gint i_w, gint i_h) {
+   GeglRectangle rect  = {0, 0, i_w, i_h};
+   const Babl   *p_fmt = babl_format("R'G'B'A u8");
+   GeglBuffer   *p_buf = gegl_buffer_new(&rect, p_fmt);
+   gsize         u_n   = (gsize)i_w * i_h * 4;
+   guint8       *px    = g_malloc(u_n);
+   GRand        *p_rnd = g_rand_new_with_seed(20261127);
+   for (gsize u = 0; u < u_n; u++) {
+      px[u] = (u % 4 == 3) ? 0xff : (guint8)g_rand_int_range(p_rnd, 0, 256);
    }
-   g_file_delete(td, NULL, NULL);
-   g_object_unref(td);
-   g_free(tmp);
+   g_rand_free(p_rnd);
+   gegl_buffer_set(p_buf, &rect, 0, p_fmt, px, i_w * 4);
+   g_free(px);
+   return (p_buf);
+}
+
+/* In the child: export p_buf (Brightness on) to <a new folder>/c_name and
+ * assert it FAILED with an error whose message holds c_cause, and that the
+ * folder is empty afterwards -- no truncated file, no temp file. GEGL's
+ * own savers g_warning about the failed write, hence the relaxed mask. */
+static void
+_assert_export_fails(GeglBuffer *p_buf, const char *c_name,
+                     const char *c_cause) {
+   Enhancer *p_e    = enhancer_new();
+   char     *c_tmp  = g_dir_make_tmp("ggaze-wfail-XXXXXX", NULL);
+   char     *c_path = g_build_filename(c_tmp, c_name, NULL);
+   GFile    *p_out  = g_file_new_for_path(c_path);
+   GError   *p_err  = NULL;
+   g_log_set_always_fatal(G_LOG_LEVEL_ERROR);
+   gboolean b_ok =
+      enhancer_export_chain(p_buf, enhancer_get_presets(p_e),
+                            GGAZE_ENHANCE_BIT(1), NULL, p_out, &p_err);
+   g_assert_false(b_ok);
+   g_assert_nonnull(p_err);
+   g_test_message("%s: %s", c_name, p_err->message);
+   g_assert_nonnull(strstr(p_err->message, c_cause));
+   g_clear_error(&p_err);
+   g_assert_cmpuint(_dir_entries(c_tmp), ==, 0);
+   g_assert_cmpint(g_rmdir(c_tmp), ==, 0);
+   g_object_unref(p_out);
+   g_free(c_path);
+   g_free(c_tmp);
+   enhancer_delete(p_e);
+}
+
+/* /enhancer/export_write_failure/<ext>: the write fails part-way (the
+ * file-size limit stands in for a full disk or a quota). The export must
+ * return FALSE with the OS's reason, leave no file, and not exit. Before
+ * zn4 the PNG and WebP exports returned TRUE over a 16384-byte truncated
+ * file and the JPEG one exited the process ("Suspension not allowed
+ * here"). */
+static void
+test_export_write_failure(gconstpointer p_data) {
+   const char *c_name = (const char *)p_data;
+   if (g_str_has_suffix(c_name, ".webp") &&
+       !gegl_has_operation("gegl:webp-save")) {
+      g_test_skip("gegl:webp-save unavailable");
+      return;
+   }
+   if (g_test_subprocess()) {
+      GeglBuffer   *p_buf = _noise_buffer(800, 600);
+      struct rlimit t_lim = {16384, 16384};
+      signal(SIGXFSZ, SIG_IGN); /* EFBIG from write(), not a signal */
+      g_assert_cmpint(setrlimit(RLIMIT_FSIZE, &t_lim), ==, 0);
+      _assert_export_fails(p_buf, c_name, g_strerror(EFBIG));
+      g_object_unref(p_buf);
+      return;
+   }
+   g_test_trap_subprocess(NULL, 0, G_TEST_SUBPROCESS_DEFAULT);
+   g_test_trap_assert_passed();
+}
+
+/* /enhancer/export_jpeg_too_wide: JPEG holds at most 65500 pixels a side.
+ * A wider image must be refused before the encoder sees it: libjpeg's
+ * "Maximum supported image dimension is 65500 pixels" exited the process
+ * from inside gegl:jpg-save and left a 0-byte file. */
+static void
+test_export_jpeg_too_wide(void) {
+   if (g_test_subprocess()) {
+      GeglBuffer *p_buf = _noise_buffer(65600, 4);
+      _assert_export_fails(p_buf, "wide.jpg", "65500");
+      g_object_unref(p_buf);
+      return;
+   }
+   g_test_trap_subprocess(NULL, 0, G_TEST_SUBPROCESS_DEFAULT);
+   g_test_trap_assert_passed();
+}
+
+/* /enhancer/export_noise_succeeds: the control for the two above -- the
+ * same noise, no limit, every format: TRUE, one file over the limit's
+ * size (so the failures are the limit's doing, not the buffer's). */
+static void
+test_export_noise_succeeds(void) {
+   static const char *const NAMES[] = {"n.png", "n.jpg", "n.webp"};
+   Enhancer                *p_e     = enhancer_new();
+   GeglBuffer              *p_buf   = _noise_buffer(800, 600);
+   char                    *c_tmp   = g_dir_make_tmp("ggaze-wok-XXXXXX", NULL);
+   for (gsize u = 0; u < G_N_ELEMENTS(NAMES); u++) {
+      if (u == 2 && !gegl_has_operation("gegl:webp-save")) {
+         g_test_message("gegl:webp-save unavailable; skipping webp");
+         continue;
+      }
+      char   *c_path = g_build_filename(c_tmp, NAMES[u], NULL);
+      GFile  *p_out  = g_file_new_for_path(c_path);
+      GError *p_err  = NULL;
+      g_assert_true(enhancer_export_chain(p_buf, enhancer_get_presets(p_e),
+                                          GGAZE_ENHANCE_BIT(1), NULL, p_out,
+                                          &p_err));
+      g_assert_no_error(p_err);
+      g_assert_cmpuint(_dir_entries(c_tmp), ==, 1);
+      GStatBuf t_st;
+      g_assert_cmpint(g_stat(c_path, &t_st), ==, 0);
+      g_assert_cmpint(t_st.st_size, >, 16384);
+      g_assert_cmpint(g_remove(c_path), ==, 0);
+      g_object_unref(p_out);
+      g_free(c_path);
+   }
+   g_assert_cmpint(g_rmdir(c_tmp), ==, 0);
+   g_free(c_tmp);
+   g_object_unref(p_buf);
+   enhancer_delete(p_e);
 }
 
 /* /enhancer/load_and_to_texture: load a fixture via the gegl:load bridge and
@@ -324,8 +462,9 @@ test_export_real_success(void) {
       gboolean       ok       = enhancer_export(p_buf, preset, p_out, &p_err);
       g_log_set_always_fatal(old_mask);
       g_assert_false(ok);
-      g_assert_nonnull(p_err);
-      g_assert_cmpint(p_err->code, ==, G_IO_ERROR_FAILED);
+      /* zn4: the error is the OS's own, no longer a catch-all FAILED. */
+      g_assert_error(p_err, G_IO_ERROR, G_IO_ERROR_NOT_FOUND);
+      g_assert_nonnull(strstr(p_err->message, g_strerror(ENOENT)));
       g_clear_error(&p_err);
       g_object_unref(p_out);
       g_free(c_bad);
@@ -344,8 +483,10 @@ test_export_real_success(void) {
       g_log_set_always_fatal(old_mask);
       g_assert_false(ok);
       g_assert_nonnull(p_err);
+      g_assert_nonnull(strstr(p_err->message, g_strerror(EISDIR)));
       g_clear_error(&p_err);
       g_object_unref(p_out);
+      g_assert_cmpuint(_dir_entries(tmp), ==, 1); /* no temp file left */
       GFile *p_dirf = g_file_new_for_path(c_dir);
       g_assert_true(g_file_delete(p_dirf, NULL, NULL));
       g_object_unref(p_dirf);
@@ -429,8 +570,9 @@ test_export_stale_dest(void) {
          gboolean       ok = enhancer_export(p_buf, preset, p_out, &p_err);
          g_log_set_always_fatal(old_mask);
          g_assert_false(ok);
-         g_assert_nonnull(p_err);
+         g_assert_error(p_err, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED);
          g_clear_error(&p_err);
+         g_assert_cmpuint(_dir_entries(tmp), ==, 1); /* ro.png alone */
          gchar *data = NULL;
          gsize  len  = 0;
          g_assert_true(g_file_get_contents(c_p, &data, &len, NULL));
@@ -1622,6 +1764,15 @@ main(int argc, char **argv) {
    g_test_init(&argc, &argv, NULL);
    g_test_add_func("/enhancer/builtin_presets", test_builtin_presets);
    g_test_add_func("/enhancer/export", test_export);
+   g_test_add_data_func("/enhancer/export_write_failure/png", "cut.png",
+                        test_export_write_failure);
+   g_test_add_data_func("/enhancer/export_write_failure/webp", "cut.webp",
+                        test_export_write_failure);
+   g_test_add_data_func("/enhancer/export_write_failure/jpg", "cut.jpg",
+                        test_export_write_failure);
+   g_test_add_func("/enhancer/export_jpeg_too_wide", test_export_jpeg_too_wide);
+   g_test_add_func("/enhancer/export_noise_succeeds",
+                   test_export_noise_succeeds);
    g_test_add_func("/enhancer/load_and_to_texture", test_load_and_to_texture);
    g_test_add_func("/enhancer/load_orientation", test_load_orientation);
    g_test_add_func("/enhancer/export_format", test_export_format);
