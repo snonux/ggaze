@@ -199,23 +199,31 @@ fileops_files_include_current(FileOps *p_fo, GList *p_files) {
  * the job and calls fileops_flush(). */
 
 /* Report the outcome of a permanent delete over p_files, u_failed of which
- * could not be removed. */
+ * could not be removed for c_error (the first failure's text). A partial
+ * failure says both halves and the reason: "Delete failed for 2 files"
+ * left open what had become of the others, and why. */
 static void
 _report_delete(FileOps *p_fo, GList *p_files, guint u_failed,
-               const char *c_raw_note) {
-   guint u_done = g_list_length(p_files) - u_failed;
-   if (u_failed > 0) {
-      _reportf(p_fo, "Delete failed for %u file%s", u_failed,
-               u_failed == 1 ? "" : "s");
+               const char *c_error, const char *c_raw_note) {
+   guint       u_n    = g_list_length(p_files);
+   guint       u_done = u_n - u_failed;
+   const char *c_why  = c_error != NULL ? c_error : "?";
+   char       *c_name = g_file_get_basename(G_FILE(p_files->data));
+   if (u_failed > 0 && u_done > 0) {
+      _reportf(p_fo, "Deleted %u image%s permanently; %u failed: %s", u_done,
+               u_done == 1 ? "" : "s", u_failed, c_why);
+   } else if (u_failed > 1) {
+      _reportf(p_fo, "Delete failed for %u images: %s", u_failed, c_why);
+   } else if (u_failed == 1) {
+      _reportf(p_fo, "Delete failed for %s: %s", c_name, c_why);
    } else if (u_done == 1) {
-      char *c_name = g_file_get_basename(G_FILE(p_files->data));
       _reportf_noted(p_fo, c_raw_note, "Deleted %s permanently (no undo)",
                      c_name);
-      g_free(c_name);
    } else {
-      _reportf_noted(p_fo, c_raw_note, "Deleted %u files permanently (no undo)",
-                     u_done);
+      _reportf_noted(p_fo, c_raw_note,
+                     "Deleted %u images permanently (no undo)", u_done);
    }
+   g_free(c_name);
 }
 
 /* --- background jobs --------------------------------------------------------
@@ -328,18 +336,19 @@ _job_run(gpointer p_data, gpointer p_user) {
 static void
 _job_report(FileOps *p_fo, Job *p_job) {
    if (p_job->p_trash == NULL) {
-      _report_delete(p_fo, p_job->p_files, p_job->u_failed, p_job->c_raw_note);
+      _report_delete(p_fo, p_job->p_files, p_job->u_failed, p_job->c_error,
+                     p_job->c_raw_note);
       return;
    }
    guint u_n = g_list_length(p_job->p_files);
    if (p_job->u_failed > 0 && u_n > 1) {
-      _reportf(p_fo, "Trash failed for %u of %u files: %s", p_job->u_failed,
+      _reportf(p_fo, "Trash failed for %u of %u images: %s", p_job->u_failed,
                u_n, p_job->c_error != NULL ? p_job->c_error : "?");
    } else if (u_n > 1) {
       /* The targets were captured at key-press time -- the marks, or the
        * image that was current then. When the image on screen NOW is none
-       * of them, say so: "Trashed 2 files" read as if it had gone too. */
-      _reportf_noted(p_fo, p_job->c_raw_note, "Trashed %u files%s — u to undo",
+       * of them, say so: "Trashed 2 images" read as if it had gone too. */
+      _reportf_noted(p_fo, p_job->c_raw_note, "Trashed %u images%s — u to undo",
                      u_n, p_job->b_kept_current ? _NOT_ON_SCREEN : "");
    } else {
       char *c_name = g_file_get_basename(G_FILE(p_job->p_files->data));
@@ -644,13 +653,14 @@ _report_move(FileOps *p_fo, const SettingsPair *p_dest, gboolean b_ok,
              const char *c_raw_note) {
    const char *c_why = p_err != NULL ? p_err->message : "(no detail)";
    if (b_ok) {
-      _reportf_noted(p_fo, c_raw_note, "Moved %u file%s to %s", u_n,
-                     u_n == 1 ? "" : "s", p_dest->c_name);
+      /* A move is undoable, and says so like a trash does. */
+      _reportf_noted(p_fo, c_raw_note, "Moved %u image%s to %s — u to undo",
+                     u_n, u_n == 1 ? "" : "s", p_dest->c_name);
       return;
    }
    g_message("ggaze: move to '%s' failed: %s", p_dest->c_name, c_why);
    if (u_moved > 0) {
-      _reportf(p_fo, "Moved %u of %u files to %s; then failed: %s", u_moved,
+      _reportf(p_fo, "Moved %u of %u images to %s; then failed: %s", u_moved,
                u_n, p_dest->c_name, c_why);
    } else {
       _reportf(p_fo, "Move to %s failed: %s", p_dest->c_name, c_why);
@@ -716,7 +726,7 @@ _report_undo_failure(FileOps *p_fo, const char *c_done, guint u_failed,
    if (c_done != NULL) {
       _reportf(p_fo, "%s, %u failed: %s", c_done, u_failed, c_why);
    } else if (u_failed > 1) {
-      _reportf(p_fo, "Undo failed for %u files: %s", u_failed, c_why);
+      _reportf(p_fo, "Undo failed for %u images: %s", u_failed, c_why);
    } else {
       _reportf(p_fo, "Undo failed: %s", c_why);
    }
@@ -806,7 +816,7 @@ _report_nothing_to_undo(FileOps *p_fo) {
       _report(p_fo, "Nothing to undo");
       return;
    }
-   _reportf(p_fo, "Nothing more to undo — %u earlier file%s still in .Trash",
+   _reportf(p_fo, "Nothing more to undo — %u earlier image%s still in .Trash",
             u_left, u_left == 1 ? " is" : "s are");
 }
 

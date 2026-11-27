@@ -64,6 +64,13 @@ test_rotated_jpeg(void) {
    g_assert_cmpint(p_info->i_width, ==, 8);
    g_assert_cmpint(p_info->i_height, ==, 4);
    g_assert_cmpint(p_info->i_orientation, ==, 6); /* Rotate 90 CW */
+   /* uo4: the card says what the tag means, not its number ("Orientation:
+    * 6"), and that the view already honours it. */
+   char *c_rot = info_format(p_info);
+   g_assert_nonnull(
+      g_strstr_len(c_rot, -1, "Orientation: rotated 90\u00b0 CW (applied)"));
+   g_assert_null(g_strstr_len(c_rot, -1, "Orientation: 6"));
+   g_free(c_rot);
    info_delete(p_info);
 }
 

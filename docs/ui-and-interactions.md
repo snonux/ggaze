@@ -466,7 +466,7 @@ image's histogram.
   remove their cells; the large view just advances past them and the counter
   updates. A move stops at the first file that will not move, and "moved"
   is what the mover moved: a target that had already vanished is reported as
-  a failure ("Move to X failed: …", or "Moved 1 of 2 files to X; then
+  a failure ("Move to X failed: …", or "Moved 1 of 2 images to X; then
   failed: …"), records no undo of its own, and only has its cell dimmed if
   it still had one. A move that moves **nothing** (a read-only destination,
   a file that is gone) leaves the undo of the move before it in place: `u`
@@ -486,7 +486,7 @@ image's histogram.
   steps (one that fails part-way — "Empty Trash failed after N: …" — keeps
   the steps for the files it left in `.Trash`). With nothing left, `u` says "Nothing to undo" — or, when `.Trash`
   still holds files it cannot reach (binned before the folder was opened, or
-  more than 64 steps ago), "Nothing more to undo — N earlier files are still
+  more than 64 steps ago), "Nothing more to undo — N earlier images are still
   in .Trash". An undo puts back **every file that will go back**: one that
   will not (its name is taken again, its copy is gone) does not stop the
   others and is named in the status line ("Restored 2 images from Trash, 1
@@ -508,7 +508,7 @@ image's histogram.
   `GTask` thread so the UI doesn't block.
 - **Marks present** → copies the marked **files** as `text/uri-list` (plus a
   `text/plain` path list), so file-aware apps and file managers can paste them.
-- A toast confirms ("Copied image" / "Copied 3 files").
+- A toast confirms ("Copied image" / "Copied 3 images").
 
 ## Opening in an external program
 
@@ -527,7 +527,10 @@ image's histogram.
   preview). To open the modified version, export it first (`s`).
 - Programs are configured in Preferences (`,`) as an ordered list of
   name → command pairs. The command uses freedesktop `Exec` placeholders:
-  `%f` = the single current file path (e.g. `gimp %f`, `identify %f`).
+  `%f` = the single current file path (e.g. `gimp %f`, `identify %f`); a
+  command that names no `%f` gets the path as its last argument (`gimp`
+  opens the image too). A started program is confirmed ("Opening IMG in
+  GIMP…"), since a heavy editor takes seconds to show a window.
 - Launch is **detached and non-blocking** (GSubprocess); ggaze stays
   responsive and the image stays open. Failures show a toast.
 
@@ -552,7 +555,12 @@ image's histogram.
   quotes (`"%f"`, `'%f'`) — it is one argument either way. `%%` is a
   literal `%`.
 - On completion, ggaze **rescans the directory** (scripts like `usbimport`
-  add files); a toast reports success/failure and the exit status.
+  add files); a toast reports success/failure and the exit status, and
+  on a failure the first line the script wrote to stderr ("Script 'x'
+  failed (exit 1): convert: no such file"). The script's stderr is
+  collected in an unlinked temp file -- not a pipe, so a child left running
+  in the background does not hold the result up -- and passed on to
+  ggaze's own stderr when the script exits (up to 64 KiB).
 - Scripts are configured in Preferences (`,`) as an ordered list of
   name → command pairs (`a(ss)`), separate from `editors`.
 

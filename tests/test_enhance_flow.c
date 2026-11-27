@@ -868,6 +868,26 @@ answer_prompt(DirtyFixture *p_fx, const char *c_button) {
    g_assert_cmpuint(ggtest_count_dialogs(p_own, "Cancel"), ==, 0);
 }
 
+static gboolean file_exists_in(const char *c_dir, const char *c_name);
+
+/* `D` behind the Save/Discard/Cancel prompt when the target is not the
+ * image on screen (it was a mark, or the picture moved on meanwhile):
+ * answer Discard, then -- since fo4 -- the delete's own confirm, which
+ * must come up BEFORE c_target leaves the disk. By hand rather than
+ * through answer_prompt(), which insists that no dialog is left. */
+static void
+discard_then_confirm_delete(DirtyFixture *p_fx, const char *c_target) {
+   GtkWindow *p_own = GTK_WINDOW(p_fx->p_win);
+   GGTEST_ASSERT_DIALOG_UP(p_own, "Discard");
+   g_assert_true(ggtest_click_dialog_button(p_own, "Discard"));
+   ggtest_drain_main(400);
+   g_assert_true(file_exists_in(p_fx->c_dir, c_target)); /* asked first */
+   GGTEST_ASSERT_DIALOG_UP(p_own, "Delete");
+   g_assert_true(ggtest_click_dialog_button(p_own, "Delete"));
+   ggtest_drain_main(400);
+   g_assert_cmpuint(ggtest_count_dialogs(p_own, "Cancel"), ==, 0);
+}
+
 static const char *
 window_title(GgazeWindow *p_win) {
    return (gtk_window_get_title(GTK_WINDOW(p_win)));
@@ -2551,8 +2571,9 @@ test_delete_behind_prompt_deletes_the_marked_file(void) {
    fire(fx.p_win, "win.delete"); /* `D`: delete the MARKED set */
    ggtest_drain_main(150);
    ggtest_drain_main(1500); /* same wait as the repro, nothing removed */
-   answer_prompt(&fx, "Discard");
-   ggtest_drain_main(200);
+   /* Two questions: the unsaved edit, then the delete itself, because
+    * the one marked image is not the one on screen. */
+   discard_then_confirm_delete(&fx, "rot6.jpg");
 
    g_assert_false(file_exists_in(fx.c_dir, "rot6.jpg")); /* the marked one */
    g_assert_true(file_exists_in(fx.c_dir, "plain.jpg")); /* and only it */
@@ -2665,8 +2686,9 @@ test_delete_does_not_advance_past_an_unseen_image(void) {
    ggtest_drain_main(300);
    assert_showing(fx.p_win, "rgba.png");
 
-   answer_prompt(&fx, "Discard");
-   ggtest_drain_main(300);
+   /* The captured target is no longer the image on screen, and a
+    * permanent delete of a picture the user is not looking at asks. */
+   discard_then_confirm_delete(&fx, "plain.jpg");
 
    g_assert_false(file_exists_in(fx.c_dir, "plain.jpg")); /* the captured one */
    assert_showing(fx.p_win, "rgba.png"); /* and rgba.png was NOT skipped */

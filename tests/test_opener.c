@@ -218,6 +218,42 @@ test_expand_weird_one_argv(void) {
    cleanup_file(f);
 }
 
+/* uo4: a program entered without %f ("gimp") used to start WITHOUT the
+ * image -- an empty GIMP, and no word why. The path is appended when no
+ * argument names it; a template that does name it is left alone, also
+ * when the %f sits inside a larger argument. */
+static void
+test_expand_appends_the_image_when_no_pctf(void) {
+   GFile  *f      = make_weird_file();
+   char   *c_path = g_file_get_path(f);
+   GError *e      = NULL;
+
+   char **argv = opener_expand_command("true", f, &e);
+   g_assert_no_error(e);
+   g_assert_cmpstr(argv[0], ==, "true");
+   g_assert_cmpstr(argv[1], ==, c_path);
+   g_assert_null(argv[2]);
+   g_strfreev(argv);
+
+   argv = opener_expand_command("true --new-window", f, &e);
+   g_assert_no_error(e);
+   g_assert_cmpstr(argv[1], ==, "--new-window");
+   g_assert_cmpstr(argv[2], ==, c_path);
+   g_assert_null(argv[3]);
+   g_strfreev(argv);
+
+   argv = opener_expand_command("true --file=%f -x", f, &e);
+   g_assert_no_error(e);
+   g_assert_true(g_str_has_prefix(argv[1], "--file="));
+   g_assert_cmpstr(argv[1] + strlen("--file="), ==, c_path);
+   g_assert_cmpstr(argv[2], ==, "-x");
+   g_assert_null(argv[3]); /* named already: nothing appended */
+   g_strfreev(argv);
+
+   g_free(c_path);
+   cleanup_file(f);
+}
+
 /* A non-local GFile (no path) must be rejected with a GError rather than
  * producing an argv with an embedded NULL that silently drops trailing args. */
 static void
@@ -245,6 +281,8 @@ main(int argc, char **argv) {
    g_test_add_func("/opener/malformed", test_malformed);
    g_test_add_func("/opener/empty", test_empty);
    g_test_add_func("/opener/expand_weird_one_argv", test_expand_weird_one_argv);
+   g_test_add_func("/opener/expand_appends_the_image_when_no_pctf",
+                   test_expand_appends_the_image_when_no_pctf);
    g_test_add_func("/opener/expand_no_local_path", test_expand_no_local_path);
    return g_test_run();
 }

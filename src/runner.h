@@ -39,8 +39,14 @@ gboolean runner_run(Runner *p_r, GFile *p_file, GFile *p_dir,
  * without an image; one that only uses %d works on the folder. */
 gboolean runner_command_uses_file(const char *c_command);
 
-/* Finish: returns the exit code, or -1 on error. Stateless (no Runner). */
-int runner_run_finish(GAsyncResult *p_res, GError **p_err);
+/* Finish: returns the exit code, or -1 on error. Stateless (no Runner).
+ * With p_said non-NULL, *p_said receives the first non-empty line the
+ * script wrote to stderr -- trimmed, valid UTF-8, at most a status line
+ * long; caller frees -- or NULL when it wrote none. That is the script's
+ * own word on why it failed; "exit 1" alone tells the user nothing.
+ * Everything it wrote (up to 64 KiB) is passed on to ggaze's own stderr
+ * here, so a terminal or the journal still shows it. */
+int runner_run_finish(GAsyncResult *p_res, char **p_said, GError **p_err);
 
 G_END_DECLS
 

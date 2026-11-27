@@ -333,6 +333,12 @@ test_mark_range(void) {
    ggaze_window_open(p_win, p_plain);
    wait_for_load(p_win);
 
+   /* uo4: with no mark to start from, V says what it needs -- it used to
+    * do nothing, silently. */
+   fire(p_win, "win.mark-range");
+   assert_marks(p_win, 0);
+   g_assert_cmpstr(status_text(p_win), ==, "Mark a start with v first");
+
    /* current = plain.jpg (idx 0). Mark it -> anchor. */
    fire(p_win, "win.mark");
    assert_marks(p_win, 1);

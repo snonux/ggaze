@@ -7,13 +7,15 @@
 
 static GMainLoop *g_loop;
 static int        g_exit_code;
+static char      *g_why; /* the script's own word on its failure (owned) */
 
 static void
 _done_cb(GObject *p_src, GAsyncResult *p_res, gpointer p_data) {
    (void)p_src;
    (void)p_data;
-   GError *e   = NULL;
-   g_exit_code = runner_run_finish(p_res, &e);
+   GError *e = NULL;
+   g_clear_pointer(&g_why, g_free);
+   g_exit_code = runner_run_finish(p_res, &g_why, &e);
    g_clear_error(&e);
    g_main_loop_quit(g_loop);
 }
@@ -48,6 +50,49 @@ test_false_exit_nonzero(void) {
    GFile       *f = g_file_new_for_path("/tmp/nonexistent");
    run_and_wait(r, f, NULL, &s);
    g_assert_cmpint(g_exit_code, !=, 0);
+   runner_delete(r);
+   g_object_unref(f);
+}
+
+/* uo4: a failed script's report used to be its exit code and nothing
+ * else. What the script wrote to stderr is handed back -- its first
+ * non-empty line, as one line of valid UTF-8 -- so the status line can say
+ * why. A script that wrote nothing gives NULL; one that succeeded gives
+ * its line too (the caller decides what to do with a warning). A child
+ * left running in the background with stderr still open must not delay
+ * the result: the capture is a file, not a pipe. */
+static void
+test_failure_carries_the_scripts_own_words(void) {
+   Runner *r = runner_new();
+   GFile  *f = g_file_new_for_path("/tmp/nonexistent");
+
+   SettingsPair s_why = {
+      "why", "echo; echo '  convert: no such file  ' >&2; echo more >&2; "
+             "exit 3"};
+   run_and_wait(r, f, NULL, &s_why);
+   g_assert_cmpint(g_exit_code, ==, 3);
+   g_assert_cmpstr(g_why, ==, "convert: no such file");
+
+   SettingsPair s_silent = {"silent", "exit 4"};
+   run_and_wait(r, f, NULL, &s_silent);
+   g_assert_cmpint(g_exit_code, ==, 4);
+   g_assert_null(g_why);
+
+   SettingsPair s_bytes = {"bytes", "printf 'bad \\377 byte\\n' >&2; exit 1"};
+   run_and_wait(r, f, NULL, &s_bytes);
+   g_assert_cmpint(g_exit_code, ==, 1);
+   g_assert_nonnull(g_why);
+   g_assert_true(g_utf8_validate(g_why, -1, NULL));
+
+   /* The shell exits at once; the sleeper keeps stderr open for 5 s. */
+   SettingsPair s_bg = {"bg", "sleep 5 & echo started >&2; exit 2"};
+   gint64       i_t0 = g_get_monotonic_time();
+   run_and_wait(r, f, NULL, &s_bg);
+   g_assert_cmpint(g_exit_code, ==, 2);
+   g_assert_cmpstr(g_why, ==, "started");
+   g_assert_cmpint(g_get_monotonic_time() - i_t0, <, 3 * G_USEC_PER_SEC);
+
+   g_clear_pointer(&g_why, g_free);
    runner_delete(r);
    g_object_unref(f);
 }
@@ -377,6 +422,8 @@ main(int argc, char **argv) {
    g_test_add_func("/runner/redirection", test_redirection);
    g_test_add_func("/runner/spaces_in_args", test_spaces_in_args);
    g_test_add_func("/runner/command_uses_file", test_command_uses_file);
+   g_test_add_func("/runner/failure_carries_the_scripts_own_words",
+                   test_failure_carries_the_scripts_own_words);
    g_test_add_func("/runner/substitution_in_any_quotes",
                    test_substitution_in_any_quotes);
    g_test_add_func("/runner/awkward_name_is_one_argument",

@@ -271,6 +271,12 @@ test_open_external_launches_capture(void) {
    ggaze_window_open(p_win, p_file);
    drain_main(200);
    g_assert_true(ggaze_window_open_external_index(p_win, 0));
+   /* uo4: the launch is detached and a heavy editor takes seconds to show
+    * a window; until then nothing said the key had done anything. */
+   const char *c_status =
+      gtk_label_get_text(GTK_LABEL(ggaze_window_get_info_label(p_win)));
+   g_assert_true(g_str_has_prefix(c_status, "Opening file with spaces"));
+   g_assert_nonnull(strstr(c_status, " in "));
 
    char *c_contents = read_capture(c_capture, 3000);
    g_assert_nonnull(c_contents);

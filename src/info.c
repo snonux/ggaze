@@ -314,6 +314,28 @@ _append_colorspace(GString *p_str, const GgazeInfo *p_info) {
    }
 }
 
+/* What an EXIF Orientation value means, as the card says it: the turn the
+ * stored pixels need to stand upright, which the loader has applied to the
+ * picture on screen. NULL for "upright as stored" (1), no tag (0) and
+ * anything out of range: nothing worth a line. The card used to print the
+ * bare number ("Orientation: 6"). */
+static const char *
+_orientation_text(int i_orientation) {
+   static const char *const TEXT[] = {
+      [2] = "mirrored (applied)",
+      [3] = "rotated 180\u00b0 (applied)",
+      [4] = "flipped (applied)",
+      [5] = "mirrored, rotated 90\u00b0 CCW (applied)",
+      [6] = "rotated 90\u00b0 CW (applied)",
+      [7] = "mirrored, rotated 90\u00b0 CW (applied)",
+      [8] = "rotated 90\u00b0 CCW (applied)",
+   };
+   if (i_orientation < 2 || i_orientation >= (int)G_N_ELEMENTS(TEXT)) {
+      return (NULL);
+   }
+   return (TEXT[i_orientation]);
+}
+
 char *
 info_format(const GgazeInfo *p_info) {
    if (p_info == NULL) {
@@ -339,9 +361,7 @@ info_format(const GgazeInfo *p_info) {
    _join(p_str, "Shutter", p_info->c_shutter);
    _join(p_str, "ISO", p_info->c_iso);
    _join(p_str, "Date", p_info->c_datetime);
-   if (p_info->i_orientation > 0) {
-      g_string_append_printf(p_str, "Orientation: %d\n", p_info->i_orientation);
-   }
+   _join(p_str, "Orientation", _orientation_text(p_info->i_orientation));
    _append_colorspace(p_str, p_info);
    /* trim trailing newline */
    if (p_str->len > 0 && p_str->str[p_str->len - 1] == '\n') {

@@ -1149,13 +1149,17 @@ _do_delete_now(GgazeWindow *p_win, GList *p_files) {
     * large view nothing shows where the mark is. */
    gboolean b_current =
       fileops_files_include_current(p_win->p_fileops, p_files);
-   if (p_files->next != NULL || !b_current) {
-      delete_confirm_ask(p_win->p_delete_confirm, p_files, !b_current);
+   /* A single target that left the folder behind a prompt (the captured
+    * mark was pruned, the folder replaced): nothing to delete and nothing
+    * to ask about. Checked BEFORE the confirm -- asking "Delete x.jpg?"
+    * for a file that is gone was the fo4 confirm's own regression. */
+   if (p_files->next == NULL && !fileops_target_still_in_folder(
+                                   p_win->p_fileops, G_FILE(p_files->data))) {
+      _show_status(p_win, "Nothing deleted \u2014 the file is gone");
       return;
    }
-   if (!fileops_target_still_in_folder(p_win->p_fileops,
-                                       G_FILE(p_files->data))) {
-      _show_status(p_win, "Nothing deleted \u2014 the file is gone");
+   if (p_files->next != NULL || !b_current) {
+      delete_confirm_ask(p_win->p_delete_confirm, p_files, !b_current);
       return;
    }
    _do_delete_files(p_win, p_files);
@@ -1186,9 +1190,16 @@ _action_delete(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    if (!_require_folder(p_win)) {
       return;
    }
+   GList *p_targets = _capture_targets(p_win);
+   if (p_targets == NULL) {
+      /* Like `d` there: a folder cell is no image, and says so. */
+      if (_folder_cell_selected(p_win)) {
+         _show_status(p_win, "Select an image to delete");
+      }
+      return;
+   }
    save_gate_maybe_save_then(p_win->p_save_gate, _proceed_delete,
-                             _files_ctx_new(p_win, _capture_targets(p_win)),
-                             _files_ctx_free);
+                             _files_ctx_new(p_win, p_targets), _files_ctx_free);
 }
 
 /* `u`: undo the last destructive action that can still be undone
@@ -1329,6 +1340,8 @@ _action_mark_range(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    }
    GFile *p_anchor = navigator_get_last_mark(p_win->p_nav);
    if (p_anchor == NULL) {
+      /* A range needs a start; saying nothing read as a dead key. */
+      _show_status(p_win, "Mark a start with v first");
       return;
    }
    GFile *p_target = NULL;
@@ -1419,7 +1432,7 @@ _action_copy(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
       (p_win->p_nav != NULL) ? navigator_get_mark_count(p_win->p_nav) : 0;
    if (u_marks > 0) {
       char *c_msg =
-         g_strdup_printf("Copied %u file%s", u_marks, u_marks == 1 ? "" : "s");
+         g_strdup_printf("Copied %u image%s", u_marks, u_marks == 1 ? "" : "s");
       _show_status(p_win, c_msg);
       g_free(c_msg);
    } else {
@@ -1591,8 +1604,9 @@ _proceed_slideshow_start(gpointer p_data) {
    }
    p_win->u_slideshow =
       g_timeout_add((guint)(d_delay * 1000.0), _slideshow_tick, p_win);
+   /* %g: a 2.5 s delay is "2.5 s", which %.0f printed as "2s". */
    char *c_msg = g_strdup_printf(
-      "Slideshow started (%.0fs) \u2014 Shift+s or Esc to stop", d_delay);
+      "Slideshow started (%g s) \u2014 Shift+s or Esc to stop", d_delay);
    _show_status(p_win, c_msg);
    g_free(c_msg);
    return (G_SOURCE_REMOVE);
@@ -2941,6 +2955,16 @@ ggaze_window_open_external_index(GgazeWindow *p_win, guint u_idx) {
       _show_status(p_win, c_msg);
       g_free(c_msg);
       g_clear_error(&p_err);
+   } else {
+      /* The launch is detached, and a heavy editor takes seconds to show
+       * a window: say that the key did something. */
+      char *c_file = g_file_get_basename(p_cur);
+      char *c_msg =
+         g_strdup_printf("Opening %s in %s\u2026", c_file,
+                         p_prog->c_name != NULL ? p_prog->c_name : "(unnamed)");
+      _show_status(p_win, c_msg);
+      g_free(c_msg);
+      g_free(c_file);
    }
    return (b_ok);
 }
@@ -2995,13 +3019,37 @@ _run_ctx_free(_RunCtx *p_ctx) {
  * navigates the captured folder, and report success / exit status / error.
  * Safe if the folder was replaced (no rescan of the new folder) or the window
  * was closed (b_disposed: no widget touch). */
+/* Say how the script c_name went: i_code is its exit code (-1: it could
+ * not be launched or waited for, p_err says why), c_said the first line it
+ * wrote to stderr (NULL for none). A failure quotes that line -- "failed
+ * (exit 1)" alone left the user to run the script by hand to learn why. */
+static void
+_report_script_result(GgazeWindow *p_win, const char *c_name, int i_code,
+                      const char *c_said, const GError *p_err) {
+   char *c_msg = NULL;
+   if (i_code == 0) {
+      c_msg = g_strdup_printf("Script '%s' done", c_name);
+   } else if (i_code > 0 && c_said != NULL) {
+      c_msg = g_strdup_printf("Script '%s' failed (exit %d): %s", c_name,
+                              i_code, c_said);
+   } else if (i_code > 0) {
+      c_msg = g_strdup_printf("Script '%s' failed (exit %d)", c_name, i_code);
+   } else { /* -1: launch / wait error */
+      c_msg = g_strdup_printf("Script '%s' failed: %s", c_name,
+                              p_err != NULL ? p_err->message : "(no detail)");
+   }
+   _show_status(p_win, c_msg);
+   g_free(c_msg);
+}
+
 static void
 _run_done_cb(GObject *p_src, GAsyncResult *p_res, gpointer p_data) {
    (void)p_src;
    _RunCtx     *p_ctx  = (_RunCtx *)p_data;
    GgazeWindow *p_win  = p_ctx->p_win;
    GError      *p_err  = NULL;
-   int          i_code = runner_run_finish(p_res, &p_err);
+   char        *c_said = NULL;
+   int          i_code = runner_run_finish(p_res, &c_said, &p_err);
 
    /* Rescan only the folder the script ran against, and only if the window
     * is still alive and still navigates it. If the folder was replaced
@@ -3017,23 +3065,9 @@ _run_done_cb(GObject *p_src, GAsyncResult *p_res, gpointer p_data) {
    /* Feedback. Skip the status label if the window was closed (its child
     * widgets were destroyed in dispose). */
    if (!p_win->b_disposed) {
-      if (i_code == 0) {
-         char *c_msg = g_strdup_printf("Script '%s' done", p_ctx->c_name);
-         _show_status(p_win, c_msg);
-         g_free(c_msg);
-      } else if (i_code > 0) {
-         char *c_msg = g_strdup_printf("Script '%s' failed (exit %d)",
-                                       p_ctx->c_name, i_code);
-         _show_status(p_win, c_msg);
-         g_free(c_msg);
-      } else { /* -1: launch / wait error */
-         char *c_msg =
-            g_strdup_printf("Script '%s' failed: %s", p_ctx->c_name,
-                            p_err != NULL ? p_err->message : "(no detail)");
-         _show_status(p_win, c_msg);
-         g_free(c_msg);
-      }
+      _report_script_result(p_win, p_ctx->c_name, i_code, c_said, p_err);
    }
+   g_free(c_said);
    g_clear_error(&p_err);
    _run_ctx_free(p_ctx);
 }

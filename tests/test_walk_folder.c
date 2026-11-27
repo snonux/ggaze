@@ -217,6 +217,45 @@ test_unreadable_sub_folder_is_no_dead_end(void) {
    cleanup_temp_dir(c_root);
 }
 
+/* uo4: `d` on a folder cell said "Select an image to trash"; `D` there
+ * did nothing and said nothing. Both say what they need. */
+static void
+test_trash_and_delete_on_a_folder_cell_say_so(void) {
+   char *c_root = g_dir_make_tmp("ggaze-walk-XXXXXX", NULL);
+   g_assert_nonnull(c_root);
+   copy_fixture(c_root, "plain.jpg");
+   char *c_sub = g_build_filename(c_root, "sub", NULL);
+   g_assert_cmpint(g_mkdir(c_sub, 0700), ==, 0);
+   GFile       *p_root = g_file_new_for_path(c_root);
+   GFile       *p_sub  = g_file_new_for_path(c_sub);
+   GgazeWindow *p_win  = new_window();
+   ggaze_window_open(p_win, p_root);
+   drain_main(200);
+   g_assert_cmpstr(visible_page(p_win), ==, "grid");
+   GgazeGrid *p_grid = GGAZE_GRID(
+      gtk_stack_get_child_by_name(ggaze_window_get_stack(p_win), "grid"));
+   GtkLabel *p_status = GTK_LABEL(ggaze_window_get_info_label(p_win));
+
+   g_assert_true(ggaze_grid_select_folder(p_grid, p_sub));
+   gtk_widget_activate_action(GTK_WIDGET(p_win), "win.trash", NULL);
+   drain_main(50);
+   g_assert_cmpstr(gtk_label_get_text(p_status), ==,
+                   "Select an image to trash");
+   gtk_widget_activate_action(GTK_WIDGET(p_win), "win.delete", NULL);
+   drain_main(50);
+   g_assert_cmpstr(gtk_label_get_text(p_status), ==,
+                   "Select an image to delete");
+   g_assert_true(g_file_test(c_sub, G_FILE_TEST_IS_DIR)); /* untouched */
+
+   gtk_window_destroy(GTK_WINDOW(p_win));
+   drain_main(300);
+   g_object_unref(p_sub);
+   g_object_unref(p_root);
+   g_assert_cmpint(g_rmdir(c_sub), ==, 0);
+   g_free(c_sub);
+   cleanup_temp_dir(c_root);
+}
+
 /* 9o4: nothing to show, nothing to enter. The slideshow key on an empty
  * folder -- and `t` (or a tool key) in a grid that holds only folder cells
  * -- switched to a blank large view, and the page that explained the
@@ -329,6 +368,8 @@ main(int i_argc, char **c_argv) {
    g_test_add_func("/walk/unreadable_sub_folder_is_no_dead_end",
                    test_unreadable_sub_folder_is_no_dead_end);
    g_test_add_func("/walk/no_image_no_large_view", test_no_image_no_large_view);
+   g_test_add_func("/walk/trash_and_delete_on_a_folder_cell_say_so",
+                   test_trash_and_delete_on_a_folder_cell_say_so);
    g_test_add_func("/walk/sample", test_walk_sample);
    return (g_test_run());
 }

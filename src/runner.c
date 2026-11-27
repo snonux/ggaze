@@ -17,7 +17,11 @@
 
 #include <gio/gio.h>
 #include <glib.h>
+#include <fcntl.h>
+#include <glib/gstdio.h>
+#include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 struct Runner {
    GPtrArray *p_scripts; /* SettingsPair* (owned) */
@@ -155,6 +159,101 @@ _path_arg(GFile *p_file) {
    return ((c_path != NULL) ? c_path : g_strdup(""));
 }
 
+/* --- what the script said on stderr ----------------------------------------
+ *
+ * The script's stderr goes to an anonymous temp file (created, then
+ * unlinked at once: nothing to clean up, whatever happens to ggaze), whose
+ * descriptor rides on the GSubprocess until the finish reads it back. A
+ * file and not a pipe on purpose: a script like `gimp "$1" &` leaves a
+ * child holding stderr open, and a pipe would keep the result waiting for
+ * that child's exit. */
+
+#define _SAID_KEY "ggaze-runner-stderr-fd"
+#define _SAID_MAX 65536 /* bytes of stderr read back and passed on */
+#define _SAID_LINE 200  /* bytes of the line handed to the caller */
+
+static void
+_close_said_fd(gpointer p_data) {
+   close(GPOINTER_TO_INT(p_data) - 1);
+}
+
+/* Spawn c_argv; with b_capture, its stderr goes to the capture file. A
+ * capture that cannot be set up (no temp dir) is skipped, not an error:
+ * the script then writes to ggaze's stderr as it always did. */
+static GSubprocess *
+_spawn(const char *const *c_argv, gboolean b_capture, GError **p_err) {
+   GSubprocessLauncher *p_launch =
+      g_subprocess_launcher_new(G_SUBPROCESS_FLAGS_NONE);
+   char *c_path = NULL;
+   int   i_fd =
+      b_capture ? g_file_open_tmp("ggaze-script-XXXXXX", &c_path, NULL) : -1;
+   int i_child = -1;
+   if (i_fd >= 0) {
+      /* A second open for the child, in append mode: its writes then
+       * never depend on a file offset, and reading back through i_fd
+       * moves only ggaze's own. */
+      i_child = g_open(c_path, O_WRONLY | O_APPEND, 0);
+      g_unlink(c_path);
+   }
+   g_free(c_path);
+   if (i_child >= 0) {
+      g_subprocess_launcher_take_stderr_fd(p_launch, i_child);
+   }
+   GSubprocess *p_sub = g_subprocess_launcher_spawnv(p_launch, c_argv, p_err);
+   g_object_unref(p_launch);
+   if (i_fd >= 0 && (p_sub == NULL || i_child < 0)) {
+      close(i_fd);
+   } else if (i_fd >= 0) {
+      g_object_set_data_full(G_OBJECT(p_sub), _SAID_KEY,
+                             GINT_TO_POINTER(i_fd + 1), _close_said_fd);
+   }
+   return (p_sub);
+}
+
+/* The first non-empty line of c_text, trimmed, as valid UTF-8 of at most
+ * _SAID_LINE bytes; NULL when there is none. Caller frees. */
+static char *
+_first_line(const char *c_text) {
+   char **a_lines = g_strsplit(c_text, "\n", -1);
+   char  *c_line  = NULL;
+   for (gsize u = 0; a_lines[u] != NULL && c_line == NULL; u++) {
+      char *c_valid = g_utf8_make_valid(a_lines[u], -1);
+      g_strstrip(c_valid);
+      if (c_valid[0] != '\0') {
+         c_line = g_utf8_substring(c_valid, 0,
+                                   MIN(g_utf8_strlen(c_valid, -1), _SAID_LINE));
+      }
+      g_free(c_valid);
+   }
+   g_strfreev(a_lines);
+   return (c_line);
+}
+
+/* Read back what the finished p_sub wrote to stderr, pass it on to ggaze's
+ * own stderr, and return its first line (_first_line). */
+static char *
+_collect_said(GSubprocess *p_sub) {
+   gpointer p_fd = g_object_get_data(G_OBJECT(p_sub), _SAID_KEY);
+   if (p_fd == NULL) {
+      return (NULL);
+   }
+   char  *c_buf = g_malloc(_SAID_MAX + 1);
+   gssize i_got = 0;
+   gsize  u_len = 0;
+   while (u_len < _SAID_MAX &&
+          (i_got = read(GPOINTER_TO_INT(p_fd) - 1, c_buf + u_len,
+                        _SAID_MAX - u_len)) > 0) {
+      u_len += (gsize)i_got;
+   }
+   c_buf[u_len] = '\0';
+   if (u_len > 0) {
+      fwrite(c_buf, 1, u_len, stderr);
+   }
+   char *c_line = _first_line(c_buf); /* stops at an embedded NUL: fine */
+   g_free(c_buf);
+   return (c_line);
+}
+
 gboolean
 runner_run(Runner *p_r, GFile *p_file, GFile *p_dir,
            const SettingsPair *p_script, GAsyncReadyCallback p_cb,
@@ -171,8 +270,7 @@ runner_run(Runner *p_r, GFile *p_file, GFile *p_dir,
     * script's $1 / $2 references read: the paths travel as data. */
    const char  *c_argv[] = {"/bin/sh", "-c",    c_cmd, "ggaze",
                             c_fpath,   c_dpath, NULL};
-   GSubprocess *p_sub =
-      g_subprocess_newv(c_argv, G_SUBPROCESS_FLAGS_NONE, p_err);
+   GSubprocess *p_sub    = _spawn(c_argv, p_cb != NULL, p_err);
    g_free(c_cmd);
    g_free(c_fpath);
    g_free(c_dpath);
@@ -187,13 +285,21 @@ runner_run(Runner *p_r, GFile *p_file, GFile *p_dir,
 }
 
 int
-runner_run_finish(GAsyncResult *p_res, GError **p_err) {
+runner_run_finish(GAsyncResult *p_res, char **p_said, GError **p_err) {
+   if (p_said != NULL) {
+      *p_said = NULL;
+   }
    GSubprocess *p_sub = G_SUBPROCESS(g_async_result_get_source_object(p_res));
    if (p_sub == NULL) {
       return (-1);
    }
-   gboolean b_ok  = g_subprocess_wait_check_finish(p_sub, p_res, p_err);
-   int      i_ret = 0;
+   gboolean b_ok   = g_subprocess_wait_check_finish(p_sub, p_res, p_err);
+   char    *c_said = _collect_said(p_sub);
+   if (p_said != NULL) {
+      *p_said = g_steal_pointer(&c_said);
+   }
+   g_free(c_said);
+   int i_ret = 0;
    if (!b_ok) {
       /* Distinguish a normal non-zero exit (G_SPAWN_EXIT_ERROR) from a
        * launch/wait failure: report the real exit status in the former so

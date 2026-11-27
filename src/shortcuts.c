@@ -180,8 +180,6 @@ static const ShortcutEntry SHORTCUTS[] = {
    {GDK_KEY_F5, 0, "win.slideshow", "Start / stop slideshow", "View"},
    {GDK_KEY_i, 0, "win.info", "Toggle info overlay", "View"},
    {GDK_KEY_F10, 0, "win.menu", "Main menu", "View"},
-   {GDK_KEY_comma, 0, "win.preferences", "Preferences", "View"},
-   {GDK_KEY_comma, GDK_CONTROL_MASK, "win.preferences", "Preferences", "View"},
    /* Selection (marks) */
    {GDK_KEY_v, 0, "win.mark", "Toggle mark on highlighted", "Selection (marks)",
     .c_label = "Mark / unmark"},
@@ -190,12 +188,6 @@ static const ShortcutEntry SHORTCUTS[] = {
     .c_label = "Mark range"},
    {GDK_KEY_a, GDK_CONTROL_MASK, "win.mark-all", "Mark all",
     "Selection (marks)"},
-   /* Esc never discards an edit: it closes the panel and keeps the
-    * preview (x reverts; the gate asks on navigate / quit). */
-   {GDK_KEY_Escape, 0, "win.back",
-    "Stop slideshow / close the edit panel (keeps the edit) / leave "
-    "fullscreen / clear marks / back to grid / quit (twice in the grid)",
-    "Selection (marks)", _PANEL_HINT(SHORTCUTS_HINT_CLOSE, 91)},
    /* Files */
    {GDK_KEY_o, 0, "win.open", "Open image", "Files"},
    {GDK_KEY_o, GDK_CONTROL_MASK, "win.open", "Open image", "Files"},
@@ -205,14 +197,6 @@ static const ShortcutEntry SHORTCUTS[] = {
    {GDK_KEY_r, GDK_CONTROL_MASK, "win.refresh",
     "Refresh the folder (clears the grey boxes of trashed / deleted images)",
     "Files", .c_label = "Refresh folder"},
-   {GDK_KEY_BackSpace, 0, "win.parent-folder",
-    "Stop slideshow / cancel tool / close panel (keeps edits) / leave "
-    "fullscreen / back to grid (keeps marks) / parent folder (grid)",
-    "Files", .c_label = "Back / parent folder"},
-   {GDK_KEY_Up, GDK_ALT_MASK, "win.parent-folder",
-    "Stop slideshow / cancel tool / close panel (keeps edits) / leave "
-    "fullscreen / back to grid (keeps marks) / parent folder (grid)",
-    "Files"},
    {GDK_KEY_e, 0, "win.open-external", "Open in external program", "Files"},
    {GDK_KEY_exclam, 0, "win.run-script", "Run a configured shell script",
     "Files"},
@@ -230,9 +214,6 @@ static const ShortcutEntry SHORTCUTS[] = {
    {GDK_KEY_y, 0, "win.copy", "Copy image / marked files", "Files"},
    {GDK_KEY_c, GDK_CONTROL_MASK, "win.copy", "Copy image / marked files",
     "Files"},
-   {GDK_KEY_q, 0, "win.quit", "Quit", "Files"},
-   {GDK_KEY_q, GDK_CONTROL_MASK, "win.quit", "Quit", "Files"},
-   {GDK_KEY_w, GDK_CONTROL_MASK, "win.quit", "Quit", "Files"},
    /* Edit panel (GEGL; docs/ui-and-interactions.md "The edit panel"). `a`
     * opens the one panel every edit lives in; c / r / [ / ] open it first
     * when it is closed, then act; the digits and x belong to it alone. */
@@ -390,10 +371,33 @@ static const ShortcutEntry SHORTCUTS[] = {
     .c_label = "Fit / 100%"},
    {GDK_KEY_0, GDK_CONTROL_MASK, "win.zoom-reset",
     "Toggle fit / 100% (large), reset thumbnail size (grid)", "Zoom"},
-   /* Help */
-   {GDK_KEY_question, 0, "win.shortcuts", "Show this help", "Help",
+   /* General: what belongs to no one view or feature. These rows sat under
+    * "View" (Preferences), "Selection (marks)" (Esc) and "Files" (Backspace,
+    * Quit), where nobody looks for them; the group comes last in the help
+    * because groups appear in the order of their first row. */
+   /* Esc never discards an edit: it closes the panel and keeps the
+    * preview (x reverts; the gate asks on navigate / quit). */
+   {GDK_KEY_Escape, 0, "win.back",
+    "Stop slideshow / close the edit panel (keeps the edit) / leave "
+    "fullscreen / clear marks / back to grid / quit (twice in the grid)",
+    "General", _PANEL_HINT(SHORTCUTS_HINT_CLOSE, 91)},
+   {GDK_KEY_BackSpace, 0, "win.parent-folder",
+    "Stop slideshow / cancel tool / close panel (keeps edits) / leave "
+    "fullscreen / back to grid (keeps marks) / parent folder (grid)",
+    "General", .c_label = "Back / parent folder"},
+   {GDK_KEY_Up, GDK_ALT_MASK, "win.parent-folder",
+    "Stop slideshow / cancel tool / close panel (keeps edits) / leave "
+    "fullscreen / back to grid (keeps marks) / parent folder (grid)",
+    "General"},
+   {GDK_KEY_comma, 0, "win.preferences", "Preferences", "General"},
+   {GDK_KEY_comma, GDK_CONTROL_MASK, "win.preferences", "Preferences",
+    "General"},
+   {GDK_KEY_q, 0, "win.quit", "Quit", "General"},
+   {GDK_KEY_q, GDK_CONTROL_MASK, "win.quit", "Quit", "General"},
+   {GDK_KEY_w, GDK_CONTROL_MASK, "win.quit", "Quit", "General"},
+   {GDK_KEY_question, 0, "win.shortcuts", "Show this help", "General",
     .c_label = "Keyboard shortcuts"},
-   {GDK_KEY_F1, 0, "win.shortcuts", "Show this help", "Help"},
+   {GDK_KEY_F1, 0, "win.shortcuts", "Show this help", "General"},
 };
 #pragma GCC diagnostic pop
 

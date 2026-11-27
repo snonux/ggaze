@@ -68,14 +68,25 @@ opener_expand_command(const char *c_cmd, GFile *p_file, GError **p_err) {
    }
    /* Substitute %f into each parsed element so the path is always one argv
     * value, regardless of spaces or shell metacharacters it contains. */
-   for (guint u = 0; pp_argv[u] != NULL; u++) {
-      if (strstr(pp_argv[u], "%f") == NULL) {
+   gboolean b_named = FALSE;
+   guint    u_n     = 0;
+   for (; pp_argv[u_n] != NULL; u_n++) {
+      if (strstr(pp_argv[u_n], "%f") == NULL) {
          continue;
       }
-      GString *p_s = g_string_new(pp_argv[u]);
+      GString *p_s = g_string_new(pp_argv[u_n]);
       g_string_replace(p_s, "%f", c_path, 0);
-      g_free(pp_argv[u]);
-      pp_argv[u] = g_string_free(p_s, FALSE);
+      g_free(pp_argv[u_n]);
+      pp_argv[u_n] = g_string_free(p_s, FALSE);
+      b_named      = TRUE;
+   }
+   if (!b_named) {
+      /* "gimp" alone means "gimp, with this image": every launcher treats
+       * a program entry that way, and starting it empty-handed -- what
+       * this did -- looked like the key had opened the wrong thing. */
+      pp_argv          = g_renew(char *, pp_argv, u_n + 2);
+      pp_argv[u_n]     = g_steal_pointer(&c_path);
+      pp_argv[u_n + 1] = NULL;
    }
    g_free(c_path);
    return (pp_argv);

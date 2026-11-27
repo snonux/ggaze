@@ -172,7 +172,7 @@ test_async_trash_and_delete(void) {
    fileops_trash_async(fx.p_fo, p_both);
    g_list_free_full(p_both, g_object_unref);
    fileops_flush(fx.p_fo);
-   g_assert_cmpstr(fx.c_last, ==, "Trashed 2 files — u to undo");
+   g_assert_cmpstr(fx.c_last, ==, "Trashed 2 images — u to undo");
    g_assert_false(exists(fx.c_dir, "b.jpg"));
    g_assert_false(exists(fx.c_dir, "c.jpg"));
    g_assert_cmpuint(navigator_get_remaining(fx.p_nav), ==, 0);
@@ -188,7 +188,7 @@ test_async_trash_and_delete(void) {
    fileops_flush(fx.p_fo);
    g_assert_false(exists(fx.c_dir, "b.jpg"));
    g_assert_false(exists(fx.c_dir, "c.jpg"));
-   g_assert_cmpstr(fx.c_last, ==, "Deleted 2 files permanently (no undo)");
+   g_assert_cmpstr(fx.c_last, ==, "Deleted 2 images permanently (no undo)");
    g_assert_cmpuint(navigator_get_count(fx.p_nav), ==, 3); /* placeholders */
    g_assert_cmpuint(navigator_get_remaining(fx.p_nav), ==, 0);
    g_assert_cmpint(navigator_get_current_index(fx.p_nav), ==, -1);
@@ -333,8 +333,8 @@ test_reports_name_the_raw_twins_left_behind(void) {
    g_assert_true(fileops_move(fx.p_fo, 0, p_t));
    g_list_free_full(p_t, g_object_unref);
    g_assert_cmpstr(fx.c_last, ==,
-                   "Moved 2 files to keep · 2 RAW twins kept (hidden by "
-                   "Preferences)");
+                   "Moved 2 images to keep — u to undo · 2 RAW twins kept "
+                   "(hidden by Preferences)");
    g_assert_true(exists(fx.c_dir, "a.raf")); /* they did stay */
    g_assert_true(exists(fx.c_dir, "b.RAF"));
 
@@ -389,7 +389,7 @@ test_trash_report_says_when_the_current_image_stays(void) {
    g_list_free_full(p_others, g_object_unref);
    fileops_flush(fx.p_fo);
    g_assert_cmpstr(fx.c_last, ==,
-                   "Trashed 2 files (not the image on screen) — u to undo");
+                   "Trashed 2 images (not the image on screen) — u to undo");
    g_assert_cmpint(navigator_get_current_index(fx.p_nav), ==, 0);
    fileops_undo(fx.p_fo);
 
@@ -407,7 +407,7 @@ test_trash_report_says_when_the_current_image_stays(void) {
    fileops_trash_async(fx.p_fo, p_with);
    g_list_free_full(p_with, g_object_unref);
    fileops_flush(fx.p_fo);
-   g_assert_cmpstr(fx.c_last, ==, "Trashed 2 files — u to undo");
+   g_assert_cmpstr(fx.c_last, ==, "Trashed 2 images — u to undo");
    g_object_unref(p_b);
    fx_teardown(&fx);
 }
@@ -535,7 +535,10 @@ test_delete_reports(void) {
    g_assert_cmpint(navigator_get_current_index(fx.p_nav), ==, 1);
    /* Deleting it again fails and says so; the cursor is left alone. */
    delete_now(&fx, p_t);
-   g_assert_cmpstr(fx.c_last, ==, "Delete failed for 1 file");
+   /* ... naming the file and the reason (uo4: it said "Delete failed for
+    * 1 file" and nothing else). */
+   g_assert_true(g_str_has_prefix(fx.c_last, "Delete failed for a.jpg: "));
+   g_assert_cmpuint(strlen(fx.c_last), >, strlen("Delete failed for a.jpg: "));
    g_assert_cmpint(navigator_get_current_index(fx.p_nav), ==, 1);
    g_list_free_full(p_t, g_object_unref);
    fileops_undo(fx.p_fo);
@@ -553,7 +556,7 @@ test_move_and_undo(void) {
    g_assert_true(fileops_move(fx.p_fo, 0, p_t));
    g_assert_true(exists(fx.c_dest, "a.jpg"));
    g_assert_true(exists(fx.c_dest, "b.jpg"));
-   g_assert_cmpstr(fx.c_last, ==, "Moved 2 files to keep");
+   g_assert_cmpstr(fx.c_last, ==, "Moved 2 images to keep — u to undo");
    g_assert_cmpint(navigator_get_current_index(fx.p_nav), ==, 2);
    g_assert_false(fileops_move(fx.p_fo, 5, p_t)); /* bad destination */
    g_list_free_full(p_t, g_object_unref);
@@ -638,8 +641,8 @@ test_move_counts_what_the_mover_moved(void) {
    g_assert_false(fileops_move(fx.p_fo, 0, p_t));
    g_assert_true(exists(fx.c_dest, "a.jpg"));
    g_assert_nonnull(fx.c_last);
-   g_assert_true(
-      g_str_has_prefix(fx.c_last, "Moved 1 of 2 files to keep; then failed: "));
+   g_assert_true(g_str_has_prefix(
+      fx.c_last, "Moved 1 of 2 images to keep; then failed: "));
    g_assert_true(navigator_is_removed(fx.p_nav, p_a));
    g_assert_true(navigator_is_removed(fx.p_nav, p_b));
    g_assert_cmpint(navigator_get_current_index(fx.p_nav), ==, 2); /* c.jpg */
@@ -674,7 +677,7 @@ test_failed_move_leaves_the_file_and_cursor(void) {
 
    GList t_c = {nav_file(&fx, 2), NULL, NULL};
    g_assert_true(fileops_move(fx.p_fo, 0, &t_c)); /* c.jpg -> keep */
-   g_assert_cmpstr(fx.c_last, ==, "Moved 1 file to keep");
+   g_assert_cmpstr(fx.c_last, ==, "Moved 1 image to keep — u to undo");
 
    GList *p_t = fileops_capture_targets(fx.p_fo); /* a.jpg (current) */
    g_assert_false(fileops_move(fx.p_fo, 1, p_t));
@@ -763,7 +766,7 @@ test_trash_batch_partial_failure(void) {
    fileops_flush(fx.p_fo);
    g_assert_nonnull(fx.c_last);
    g_assert_true(
-      g_str_has_prefix(fx.c_last, "Trash failed for 1 of 3 files: "));
+      g_str_has_prefix(fx.c_last, "Trash failed for 1 of 3 images: "));
    g_assert_false(exists(fx.c_dir, "a.jpg"));
    g_assert_false(exists(fx.c_dir, "c.jpg"));
    g_assert_true(navigator_is_removed(fx.p_nav, p_a));
@@ -811,7 +814,7 @@ test_trash_batch_starts_after_a_first_failure(void) {
    fileops_trash_async(fx.p_fo, p_t);
    fileops_flush(fx.p_fo);
    g_assert_true(
-      g_str_has_prefix(fx.c_last, "Trash failed for 1 of 3 files: "));
+      g_str_has_prefix(fx.c_last, "Trash failed for 1 of 3 images: "));
    g_assert_cmpuint(trash_count(fx.p_trash), ==, 3);
 
    fileops_undo(fx.p_fo);
@@ -844,7 +847,12 @@ test_delete_partial_failure(void) {
    p_t            = g_list_prepend(p_t, g_object_ref(p_ghost));
    p_t            = g_list_prepend(p_t, g_object_ref(p_a));
    delete_now(&fx, p_t);
-   g_assert_cmpstr(fx.c_last, ==, "Delete failed for 1 file");
+   /* Both halves are said, with the reason (uo4): "Delete failed for 1
+    * file" left open what had happened to the other two. */
+   g_assert_true(
+      g_str_has_prefix(fx.c_last, "Deleted 2 images permanently; 1 failed: "));
+   g_assert_cmpuint(strlen(fx.c_last), >,
+                    strlen("Deleted 2 images permanently; 1 failed: "));
    g_assert_false(exists(fx.c_dir, "a.jpg"));
    g_assert_false(exists(fx.c_dir, "c.jpg"));
    g_assert_true(navigator_is_removed(fx.p_nav, p_a));
@@ -902,7 +910,7 @@ test_undo_restores_what_it_can(void) {
    }
    fileops_trash_async(fx.p_fo, p_t);
    fileops_flush(fx.p_fo);
-   g_assert_cmpstr(fx.c_last, ==, "Trashed 3 files — u to undo");
+   g_assert_cmpstr(fx.c_last, ==, "Trashed 3 images — u to undo");
    touch(fx.c_dir, "c.jpg"); /* something else took the name */
 
    fileops_undo(fx.p_fo);
@@ -1008,7 +1016,7 @@ test_nothing_more_to_undo_counts_the_trash(void) {
 
    fileops_undo(fx.p_fo);
    g_assert_cmpstr(fx.c_last, ==,
-                   "Nothing more to undo — 1 earlier file is still in .Trash");
+                   "Nothing more to undo — 1 earlier image is still in .Trash");
 
    trash_now(&fx, nav_file(&fx, 1));
    trash_now(&fx, nav_file(&fx, 2));
@@ -1017,7 +1025,7 @@ test_nothing_more_to_undo_counts_the_trash(void) {
    g_assert_cmpstr(fx.c_last, ==, "Restored b.jpg from Trash");
    fileops_undo(fx.p_fo);
    g_assert_cmpstr(fx.c_last, ==,
-                   "Nothing more to undo — 1 earlier file is still in .Trash");
+                   "Nothing more to undo — 1 earlier image is still in .Trash");
 
    touch(fx.c_dir, "a.jpg"); /* a second a.jpg joins the first in .Trash */
    navigator_rescan(fx.p_nav);
@@ -1026,7 +1034,7 @@ test_nothing_more_to_undo_counts_the_trash(void) {
    fileops_undo(fx.p_fo);
    g_assert_cmpstr(
       fx.c_last, ==,
-      "Nothing more to undo — 2 earlier files are still in .Trash");
+      "Nothing more to undo — 2 earlier images are still in .Trash");
    fx_teardown(&fx);
 }
 
@@ -1079,7 +1087,7 @@ test_undo_order_move_between_trash_batches(void) {
    fileops_trash_async(fx.p_fo, p_set);
    fileops_flush(fx.p_fo);
    g_list_free_full(p_set, g_object_unref);
-   g_assert_cmpstr(fx.c_last, ==, "Trashed 3 files — u to undo");
+   g_assert_cmpstr(fx.c_last, ==, "Trashed 3 images — u to undo");
 
    fileops_undo(fx.p_fo);
    g_assert_cmpstr(fx.c_last, ==, "Restored 3 images from Trash");
