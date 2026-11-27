@@ -1435,6 +1435,24 @@ _action_shortcuts(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    gtk_window_present(GTK_WINDOW(p_w));
 }
 
+/* About (menu only, no key): name, version, what it is, where it lives.
+ * The strings repeat data/org.buetow.ggaze.metainfo.xml, which is what a
+ * software centre shows. */
+static void
+_action_about(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
+   (void)p_a;
+   (void)p_v;
+   AdwAboutDialog *p_about = ADW_ABOUT_DIALOG(adw_about_dialog_new());
+   adw_about_dialog_set_application_name(p_about, "ggaze");
+   adw_about_dialog_set_application_icon(p_about, "org.buetow.ggaze");
+   adw_about_dialog_set_version(p_about, GGAZE_VERSION);
+   adw_about_dialog_set_comments(
+      p_about, "Fast native image viewer for culling camera shoots");
+   adw_about_dialog_set_website(p_about, "https://codeberg.org/snonux/ggaze");
+   adw_about_dialog_set_license_type(p_about, GTK_LICENSE_GPL_3_0);
+   adw_dialog_present(ADW_DIALOG(p_about), GTK_WIDGET(p_data));
+}
+
 /* TRUE iff p_items has something to choose from. Otherwise say so on the
  * status line -- c_what is "external programs", "scripts", "destinations"
  * -- and where to add some. No chooser comes up for an empty list: it used
@@ -2775,6 +2793,14 @@ _on_viewer_toggle_info(GgazeViewer *p_v, gpointer p_data) {
    g_action_group_activate_action(G_ACTION_GROUP(p_data), "info", NULL);
 }
 
+/* A middle click on the viewer (qo4): what `f` does, through the same
+ * action -- the way out of fullscreen for a hand that is on the mouse. */
+static void
+_on_viewer_toggle_fullscreen(GgazeViewer *p_v, gpointer p_data) {
+   (void)p_v;
+   g_action_group_activate_action(G_ACTION_GROUP(p_data), "fullscreen", NULL);
+}
+
 /* The zoom changed (8l2 review). The live enhance preview is rendered at
  * about the view's resolution (decision #53), so zoomed in past that it is
  * shown magnified -- soft where the export will be sharp, which a user
@@ -3282,6 +3308,7 @@ static const GActionEntry ACTIONS[] = {
    {.name = "info", .activate = _action_info},
    {.name = "back", .activate = _action_back},
    {.name = "parent-folder", .activate = _action_parent_folder},
+   {.name = "about", .activate = _action_about},
    {.name = "preferences", .activate = _action_preferences},
    {.name = "enhance", .activate = _action_enhance},
    {.name = "enhance-save", .activate = _action_enhance_save},
@@ -4507,53 +4534,83 @@ _menu_add(GMenu *p_menu, const char *c_action, const char *c_fallback) {
    g_free(c_keys);
 }
 
+/* The menu's sections, top to bottom: each a NULL-terminated run of
+ * (action, fallback label) pairs. The label shown is the shortcuts table's
+ * (_menu_add); the fallback serves an action that has no key ("About"). */
+typedef struct {
+   const char *c_action;
+   const char *c_fallback;
+} MenuEntry;
+
+static const MenuEntry _MENU_FILES[] = {
+   {"win.open", "Open image"},
+   {"win.open-folder", "Open folder"},
+   {"win.refresh", "Refresh folder"},
+   {"win.parent-folder", "Back / parent folder"},
+   {NULL, NULL},
+};
+static const MenuEntry _MENU_EDIT[] = {
+   {"win.copy", "Copy"},
+   {"win.move", "Move to..."},
+   {"win.open-external", "Open in..."},
+   {"win.run-script", "Run script..."},
+   {"win.enhance", "Edit panel"},
+   {"win.crop", "Crop"},
+   {"win.straighten", "Straighten"},
+   {"win.rotate-ccw", "Rotate left"},
+   {"win.rotate-cw", "Rotate right"},
+   {"win.enhance-save", "Save edited copy"},
+   {"win.edit-revert", "Revert all edits"},
+   {"win.edit-undo", "Undo edit"},
+   {"win.edit-redo", "Redo edit"},
+   {NULL, NULL},
+};
+static const MenuEntry _MENU_TRASH[] = {
+   {"win.trash", "Trash"}, {"win.delete", "Delete permanently"},
+   {"win.undo", "Undo"},   {"win.empty-trash", "Empty Trash"},
+   {NULL, NULL},
+};
+/* Marks and the two ends of the folder: key-only until qo4, against the
+ * spec's "every action is reachable two ways". */
+static const MenuEntry _MENU_SELECT[] = {
+   {"win.first", "First image"},  {"win.last", "Last image"},
+   {"win.mark", "Mark / unmark"}, {"win.mark-range", "Mark range"},
+   {"win.mark-all", "Mark all"},  {NULL, NULL},
+};
+static const MenuEntry _MENU_VIEW[] = {
+   {"win.toggle-view", "Toggle grid / large"},
+   {"win.fullscreen", "Fullscreen"},
+   {"win.slideshow", "Slideshow"},
+   {"win.info", "Info overlay"},
+   {"win.zoom-in", "Zoom in"},
+   {"win.zoom-out", "Zoom out"},
+   {"win.zoom-reset", "Fit / 100%"},
+   {NULL, NULL},
+};
+static const MenuEntry _MENU_APP[] = {
+   {"win.preferences", "Preferences"},
+   {"win.shortcuts", "Keyboard shortcuts"},
+   {"win.about", "About ggaze"},
+   {"win.quit", "Quit"},
+   {NULL, NULL},
+};
+static const MenuEntry *const _MENU_SECTIONS[] = {
+   _MENU_FILES, _MENU_EDIT, _MENU_TRASH, _MENU_SELECT, _MENU_VIEW, _MENU_APP,
+};
+
 /* The main menu (F10): every action, for mouse users and as a key legend. */
 static GMenuModel *
 _build_main_menu(void) {
-   GMenu *p_files = g_menu_new();
-   _menu_add(p_files, "win.open", "Open image");
-   _menu_add(p_files, "win.open-folder", "Open folder");
-   _menu_add(p_files, "win.refresh", "Refresh folder");
-   GMenu *p_edit = g_menu_new();
-   _menu_add(p_edit, "win.copy", "Copy");
-   _menu_add(p_edit, "win.move", "Move to...");
-   _menu_add(p_edit, "win.open-external", "Open in...");
-   _menu_add(p_edit, "win.run-script", "Run script...");
-   _menu_add(p_edit, "win.enhance", "Edit panel");
-   _menu_add(p_edit, "win.crop", "Crop");
-   _menu_add(p_edit, "win.straighten", "Straighten");
-   _menu_add(p_edit, "win.rotate-ccw", "Rotate left");
-   _menu_add(p_edit, "win.rotate-cw", "Rotate right");
-   _menu_add(p_edit, "win.enhance-save", "Save edited copy");
-   _menu_add(p_edit, "win.edit-revert", "Revert all edits");
-   _menu_add(p_edit, "win.edit-undo", "Undo edit");
-   _menu_add(p_edit, "win.edit-redo", "Redo edit");
-   GMenu *p_trash = g_menu_new();
-   _menu_add(p_trash, "win.trash", "Trash");
-   _menu_add(p_trash, "win.delete", "Delete permanently");
-   _menu_add(p_trash, "win.undo", "Undo");
-   _menu_add(p_trash, "win.empty-trash", "Empty Trash");
-   GMenu *p_view = g_menu_new();
-   _menu_add(p_view, "win.toggle-view", "Toggle grid / large");
-   _menu_add(p_view, "win.fullscreen", "Fullscreen");
-   _menu_add(p_view, "win.slideshow", "Slideshow");
-   _menu_add(p_view, "win.info", "Info overlay");
-   _menu_add(p_view, "win.mark-all", "Mark all");
-   GMenu *p_app = g_menu_new();
-   _menu_add(p_app, "win.preferences", "Preferences");
-   _menu_add(p_app, "win.shortcuts", "Keyboard shortcuts");
-   _menu_add(p_app, "win.quit", "Quit");
    GMenu *p_menu = g_menu_new();
-   g_menu_append_section(p_menu, NULL, G_MENU_MODEL(p_files));
-   g_menu_append_section(p_menu, NULL, G_MENU_MODEL(p_edit));
-   g_menu_append_section(p_menu, NULL, G_MENU_MODEL(p_trash));
-   g_menu_append_section(p_menu, NULL, G_MENU_MODEL(p_view));
-   g_menu_append_section(p_menu, NULL, G_MENU_MODEL(p_app));
-   g_object_unref(p_files);
-   g_object_unref(p_edit);
-   g_object_unref(p_trash);
-   g_object_unref(p_view);
-   g_object_unref(p_app);
+   for (gsize u_s = 0; u_s < G_N_ELEMENTS(_MENU_SECTIONS); u_s++) {
+      GMenu *p_section = g_menu_new();
+      for (const MenuEntry *p_e = _MENU_SECTIONS[u_s]; p_e->c_action != NULL;
+           p_e++) {
+         _menu_add(p_section, p_e->c_action, p_e->c_fallback);
+      }
+      g_menu_append_section(p_menu, NULL, G_MENU_MODEL(p_section));
+      g_object_unref(p_section);
+   }
    return (G_MENU_MODEL(p_menu));
 }
 
@@ -4627,6 +4684,8 @@ _init_stack_and_viewer(GgazeWindow *p_win) {
                     G_CALLBACK(_on_viewer_navigate), p_win);
    g_signal_connect(p_win->p_viewer, "toggle-info",
                     G_CALLBACK(_on_viewer_toggle_info), p_win);
+   g_signal_connect(p_win->p_viewer, "toggle-fullscreen",
+                    G_CALLBACK(_on_viewer_toggle_fullscreen), p_win);
    g_signal_connect(p_win->p_viewer, "zoom-changed",
                     G_CALLBACK(_on_viewer_zoom_changed), p_win);
    _apply_viewer_prefs(p_win);

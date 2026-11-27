@@ -269,6 +269,16 @@ void ggaze_viewer_swipe_track(GgazeViewer *p_viewer, gboolean b_down,
  * which must not swallow a real swipe. */
 void ggaze_viewer_spoil_swipe(GgazeViewer *p_viewer);
 
+/* A pointer click on the canvas: button u_button (GDK_BUTTON_*), the
+ * n_press-th of a quick series. A double-click with the primary button
+ * toggles fit and 100 % (not while a tool overlay owns the canvas, nor
+ * without a picture); a middle click emits "toggle-fullscreen", an intent
+ * the owner answers (the only way out of fullscreen without a keyboard).
+ * Returns TRUE iff the click did one of the two. The click gesture's
+ * callback is nothing but a hand-off to this, so tests can reach it. */
+gboolean ggaze_viewer_click(GgazeViewer *p_viewer, guint u_button,
+                            gint n_press);
+
 /* Swipe: a finished one-finger touch drag that moved (d_dx, d_dy) px and
  * ended at (d_vx, d_vy) px/s. Emits "navigate" (+1 for a leftward flick =
  * next, -1 rightward = previous) and returns that direction, or returns 0

@@ -279,6 +279,18 @@ test_menu_offers_refresh(void) {
    g_assert_nonnull(p_model);
    g_assert_true(menu_has_action(p_model, "win.open")); /* the walk works */
    g_assert_true(menu_has_action(p_model, "win.refresh"));
+   /* qo4: what else only a key reached -- "every action is reachable two
+    * ways" -- plus About. Each must also be an action the window has. */
+   static const char *const ALSO[] = {
+      "win.zoom-in",    "win.zoom-out",      "win.zoom-reset",
+      "win.mark",       "win.first",         "win.last",
+      "win.mark-range", "win.parent-folder", "win.about",
+   };
+   for (gsize u = 0; u < G_N_ELEMENTS(ALSO); u++) {
+      g_assert_true(menu_has_action(p_model, ALSO[u]));
+      g_assert_true(g_action_group_has_action(G_ACTION_GROUP(p_win),
+                                              ALSO[u] + strlen("win.")));
+   }
    gtk_window_destroy(GTK_WINDOW(p_win));
 }
 

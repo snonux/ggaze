@@ -22,8 +22,10 @@ The **KISS** part — things gthumb has that ggaze deliberately drops:
   - **Large view** — `GgazeViewer`: the single-image canvas, fills the window.
 - An overlay on top (auto-hide) carries the header bar — title = filename,
   subtitle = `n / total` (remaining) · `N marked` when marks exist.
-- Header bar actions (icons): prev, next, zoom-fit, zoom-100, toggle-grid,
-  open-file, slideshow, menu (sort, background, empty-`.Trash`, about).
+- Header bar actions (icons): prev, next, toggle-grid on the left;
+  slideshow, fullscreen and the menu on the right. Everything else a key
+  does is in the menu (below); sort order, background and the other
+  settings are in Preferences.
 - No sidebar, no tree, no toolbar beyond the header bar.
 - Transparent background behind the image (configurable: black / dark / grey
   / checkered for transparency).
@@ -257,9 +259,10 @@ pans); elsewhere it is ignored, so `Shift+Enter` applies a crop and
   prompt (the slideshow stop is new with zb2; before it a notch turned the
   page under a running slideshow and left it running).
 - **Click-drag** — pan when zoomed in.
-- **Double-click** — toggle fit ↔ 100%.
+- **Double-click** — toggle fit ↔ 100% (large view; not while the crop or
+  straighten tool is up, where the canvas is the tool's).
 - **Middle-click** — toggle mark on a grid cell (grid view) / toggle
-  fullscreen (large view).
+  fullscreen (large view: the way out of fullscreen without a keyboard).
 - **Touch** (large view; zb2, decision #48). None of these touches the
   mouse, the wheel or the `scroll-behavior` setting, and all work the same
   in fullscreen:
@@ -993,11 +996,17 @@ buttons and their hotkeys:
 | app menu           | `F10`         |
 | preferences        | `,`           |
 
-App menu (via `F10`) items — each reachable by mnemonic, by arrows + `Enter`,
-and by click: Copy, Move…, Open in…, Scripts…, Edit panel, Crop, Straighten,
-Rotate left/right, Save edited copy, Revert all edits, Show original, Trash, Delete, Sort (by
-name / capture time / size), background colour, hide-trashed toggle, empty
-`.Trash`, About, Preferences….
+App menu (via `F10`) items — each reachable by arrows + `Enter` and by
+click, each labelled with its keys, in six sections: Open image, Open
+folder, Refresh folder, Back / parent folder · Copy, Move, Open in external
+program, Run script, Edit panel, Crop, Straighten, Rotate left / right, Save
+edited copy, Revert all edits, Undo / Redo edit · Trash, Delete permanently,
+Undo, Empty Trash · First / Last image, Mark / unmark, Mark range, Mark all
+· Toggle large / grid, Fullscreen, Slideshow, Info overlay, Zoom in / out,
+Fit / 100% · Preferences, Keyboard shortcuts, About ggaze, Quit. The list
+is one table in `window.c` (`_MENU_SECTIONS`); the labels and keys come
+from the shortcuts table. Sort order, background colour and the
+hide-trashed toggle are Preferences, not menu items.
 The move popup and all dialogs (open, preferences, shortcuts overlay) are
 likewise fully operable by keyboard and by mouse.
 

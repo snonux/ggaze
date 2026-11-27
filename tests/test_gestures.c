@@ -964,6 +964,48 @@ test_slideshow_step_spoils_a_swipe(void) {
    settings_delete(p_s);
 }
 
+/* qo4: the pointer can zoom and leave fullscreen without a keyboard, as
+ * the interaction spec has promised all along: a double-click toggles fit
+ * and 100 %, a middle-click asks for fullscreen (an intent the window
+ * answers). While a crop / straighten tool owns the canvas a double-click
+ * is the tool's, not a zoom. */
+static void
+count_cb(GgazeViewer *p_v, gpointer p_data) {
+   (void)p_v;
+   (*(guint *)p_data)++;
+}
+
+static void
+test_pointer_clicks(void) {
+   GestureFx fx;
+   fx_open(&fx);
+   guint u_asked = 0;
+   g_signal_connect(fx.p_viewer, "toggle-fullscreen", G_CALLBACK(count_cb),
+                    &u_asked);
+   g_assert_true(ggaze_viewer_is_fit(fx.p_viewer));
+
+   g_assert_false(ggaze_viewer_click(fx.p_viewer, GDK_BUTTON_PRIMARY, 1));
+   g_assert_true(ggaze_viewer_is_fit(fx.p_viewer)); /* a single click: no */
+   g_assert_true(ggaze_viewer_click(fx.p_viewer, GDK_BUTTON_PRIMARY, 2));
+   g_assert_false(ggaze_viewer_is_fit(fx.p_viewer)); /* 100 % */
+   g_assert_true(ggaze_viewer_click(fx.p_viewer, GDK_BUTTON_PRIMARY, 2));
+   g_assert_true(ggaze_viewer_is_fit(fx.p_viewer));
+
+   g_assert_cmpuint(u_asked, ==, 0);
+   g_assert_true(ggaze_viewer_click(fx.p_viewer, GDK_BUTTON_MIDDLE, 1));
+   g_assert_cmpuint(u_asked, ==, 1);
+   g_assert_true(ggaze_viewer_is_fit(fx.p_viewer));
+   g_assert_false(ggaze_viewer_click(fx.p_viewer, GDK_BUTTON_SECONDARY, 2));
+
+   /* With a tool on the canvas the double-click is not the viewer's. */
+   DragLog t_log = {0};
+   ggaze_viewer_set_overlay(fx.p_viewer, NULL, log_drag_cb, &t_log);
+   g_assert_false(ggaze_viewer_click(fx.p_viewer, GDK_BUTTON_PRIMARY, 2));
+   g_assert_true(ggaze_viewer_is_fit(fx.p_viewer));
+   ggaze_viewer_set_overlay(fx.p_viewer, NULL, NULL, NULL);
+   fx_close(&fx);
+}
+
 int
 main(int i_argc, char **c_argv) {
    g_test_init(&i_argc, &c_argv, NULL);
@@ -1011,6 +1053,7 @@ main(int i_argc, char **c_argv) {
    g_test_add_func("/gestures/unmap_or_new_texture_ends_a_drag",
                    test_unmap_or_new_texture_ends_a_drag);
    g_test_add_func("/gestures/swipe_navigates", test_swipe_navigates);
+   g_test_add_func("/gestures/pointer_clicks", test_pointer_clicks);
    g_test_add_func("/gestures/swipe_and_wheel_stop_the_slideshow",
                    test_swipe_and_wheel_stop_the_slideshow);
    g_test_add_func("/gestures/swipe_refusals", test_swipe_refusals);

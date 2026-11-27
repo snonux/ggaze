@@ -160,6 +160,7 @@ G_DEFINE_TYPE(GgazeViewer, ggaze_viewer, GTK_TYPE_WIDGET)
 static guint u_navigate_sig     = 0;
 static guint u_toggle_info_sig  = 0;
 static guint u_zoom_changed_sig = 0;
+static guint u_toggle_fs_sig    = 0;
 
 /* The zoom state may have changed (viewer.h, "zoom-changed"). */
 static void
@@ -599,6 +600,12 @@ ggaze_viewer_class_init(GgazeViewerClass *p_klass) {
    u_toggle_info_sig =
       g_signal_new("toggle-info", G_OBJECT_CLASS_TYPE(p_oc), G_SIGNAL_RUN_LAST,
                    0, NULL, NULL, NULL, G_TYPE_NONE, 0);
+   /* "toggle-fullscreen": a middle click (qo4). An intent again: the
+    * window owns fullscreen, and this is the one way out of it for a hand
+    * that is on the mouse. */
+   u_toggle_fs_sig =
+      g_signal_new("toggle-fullscreen", G_OBJECT_CLASS_TYPE(p_oc),
+                   G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL, G_TYPE_NONE, 0);
    /* "zoom-changed": the zoom state may have changed (viewer.h). */
    u_zoom_changed_sig =
       g_signal_new("zoom-changed", G_OBJECT_CLASS_TYPE(p_oc), G_SIGNAL_RUN_LAST,
@@ -908,6 +915,27 @@ _swipe_cb(GtkGestureSwipe *p_g, gdouble d_vx, gdouble d_vy, gpointer p_data) {
  * -- a one-finger drag still pans or drags the tool's rectangle -- until a
  * pinch starts and abandons it (_drag_abandon). The mouse and the wheel go
  * through none of this. */
+/* A press of any pointer button: handed to ggaze_viewer_click with the
+ * button and its place in the click series. The gesture claims nothing, so
+ * the drag gesture beside it still pans and still feeds a tool. */
+static void
+_click_pressed_cb(GtkGestureClick *p_click, gint n_press, gdouble d_x,
+                  gdouble d_y, gpointer p_data) {
+   (void)d_x;
+   (void)d_y;
+   guint u_button =
+      gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(p_click));
+   ggaze_viewer_click(GGAZE_VIEWER(p_data), u_button, n_press);
+}
+
+static void
+_init_click_gesture(GgazeViewer *p_v) {
+   GtkGesture *p_click = gtk_gesture_click_new();
+   gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(p_click), 0); /* any */
+   gtk_widget_add_controller(GTK_WIDGET(p_v), GTK_EVENT_CONTROLLER(p_click));
+   g_signal_connect(p_click, "pressed", G_CALLBACK(_click_pressed_cb), p_v);
+}
+
 static void
 _init_touch_gestures(GgazeViewer *p_v) {
    GtkGesture *p_zoom = gtk_gesture_zoom_new();
@@ -949,6 +977,7 @@ ggaze_viewer_init(GgazeViewer *p_v) {
    gtk_widget_add_controller(GTK_WIDGET(p_v), p_scroll);
    g_signal_connect(p_scroll, "scroll", G_CALLBACK(_scroll_cb), p_v);
    _init_touch_gestures(p_v);
+   _init_click_gesture(p_v);
    /* No key controller here: every key (zoom, pan, 0 = fit toggle, arrows)
     * is bound in shortcuts.c's single table to a win.* action the window
     * routes to the public methods below. A second, focus-dependent binding
@@ -1373,6 +1402,25 @@ _pans_horizontally(GgazeViewer *p_v) {
    _compute_geom(p_v, i_w, gtk_widget_get_height(GTK_WIDGET(p_v)), NULL, NULL,
                  NULL, &d_dw, NULL);
    return (d_dw > (gdouble)i_w + 0.5);
+}
+
+gboolean
+ggaze_viewer_click(GgazeViewer *p_viewer, guint u_button, gint n_press) {
+   g_return_val_if_fail(GGAZE_IS_VIEWER(p_viewer), FALSE);
+   if (u_button == GDK_BUTTON_MIDDLE) {
+      g_signal_emit(p_viewer, u_toggle_fs_sig, 0);
+      return (TRUE);
+   }
+   /* Every second press of a series toggles (a triple click is not a
+    * second toggle). Refused without a picture, and while a crop /
+    * straighten tool is up: there the canvas is the tool's, and a zoom
+    * jump under a rectangle being placed would be a surprise. */
+   if (u_button != GDK_BUTTON_PRIMARY || n_press != 2 ||
+       p_viewer->p_texture == NULL || p_viewer->fn_drag != NULL) {
+      return (FALSE);
+   }
+   ggaze_viewer_toggle_fit_100(p_viewer);
+   return (TRUE);
 }
 
 gint
