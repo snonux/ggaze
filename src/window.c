@@ -1163,17 +1163,16 @@ _action_delete(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
                              _files_ctx_free);
 }
 
-/* `u`: undo the last destructive action, whichever of trash/move happened
- * most recently (decision P: one unified undo). Reopening a folder resets
- * BOTH engines' undo state and the Undo coordinator's record together
+/* `u`: undo the last destructive action that can still be undone
+ * (decision P: one unified undo). Which one that is -- the trash batches
+ * binned since the last move, then that move, then the older trash batches
+ * -- is the Undo coordinator's and the engines' business (undo.c, trash.c,
+ * mover.c; fileops_undo asks them): repeated `u` walks back through the
+ * trash batches, the move is one level deep. Reopening a folder resets
+ * both engines' undo state and the coordinator's record together
  * (ggaze_window_open clears p_trash and calls mover_clear_last +
- * undo_reset), so a stale record from a folder the user is no longer looking
- * at can never be the preferred branch below. The fallback branches in
- * undo_choose() instead serve the legitimate WITHIN-session case: e.g. move
- * a file, then trash a file (trash is now preferred), undo once (undoes the
- * trash, resets the record to NONE) -- the move is still undoable in the
- * CURRENT folder, so a second `u` should undo that too rather than silently
- * do nothing. */
+ * undo_reset), so nothing from a folder the user is no longer looking at
+ * is ever undone. */
 static void
 _action_undo(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    (void)p_a;
@@ -3534,6 +3533,10 @@ _empty_trash_now(GgazeWindow *p_win) {
    if (trash_empty(p_win->p_trash, &u_done, &p_err)) {
       c_msg = g_strdup_printf("Emptied Trash (%u file%s)", u_done,
                               u_done == 1 ? "" : "s");
+      /* Nothing in the Trash is restorable any more. Only then: after a
+       * FAILED empty the engine keeps the batches still in .Trash, and
+       * resetting the record lost their order relative to a move. */
+      undo_reset(p_win->p_undo);
    } else {
       c_msg = g_strdup_printf("Empty Trash failed after %u: %s", u_done,
                               p_err != NULL ? p_err->message : "?");
@@ -3541,7 +3544,6 @@ _empty_trash_now(GgazeWindow *p_win) {
    }
    _show_status(p_win, c_msg);
    g_free(c_msg);
-   undo_reset(p_win->p_undo); /* the restorable file is gone */
 }
 
 /* Empty Trash confirm answered. p_data is the _EmptyTrashCtx (owned here).

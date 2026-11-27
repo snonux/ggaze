@@ -310,6 +310,32 @@ test_rescan_before_apply_keeps_placeholder(void) {
    fx_teardown(&fx);
 }
 
+/* The undo order is the KEY order. A `d` whose result had not been applied
+ * yet when `m` ran was recorded as the newer action (its undo batch is
+ * noted when the worker's first result is drained, the move's at once), so
+ * `u` took the trash back first although the move came last. */
+static void
+test_move_after_a_pending_trash_is_undone_first(void) {
+   Fx fx = {0};
+   fx_setup(&fx);
+   GFile *p_a = g_object_ref(nav_file(&fx, 0));
+   GFile *p_b = g_object_ref(nav_file(&fx, 1));
+   GList  t_a = {p_a, NULL, NULL};
+   GList  t_b = {p_b, NULL, NULL};
+   fileops_trash_async(fx.p_fo, &t_a);            /* d ... */
+   g_assert_true(fileops_move(fx.p_fo, 0, &t_b)); /* ... m, right behind it */
+   fileops_undo(fx.p_fo);
+   g_assert_cmpstr(fx.c_last, ==, "Move undone");
+   g_assert_true(exists(fx.c_dir, "b.jpg"));
+   g_assert_false(exists(fx.c_dir, "a.jpg"));
+   fileops_undo(fx.p_fo);
+   g_assert_cmpstr(fx.c_last, ==, "Restored a.jpg from Trash");
+   g_assert_true(exists(fx.c_dir, "a.jpg"));
+   g_object_unref(p_a);
+   g_object_unref(p_b);
+   fx_teardown(&fx);
+}
+
 /* fo4: `d` acts on the marks. When the image on screen is none of them the
  * report says so -- "Trashed 2 files" read as if the image in front of the
  * user had gone, and a second `d` (which replaces nothing but adds a batch)
@@ -1122,6 +1148,8 @@ main(int i_argc, char **c_argv) {
                    test_async_jobs_applied_by_the_drain_tick);
    g_test_add_func("/fileops/rescan_before_apply_keeps_placeholder",
                    test_rescan_before_apply_keeps_placeholder);
+   g_test_add_func("/fileops/move_after_a_pending_trash_is_undone_first",
+                   test_move_after_a_pending_trash_is_undone_first);
    g_test_add_func("/fileops/trash_report_says_when_the_current_image_stays",
                    test_trash_report_says_when_the_current_image_stays);
    g_test_add_func("/fileops/failed_vanished_file_does_not_keep_the_cursor",

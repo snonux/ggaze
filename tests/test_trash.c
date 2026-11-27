@@ -785,6 +785,49 @@ test_empty_failure_keeps_what_is_left_undoable(void) {
    ggtest_cleanup_temp_dir(c_dir);
 }
 
+/* 8p4 review: "cannot look at it" is not "deleted". A failed Empty Trash
+ * that leaves files it cannot even stat (a .Trash without search
+ * permission here; a mount that stops answering in the field) used to
+ * forget their undo records -- although they were still in .Trash. */
+static void
+test_empty_failure_keeps_what_it_cannot_stat(void) {
+   if (geteuid() == 0) {
+      g_test_skip("root is not stopped by directory permissions");
+      return;
+   }
+   char   *c_dir  = make_temp_dir();
+   GFile  *p_a    = write_file(c_dir, "a.jpg");
+   GFile  *p_b    = write_file(c_dir, "b.jpg");
+   GFile  *p_dirf = g_file_new_for_path(c_dir);
+   Trash  *p_t    = trash_new(p_dirf);
+   GError *p_err  = NULL;
+   g_assert_true(trash_bin(p_t, p_a, &p_err));
+   g_assert_true(trash_bin_more(p_t, p_b, &p_err));
+   g_assert_no_error(p_err);
+   char *c_trash = g_build_filename(c_dir, ".Trash", NULL);
+   g_assert_cmpint(g_chmod(c_trash, 0600), ==, 0); /* listable, not enterable */
+
+   guint u_done = 99;
+   g_assert_false(trash_empty(p_t, &u_done, &p_err));
+   g_assert_nonnull(p_err);
+   g_clear_error(&p_err);
+   g_assert_cmpuint(u_done, ==, 0);
+   g_assert_cmpint(g_chmod(c_trash, 0700), ==, 0);
+   g_assert_cmpuint(trash_count(p_t), ==, 2);
+   g_assert_true(trash_can_undo(p_t)); /* both are still there */
+   g_assert_true(trash_restore_last(p_t, NULL, NULL, &p_err));
+   g_assert_no_error(p_err);
+   g_assert_true(g_file_query_exists(p_a, NULL));
+   g_assert_true(g_file_query_exists(p_b, NULL));
+
+   g_free(c_trash);
+   trash_delete(p_t);
+   g_object_unref(p_a);
+   g_object_unref(p_b);
+   g_object_unref(p_dirf);
+   ggtest_cleanup_temp_dir(c_dir);
+}
+
 /* The other half: what a failed Empty Trash DID delete is forgotten, what
  * it left is remembered -- whichever of the two files the directory listing
  * yields first (a.jpg cannot be deleted; b.jpg can, and is if it comes
@@ -872,6 +915,8 @@ static void
 add_empty_failure_tests(void) {
    g_test_add_func("/trash/empty_failure_keeps_what_is_left_undoable",
                    test_empty_failure_keeps_what_is_left_undoable);
+   g_test_add_func("/trash/empty_failure_keeps_what_it_cannot_stat",
+                   test_empty_failure_keeps_what_it_cannot_stat);
    g_test_add_func("/trash/empty_failure_forgets_only_what_it_deleted",
                    test_empty_failure_forgets_only_what_it_deleted);
    g_test_add_func("/trash/empty_unreadable_trash_is_an_error",

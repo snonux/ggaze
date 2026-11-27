@@ -603,6 +603,11 @@ fileops_move(FileOps *p_fo, guint u_dest_idx, GList *p_files) {
    }
    const SettingsPair *p_dest =
       g_ptr_array_index((GPtrArray *)p_dests, u_dest_idx);
+   /* What `d` / `D` queued before this `m` is applied first: a trash still
+    * in flight noted its undo batch only when its first result was
+    * drained, i.e. AFTER this move, and `u` then took the two back in the
+    * wrong order. (It also makes the targets' removed state current.) */
+   fileops_flush(p_fo);
    guint u_n = g_list_length(p_files);
    /* Before mover_move/_dim_gone_targets: navigator_mark_removed emits
     * "changed" and can move current as a side effect. The targets were

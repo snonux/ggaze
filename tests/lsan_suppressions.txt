@@ -34,6 +34,12 @@ leak:FcFontRenderPrepare
 leak:FcFontSetMatch
 leak:FcFontSetList
 leak:FcConfigSubstituteWithPat
+# The same fontconfig cache, reached through pango's coverage lookup when a
+# label is first measured (FcCharSetFindLeafCreate / FcCharSetPutLeaf under
+# pango_fc_coverage_real_get <- gtk_label_measure; 224 bytes in
+# delete_safety on this machine, 2026-11-27). No ggaze frame owns it.
+leak:FcCharSetFindLeafCreate
+leak:FcCharSetPutLeaf
 leak:fc_thread_func
 leak:pango_fc_font_map_load_fontset
 leak:gdk_popup_layout_new

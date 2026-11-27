@@ -288,21 +288,36 @@ _delete_listed(GFile *p_td, GFileEnumerator *p_e, guint *p_done,
    return (TRUE);
 }
 
-/* Drop from the undo stack every pair whose binned copy is no longer in
+/* TRUE iff p_binned is provably gone: asking for it answers "not found".
+ * Any other outcome -- it is there, or it cannot be looked at (no search
+ * permission on .Trash, a mount that stopped answering) -- is not proof,
+ * and an Empty Trash that failed that way has most likely left the file.
+ * (Not followed: a binned symlink is there whether or not its target is.) */
+static gboolean
+_binned_is_gone(GFile *p_binned) {
+   GError    *p_err = NULL;
+   GFileInfo *p_info =
+      g_file_query_info(p_binned, G_FILE_ATTRIBUTE_STANDARD_NAME,
+                        G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, NULL, &p_err);
+   gboolean b_gone = (p_info == NULL &&
+                      g_error_matches(p_err, G_IO_ERROR, G_IO_ERROR_NOT_FOUND));
+   g_clear_object(&p_info);
+   g_clear_error(&p_err);
+   return (b_gone);
+}
+
+/* Drop from the undo stack every pair whose binned copy is gone from
  * .Trash, and every batch that leaves empty: what an Empty Trash that did
- * not get through has deleted. The pairs whose copy is still there stay
- * restorable. (Not followed: a binned symlink is there whether or not its
- * target is.) */
+ * not get through has deleted. Every other pair stays restorable -- one
+ * whose copy cannot be looked at included ("cannot stat" used to count as
+ * "deleted", and the files a failed empty had left lost their `u`). */
 static void
 _forget_deleted(Trash *p_t) {
    GPtrArray *p_all = p_t->p_batches;
    for (guint u_b = p_all->len; u_b >= 1; u_b--) {
       GPtrArray *p_batch = (GPtrArray *)g_ptr_array_index(p_all, u_b - 1);
       for (guint u_i = p_batch->len; u_i >= 2; u_i -= 2) {
-         GFile *p_binned = (GFile *)g_ptr_array_index(p_batch, u_i - 1);
-         if (g_file_query_file_type(p_binned,
-                                    G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS,
-                                    NULL) == G_FILE_TYPE_UNKNOWN) {
+         if (_binned_is_gone((GFile *)g_ptr_array_index(p_batch, u_i - 1))) {
             g_ptr_array_remove_range(p_batch, u_i - 2, 2);
          }
       }
