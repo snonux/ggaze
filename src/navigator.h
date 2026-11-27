@@ -85,7 +85,11 @@ guint navigator_get_subdir_count(Navigator *p_nav);
 /* navigator_get_subdir: (transfer none), NULL past the end */
 GFile *navigator_get_subdir(Navigator *p_nav, guint u_index);
 
-/* --- navigation (honour wrap) ------------------------------------------- */
+/* --- navigation (honour wrap) -------------------------------------------
+ * All four skip removed (dimmed) entries. prev/next from a removed entry
+ * with nothing live in their direction (the listing edge, wrap off) fall
+ * back to the nearest live entry on the other side; the cursor is parked
+ * (-1, nothing current) only when no live entry is left at all. */
 gboolean navigator_prev(Navigator *p_nav);
 gboolean navigator_next(Navigator *p_nav);
 gboolean navigator_first(Navigator *p_nav);

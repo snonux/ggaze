@@ -411,6 +411,26 @@ test_move_and_undo(void) {
    fx_teardown(&fx);
 }
 
+/* mn4: `m` on the LAST image with wrap off (the fixture's setting, and the
+ * preference's off position). The move dims c.jpg and steps to "next";
+ * there is nothing behind it, and the cursor used to park at -1 with a.jpg
+ * and b.jpg still there -- a blank large view titled "0/3". It lands on
+ * the nearest image that is left. */
+static void
+test_move_last_image_keeps_a_cursor(void) {
+   Fx fx = {0};
+   fx_setup(&fx);
+   g_assert_false(navigator_get_wrap(fx.p_nav));
+   g_assert_true(navigator_set_current(fx.p_nav, 2)); /* c.jpg */
+   GList *p_t = fileops_capture_targets(fx.p_fo);
+   g_assert_true(fileops_move(fx.p_fo, 0, p_t));
+   g_list_free_full(p_t, g_object_unref);
+   g_assert_true(exists(fx.c_dest, "c.jpg"));
+   g_assert_cmpuint(navigator_get_remaining(fx.p_nav), ==, 2);
+   g_assert_cmpint(navigator_get_current_index(fx.p_nav), ==, 1); /* b.jpg */
+   fx_teardown(&fx);
+}
+
 static void
 test_no_folder_is_noop(void) {
    Fx fx = {0};
@@ -441,6 +461,8 @@ main(int i_argc, char **c_argv) {
    g_test_add_func("/fileops/rescan_before_apply_last_image",
                    test_rescan_before_apply_last_image);
    g_test_add_func("/fileops/move_and_undo", test_move_and_undo);
+   g_test_add_func("/fileops/move_last_image_keeps_a_cursor",
+                   test_move_last_image_keeps_a_cursor);
    g_test_add_func("/fileops/no_folder_is_noop", test_no_folder_is_noop);
    return (g_test_run());
 }

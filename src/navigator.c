@@ -991,11 +991,29 @@ navigator_set_current_file(Navigator *p_nav, GFile *p_file) {
    return (TRUE);
 }
 
+/* _advance found no live entry in its direction. A cursor on a live entry
+ * (or already parked) stays: FALSE. One on a REMOVED entry must not stay --
+ * current is never a removed path (last-write-wins) -- so it goes to the
+ * nearest live entry on EITHER side, and parks at -1, clearing the viewer,
+ * only when nothing is live at all. Without wrap "nothing in this
+ * direction" is not "nothing": next from a removed last entry (what `m` on
+ * the last image does) used to park here with live images in front of it. */
+static gboolean
+_leave_removed_cursor(Navigator *p_nav) {
+   if (p_nav->i_current < 0 || _is_live_index(p_nav, (guint)p_nav->i_current)) {
+      return (FALSE);
+   }
+   p_nav->i_current = _nearest_live_index(p_nav, p_nav->i_current);
+   _emit_changed(p_nav, GGAZE_NAV_CURSOR);
+   return (TRUE);
+}
+
 /* Advance the cursor by i_delta (+1 next / -1 prev), skipping removed
  * (dimmed) entries so the cursor always lands on a live file when one
  * exists. Wraps when b_wrap is set. With no live entry other than the
- * current, the cursor stays put; with no live entry at all, it parks at -1
- * so the viewer clears (last-write-wins: current is never a removed path). */
+ * current, the cursor stays put; from a removed entry with nothing live in
+ * the step direction it falls back to the nearest live one, and parks at
+ * -1 only with no live entry at all (_leave_removed_cursor). */
 static gboolean
 _advance(Navigator *p_nav, gint i_delta) {
    if (p_nav->p_files->len == 0) {
@@ -1027,15 +1045,7 @@ _advance(Navigator *p_nav, gint i_delta) {
          return (TRUE);
       }
    }
-   /* No live neighbour found. If the cursor sits on a removed entry, park it
-    * at -1 so the viewer clears instead of showing a nonexistent file. */
-   if (p_nav->i_current >= 0 &&
-       !_is_live_index(p_nav, (guint)p_nav->i_current)) {
-      p_nav->i_current = -1;
-      _emit_changed(p_nav, GGAZE_NAV_CURSOR);
-      return (TRUE);
-   }
-   return (FALSE);
+   return (_leave_removed_cursor(p_nav));
 }
 
 gboolean
