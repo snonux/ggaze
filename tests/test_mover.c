@@ -245,10 +245,61 @@ test_undo_partial_failure_retries(void) {
    cleanup_dir(dst_dir);
 }
 
+/* pn4: mover_get_moved_count is the count of the most recent CALL -- the
+ * files before the one that failed, and 0 for a call that failed before
+ * moving anything, even while an earlier move is still recorded for undo. */
+static void
+test_moved_count_is_per_call(void) {
+   char        *src_dir = make_tmp_dir();
+   char        *dst_dir = make_tmp_dir();
+   GFile       *a       = write_file(src_dir, "a.jpg");
+   GFile       *b       = write_file(src_dir, "b.jpg");
+   GFile       *c       = write_file(src_dir, "c.jpg");
+   Mover       *m       = mover_new();
+   SettingsPair dest    = {"dst", dst_dir};
+   GError      *e       = NULL;
+   g_assert_cmpuint(mover_get_moved_count(m), ==, 0);
+
+   /* a moves, b is gone already: one moved, then the failure. */
+   g_assert_true(g_file_delete(b, NULL, NULL));
+   GList *files = g_list_prepend(g_list_prepend(NULL, b), a);
+   g_assert_false(mover_move(m, files, &dest, &e));
+   g_assert_error(e, G_IO_ERROR, G_IO_ERROR_NOT_FOUND);
+   g_clear_error(&e);
+   g_assert_cmpuint(mover_get_moved_count(m), ==, 1);
+   g_list_free(files);
+
+   /* A destination that is a plain file: nothing moved by THIS call, and
+    * the earlier move is still the one `u` undoes. */
+   GFile       *blocker = write_file(dst_dir, "not-a-folder");
+   char        *blocked = g_file_get_path(blocker);
+   SettingsPair bad     = {"bad", blocked};
+   files                = g_list_prepend(NULL, c);
+   g_assert_false(mover_move(m, files, &bad, &e));
+   g_clear_error(&e);
+   g_assert_cmpuint(mover_get_moved_count(m), ==, 0);
+   g_assert_true(mover_can_undo(m));
+   g_assert_true(mover_undo_last(m, &e));
+   g_assert_no_error(e);
+   g_assert_true(g_file_query_exists(a, NULL));
+   g_list_free(files);
+
+   g_free(blocked);
+   g_object_unref(blocker);
+   mover_delete(m);
+   g_object_unref(a);
+   g_object_unref(b);
+   g_object_unref(c);
+   cleanup_dir(src_dir);
+   cleanup_dir(dst_dir);
+}
+
 int
 main(int argc, char **argv) {
    g_test_init(&argc, &argv, NULL);
    g_test_add_func("/mover/move_undo", test_move_and_undo);
+   g_test_add_func("/mover/moved_count_is_per_call",
+                   test_moved_count_is_per_call);
    g_test_add_func("/mover/collision", test_collision);
    g_test_add_func("/mover/undo_partial_failure_retries",
                    test_undo_partial_failure_retries);

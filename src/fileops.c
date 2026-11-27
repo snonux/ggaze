@@ -553,20 +553,39 @@ fileops_delete_files_async(FileOps *p_fo, GList *p_files) {
 /* --- move -------------------------------------------------------------------
  */
 
-/* After mover_move() (success or partial failure), dim every target that
- * actually left its original path, so the grid never shows a file that is
- * no longer where it thinks it is. Returns the count. */
-static guint
-_mark_moved(FileOps *p_fo, GList *p_files) {
-   guint u_removed = 0;
+/* After mover_move() (success or partial failure), dim every LISTED target
+ * that is no longer at its original path, so the grid never shows a file
+ * that is not where it thinks it is. That is a statement about the grid,
+ * not about the move: a target can be gone because it was moved, or because
+ * it had vanished before the move ran -- how many files MOVED is the
+ * mover's to say (mover_get_moved_count), and counting here reported a
+ * vanished file as "Moved 1 of 1" and recorded an undo for it. A target the
+ * listing has dropped already has no cell to dim, and marking it would put
+ * a file that is not listed into the removed set. */
+static void
+_dim_gone_targets(FileOps *p_fo, GList *p_files) {
    for (GList *p_it = p_files; p_it != NULL; p_it = p_it->next) {
       GFile *p_f = G_FILE(p_it->data);
-      if (!g_file_query_exists(p_f, NULL)) {
+      if (navigator_is_listed(p_fo->p_nav, p_f) &&
+          !g_file_query_exists(p_f, NULL)) {
          navigator_mark_removed(p_fo->p_nav, p_f);
-         u_removed++;
       }
    }
-   return (u_removed);
+}
+
+/* The file that was current when a move began (p_was, NULL if none of the
+ * targets) is dimmed now and still current: step off it. Decided by the
+ * cell, not by the move's count, for both ways a move can end badly -- a
+ * current target that failed to move and is still there keeps the cursor,
+ * and one that had vanished (dimmed, although nothing moved) loses it:
+ * current is never a removed entry. */
+static void
+_leave_moved_current(FileOps *p_fo, GFile *p_was) {
+   GFile *p_cur = navigator_get_current(p_fo->p_nav);
+   if (p_was != NULL && p_cur != NULL && g_file_equal(p_cur, p_was) &&
+       navigator_is_removed(p_fo->p_nav, p_cur)) {
+      navigator_next(p_fo->p_nav);
+   }
 }
 
 static void
@@ -600,23 +619,26 @@ fileops_move(FileOps *p_fo, guint u_dest_idx, GList *p_files) {
    const SettingsPair *p_dest =
       g_ptr_array_index((GPtrArray *)p_dests, u_dest_idx);
    guint u_n = g_list_length(p_files);
-   /* Before mover_move/_mark_moved: navigator_mark_removed emits "changed"
-    * and can move current as a side effect. */
-   gboolean b_was_current = fileops_files_include_current(p_fo, p_files);
-   GError  *p_err         = NULL;
-   gboolean b_ok          = mover_move(p_fo->p_mover, p_files, p_dest, &p_err);
-   guint    u_moved       = _mark_moved(p_fo, p_files);
+   /* Before mover_move/_dim_gone_targets: navigator_mark_removed emits
+    * "changed" and can move current as a side effect. The targets were
+    * captured at key-press time, so by the time a prompt is answered
+    * current may have moved on by itself: only a current file that is one
+    * of them is stepped off afterwards. */
+   GFile *p_was = NULL;
+   if (fileops_files_include_current(p_fo, p_files)) {
+      p_was = g_object_ref(navigator_get_current(p_fo->p_nav));
+   }
+   GError  *p_err   = NULL;
+   gboolean b_ok    = mover_move(p_fo->p_mover, p_files, p_dest, &p_err);
+   guint    u_moved = mover_get_moved_count(p_fo->p_mover);
+   _dim_gone_targets(p_fo, p_files);
    if (u_moved > 0) {
-      undo_record_move(p_fo->p_undo);
+      undo_record_move(p_fo->p_undo); /* the mover recorded these */
    }
-   /* Advance only when one of the moved files really was the current one:
-    * the targets were captured at key-press time, so by the time a prompt
-    * is answered current may have moved on by itself. */
-   if (u_moved > 0 && b_was_current) {
-      navigator_next(p_fo->p_nav);
-   }
+   _leave_moved_current(p_fo, p_was);
    _report_move(p_fo, p_dest, b_ok, u_moved, u_n, p_err);
    g_clear_error(&p_err);
+   g_clear_object(&p_was);
    return (b_ok);
 }
 

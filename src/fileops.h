@@ -76,9 +76,11 @@ void fileops_delete_files_async(FileOps *p_fo, GList *p_files);
  * Empty Trash must. Returns at once when nothing is pending. */
 void fileops_flush(FileOps *p_fo);
 
-/* `m`: move the captured set to destination u_dest_idx, dim what moved,
- * advance if one was current, record for undo, report. TRUE iff the mover
- * reported overall success. */
+/* `m`: move the captured set to destination u_dest_idx, dim every listed
+ * target that is no longer at its path, step off the current file if it is
+ * one of those, record for undo and report -- the last two by what the
+ * mover says it moved, so a target that was already gone is a failure, not
+ * a move. TRUE iff the mover reported overall success. */
 gboolean fileops_move(FileOps *p_fo, guint u_dest_idx, GList *p_files);
 
 /* `u`: undo the most recent of trash / move (unified), reporting the

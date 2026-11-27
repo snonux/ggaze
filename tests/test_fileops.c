@@ -432,6 +432,112 @@ test_move_last_image_keeps_a_cursor(void) {
 }
 
 static void
+unlink_in(const char *c_dir, const char *c_name) {
+   char *c_path = g_build_filename(c_dir, c_name, NULL);
+   g_assert_cmpint(g_unlink(c_path), ==, 0);
+   g_free(c_path);
+}
+
+/* pn4: a captured `m` target that was gone before the move ran (deleted
+ * externally behind the destination popup, and already dropped from the
+ * listing by the rescan). "No longer at its source" was taken for "moved":
+ * the status read "Moved 1 of 1 files to keep; then failed: ...", a move
+ * undo was recorded with nothing to undo, and the unlisted file entered the
+ * removed set. What moved is what the MOVER says moved. */
+static void
+test_move_of_a_vanished_file_is_a_failure(void) {
+   Fx fx = {0};
+   fx_setup(&fx);
+   GList *p_t = fileops_capture_targets(fx.p_fo); /* a.jpg (current) */
+   unlink_in(fx.c_dir, "a.jpg");
+   navigator_rescan(fx.p_nav); /* the monitor: a.jpg is no longer listed */
+   g_assert_cmpuint(navigator_get_count(fx.p_nav), ==, 2);
+
+   g_assert_false(fileops_move(fx.p_fo, 0, p_t));
+   g_assert_nonnull(fx.c_last);
+   g_assert_true(g_str_has_prefix(fx.c_last, "Move to keep failed: "));
+   g_assert_false(mover_can_undo(fx.p_mover));
+   g_assert_cmpuint(navigator_get_removed_count(fx.p_nav), ==, 0);
+   g_assert_cmpuint(navigator_get_remaining(fx.p_nav), ==, 2);
+   g_assert_cmpint(navigator_get_current_index(fx.p_nav), ==, 0); /* b.jpg */
+   fileops_undo(fx.p_fo);
+   g_assert_cmpstr(fx.c_last, ==, "Nothing to undo");
+   g_list_free_full(p_t, g_object_unref);
+   fx_teardown(&fx);
+}
+
+/* The same before any rescan, in a two-file move: a.jpg goes, b.jpg (the
+ * current one) is gone already but still LISTED. One file moved, and the
+ * status says one; b.jpg's cell is dimmed all the same -- the file is not
+ * where the grid shows it -- and the cursor leaves it; `u` brings back
+ * exactly the one file that was moved. */
+static void
+test_move_counts_what_the_mover_moved(void) {
+   Fx fx = {0};
+   fx_setup(&fx);
+   GFile *p_a = g_object_ref(nav_file(&fx, 0));
+   GFile *p_b = g_object_ref(nav_file(&fx, 1));
+   g_assert_true(navigator_set_current(fx.p_nav, 1)); /* b.jpg */
+   GList *p_t = g_list_prepend(NULL, g_object_ref(p_b));
+   p_t        = g_list_prepend(p_t, g_object_ref(p_a));
+   unlink_in(fx.c_dir, "b.jpg");
+
+   g_assert_false(fileops_move(fx.p_fo, 0, p_t));
+   g_assert_true(exists(fx.c_dest, "a.jpg"));
+   g_assert_nonnull(fx.c_last);
+   g_assert_true(
+      g_str_has_prefix(fx.c_last, "Moved 1 of 2 files to keep; then failed: "));
+   g_assert_true(navigator_is_removed(fx.p_nav, p_a));
+   g_assert_true(navigator_is_removed(fx.p_nav, p_b));
+   g_assert_cmpint(navigator_get_current_index(fx.p_nav), ==, 2); /* c.jpg */
+
+   fileops_undo(fx.p_fo);
+   g_assert_cmpstr(fx.c_last, ==, "Move undone");
+   g_assert_true(exists(fx.c_dir, "a.jpg"));
+   g_assert_false(exists(fx.c_dir, "b.jpg"));
+   g_list_free_full(p_t, g_object_unref);
+   g_object_unref(p_a);
+   g_object_unref(p_b);
+   fx_teardown(&fx);
+}
+
+/* A failed move of a file that is still THERE moves nothing: no dimming,
+ * and the cursor stays on it. The second destination is a plain file, so
+ * the mover fails before it touches anything -- and keeps the record of
+ * the EARLIER move, which must neither be counted as this one's ("Moved 1
+ * of 1 ...") nor be lost: `u` still undoes it. */
+static void
+test_failed_move_leaves_the_file_and_cursor(void) {
+   Fx fx = {0};
+   fx_setup(&fx);
+   GPtrArray *p_dests = settings_pair_array_new();
+   char      *c_file  = g_build_filename(fx.c_dest, "not-a-folder", NULL);
+   g_assert_true(g_file_set_contents(c_file, "x", 1, NULL));
+   g_ptr_array_add(p_dests, settings_pair_new("keep", fx.c_dest));
+   g_ptr_array_add(p_dests, settings_pair_new("blocked", c_file));
+   mover_set_dests(fx.p_mover, p_dests);
+   g_ptr_array_unref(p_dests);
+   g_free(c_file);
+
+   GList t_c = {nav_file(&fx, 2), NULL, NULL};
+   g_assert_true(fileops_move(fx.p_fo, 0, &t_c)); /* c.jpg -> keep */
+   g_assert_cmpstr(fx.c_last, ==, "Moved 1 file to keep");
+
+   GList *p_t = fileops_capture_targets(fx.p_fo); /* a.jpg (current) */
+   g_assert_false(fileops_move(fx.p_fo, 1, p_t));
+   g_assert_true(g_str_has_prefix(fx.c_last, "Move to blocked failed: "));
+   g_assert_true(exists(fx.c_dir, "a.jpg"));
+   g_assert_false(navigator_is_removed(fx.p_nav, nav_file(&fx, 0)));
+   g_assert_cmpint(navigator_get_current_index(fx.p_nav), ==, 0);
+   g_list_free_full(p_t, g_object_unref);
+
+   fileops_undo(fx.p_fo); /* the earlier move, untouched by the failure */
+   g_assert_cmpstr(fx.c_last, ==, "Move undone");
+   g_assert_true(exists(fx.c_dir, "c.jpg"));
+   fx_teardown(&fx);
+}
+
+static void
 test_no_folder_is_noop(void) {
    Fx fx = {0};
    fx_setup(&fx);
@@ -463,6 +569,12 @@ main(int i_argc, char **c_argv) {
    g_test_add_func("/fileops/move_and_undo", test_move_and_undo);
    g_test_add_func("/fileops/move_last_image_keeps_a_cursor",
                    test_move_last_image_keeps_a_cursor);
+   g_test_add_func("/fileops/move_of_a_vanished_file_is_a_failure",
+                   test_move_of_a_vanished_file_is_a_failure);
+   g_test_add_func("/fileops/move_counts_what_the_mover_moved",
+                   test_move_counts_what_the_mover_moved);
+   g_test_add_func("/fileops/failed_move_leaves_the_file_and_cursor",
+                   test_failed_move_leaves_the_file_and_cursor);
    g_test_add_func("/fileops/no_folder_is_noop", test_no_folder_is_noop);
    return (g_test_run());
 }

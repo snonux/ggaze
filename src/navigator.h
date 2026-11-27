@@ -68,8 +68,10 @@ GFile *navigator_get_dir(Navigator *p_nav); /* (transfer none) */
 guint  navigator_get_count(Navigator *p_nav);
 /* navigator_get_file: (transfer none) */
 GFile *navigator_get_file(Navigator *p_nav, guint u_index);
-gint   navigator_get_current_index(Navigator *p_nav); /* -1 if empty */
-GFile *navigator_get_current(Navigator *p_nav);       /* (transfer none) */
+/* TRUE iff p_file is an entry of the listing, live or removed (NULL: no). */
+gboolean navigator_is_listed(Navigator *p_nav, GFile *p_file);
+gint     navigator_get_current_index(Navigator *p_nav); /* -1 if empty */
+GFile   *navigator_get_current(Navigator *p_nav);       /* (transfer none) */
 /* How many listed entries are live (not removed); never more than the count.
  */
 guint    navigator_get_remaining(Navigator *p_nav);

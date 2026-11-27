@@ -847,6 +847,12 @@ navigator_get_file(Navigator *p_nav, guint u_index) {
    return ((GFile *)g_ptr_array_index(p_nav->p_files, u_index));
 }
 
+gboolean
+navigator_is_listed(Navigator *p_nav, GFile *p_file) {
+   g_return_val_if_fail(GGAZE_IS_NAVIGATOR(p_nav), FALSE);
+   return (_find_index_by_file(p_nav, p_file) >= 0);
+}
+
 gint
 navigator_get_current_index(Navigator *p_nav) {
    g_return_val_if_fail(GGAZE_IS_NAVIGATOR(p_nav), -1);
