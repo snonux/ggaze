@@ -154,17 +154,19 @@ gboolean loader_sniff_bytes_for_fallback(const guint8 *p_bytes, gsize u_len,
  * EXIF card reports them) from the cheapest safe source: a JPEG's SOF
  * header (decoder-free, every build), a specific backend's decode for the
  * formats it claims (JXL/AVIF/HEIF; those are then the upright ones), and
- * gdk-pixbuf's header parse only for the rest -- never for a format a
- * backend claims, because on a glycin desktop that parse hangs on a garbage
- * JXL and spawns a sandbox for a valid one. FALSE when they cannot be
- * determined, including for an empty, truncated or not-built-in file (never
- * handed to gdk-pixbuf) and for a JPEG whose declared size is over the cap
- * or that has no frame header the decoders would agree on (detect.h; fails
- * closed like the load and thumbnail paths, without asking gdk-pixbuf).
- * The frame header is found wherever it lies, however much EXIF a camera
- * put ahead of it. A JPEG declaring a zero side
- * (DNL-deferred height) is never reported as sized. Callers gathering info
- * for arbitrary files should run in a worker (the decode path). */
+ * gdk_pixbuf_get_file_info() only for the rest -- never for a format a
+ * backend claims, because on a glycin desktop that call hangs on a garbage
+ * JXL and spawns a sandbox for a valid one, and never for a JPEG, because
+ * there it is a decoder run that stalls on a huge declared size. FALSE
+ * when they cannot be determined, including for an empty, truncated or
+ * not-built-in file (never handed to gdk-pixbuf) and for a JPEG whose
+ * declared size is over the cap, that has no frame header the decoders
+ * would agree on (detect.h; fails closed like the load and thumbnail
+ * paths) or that declares a zero side (a DNL-deferred height): the
+ * frame-header walk sizes a JPEG or nothing does. The frame header is
+ * found wherever it lies, however much EXIF a camera put ahead of it.
+ * Callers gathering info for arbitrary files should run in a worker (the
+ * decode path). */
 gboolean loader_peek_dimensions(GFile *p_file, int *p_w, int *p_h);
 
 G_END_DECLS

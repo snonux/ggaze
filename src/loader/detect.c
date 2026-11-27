@@ -10,9 +10,11 @@
  * GInputStream (_jpeg_walk(), on a memory stream or a buffered file
  * stream), so the in-memory and the on-disk answer cannot differ, and it
  * shares its marker step with icc.c and intact.c (streamread.h). What the
- * walk guarantees, which markers end it and why -- it has to read the frame
- * header every decoder behind it reads, or none -- is in detect.h (task
- * rn4). detect_jpeg_peek_admits() turns a walk's result into the verdict
+ * walk reports -- the ONE frame header ahead of the first scan header, or
+ * none -- which markers and lengths end it and why, and how far its
+ * agreement with the decoders behind it is established (measured, not
+ * proven) is in detect.h (task rn4 and its review).
+ * detect_jpeg_peek_admits() turns a walk's result into the verdict
  * every JPEG-decoding call site (jpeg.c, pixbuf.c, loader.c) applies, so
  * the bound comparison, the fail-closed rule and the error messages exist
  * once (mu0).
@@ -238,12 +240,20 @@ detect_reject_truncated(const guint8 *p_head, gsize u_len, GError **p_err) {
 #define GGAZE_JPEG_MARKER_JPG 0xC8
 #define GGAZE_JPEG_MARKER_DAC 0xCC
 #define GGAZE_JPEG_MARKER_RST0 0xD0
+#define GGAZE_JPEG_MARKER_EOI 0xD9
 #define GGAZE_JPEG_MARKER_SOS 0xDA
+#define GGAZE_JPEG_MARKER_APP0 0xE0
 
 /* A SOFn's fixed part: length (2), precision (1), height (2), width (2),
- * component count (1). A frame header declaring a shorter length is one no
- * decoder accepts. */
-#define GGAZE_JPEG_SOF_MIN_LEN 8
+ * component count (1); three bytes per component follow, and the length
+ * must say exactly that (_jpeg_walk_sof()). */
+#define GGAZE_JPEG_SOF_FIXED_LEN 8
+#define GGAZE_JPEG_SOF_COMPONENT_LEN 3
+
+/* The shortest length an APP0 may declare: JFIF's is 16 and a JFXX
+ * extension's at least 8 (length, "JFXX\0", the extension code). Below
+ * that the walk refuses the file -- _segment_min_len() has the reason. */
+#define GGAZE_JPEG_APP0_MIN_LEN 8
 
 static gboolean
 _is_sof_marker(guint8 u_marker) {
@@ -254,71 +264,133 @@ _is_sof_marker(guint8 u_marker) {
 }
 
 /* TRUE for a marker that ends the walk with no frame header (detect.h has
- * the reasons): RST0-RST7 (D0-D7), SOI (D8), EOI (D9), SOS (DA) -- one
- * contiguous range -- and TEM. The first three and TEM are where libjpeg
- * and zune-jpeg read on differently; EOI and SOS are where there is
- * nothing left to find. */
+ * the reasons): RST0-RST7 (D0-D7), SOI (D8), EOI (D9) -- one contiguous
+ * range -- and TEM. Restart markers, a second SOI and TEM are where
+ * libjpeg and zune-jpeg read on differently; at EOI there is nothing left
+ * to find. (SOS ends the walk too, with a verdict: _jpeg_walk_step().) */
 static gboolean
 _marker_ends_walk(guint8 u_marker) {
    return (u_marker == GGAZE_JPEG_MARKER_TEM ||
            (u_marker >= GGAZE_JPEG_MARKER_RST0 &&
-            u_marker <= GGAZE_JPEG_MARKER_SOS));
+            u_marker <= GGAZE_JPEG_MARKER_EOI));
 }
 
-/* The stream is right behind a SOFn's length field (u_seglen): read the
- * declared size. *p_w and *p_h are written only when the frame header is
- * whole -- a file that ends inside it has no size (libjpeg, reading from
- * memory, makes one up from the EOI it fakes at the end of its input). */
-static GgazeJpegPeekStatus
-_jpeg_walk_sof(GInputStream *p_in, gsize u_seglen, guint32 *p_w, guint32 *p_h) {
-   guint8 c_sof[GGAZE_JPEG_SOF_MIN_LEN - 2]; /* precision, h, w, components */
-   if (u_seglen < GGAZE_JPEG_SOF_MIN_LEN ||
-       streamread_exact(p_in, c_sof, sizeof(c_sof), NULL) != STREAMREAD_OK) {
-      return (GGAZE_JPEG_PEEK_NO_FRAME);
-   }
-   *p_h = ((guint32)c_sof[1] << 8) | c_sof[2];
-   *p_w = ((guint32)c_sof[3] << 8) | c_sof[4];
-   return (GGAZE_JPEG_PEEK_OK);
+/* The smallest length a segment of u_marker may declare for the walk to
+ * skip it by that length. Every length counts its own two bytes, so 2 is
+ * the floor for all of them (libjpeg reads a shorter COM / APPn as empty,
+ * zune-jpeg fails: failure path B of rn4). An APP0 must declare
+ * GGAZE_JPEG_APP0_MIN_LEN: zune-jpeg 0.5.15 reads five bytes of any APP0
+ * longer than 5 (looking for "AVI1\0") and then skips (length - 5) - 2
+ * saturating at zero, so for a length of exactly 6 it consumes one byte
+ * more than the segment has -- the FF of the next marker -- and resyncs
+ * onto whatever marker comes after that one (rn4 review: a 16x16 frame
+ * header right behind such an APP0 was the walk's and libjpeg's, the
+ * 65500x65500 one further on glycin's). That is the ONE read-past known
+ * in that decoder's header parse (its other arms -- APP1, APP2, APP13,
+ * APP14, DQT, DHT, DRI, SOFn, the unknown-marker skip -- were read
+ * against 0.5.15 and consume their declared length or fail), and no real
+ * APP0 is that short, so the rule costs no picture. It is not a proof
+ * about decoders: the agreement is MEASURED against the layouts in
+ * tests/helpers/jpeg_layouts.h, on the versions named there. */
+static gsize
+_segment_min_len(guint8 u_marker) {
+   return ((u_marker == GGAZE_JPEG_MARKER_APP0) ? GGAZE_JPEG_APP0_MIN_LEN : 2);
 }
 
-/* One step of the walk: find the next marker and, unless it ends the walk,
- * take its segment. TRUE to keep walking. FALSE when the walk is over,
- * with *p_status set: GGAZE_JPEG_PEEK_OK from a frame header (and the size
- * in *p_w and *p_h), GGAZE_JPEG_PEEK_NO_FRAME for everything else -- no
- * marker (EOF, a read error, the padding budget *pu_pad spent), a marker
- * that ends the walk, or a segment whose length is under 2 or runs past
- * the end. Every length read from the file is 16 bits and is checked
- * before it is used, so nothing here can run away. */
+/* The state of one walk: the stream, the stray bytes skipped so far (one
+ * budget for the whole walk), and the frame headers met ahead of the scan
+ * header -- how many, and the size the first one declares. */
+typedef struct {
+   GInputStream *p_in;
+   gsize         u_pad;
+   guint         u_frames;
+   guint32       u_w;
+   guint32       u_h;
+} JpegWalk;
+
+/* The stream is right behind a SOFn's length field (u_seglen): count the
+ * frame header and read the size it declares. TRUE to walk on (to the scan
+ * header, which gives the verdict); FALSE when this cannot be the one
+ * frame header every decoder reads:
+ *   - it is the second one. libjpeg and zune-jpeg each take the first
+ *     SOFn THEY know for the frame and refuse a second, but they do not
+ *     know the same ones: zune-jpeg 0.5.15 skips everything but C0-C2 as a
+ *     segment. So of two frame headers either decoder may be reading
+ *     either one (rn4 review: a lossless 16x16 SOF3 ahead of a baseline
+ *     65500x65500 SOF0);
+ *   - its length is not the 8 + 3 x components both decoders insist on,
+ *     or it has no components: no decoder accepts it, and a length the
+ *     walk skipped by could hold anything, a frame header included;
+ *   - the file ends inside it (libjpeg, reading from memory, makes a size
+ *     up from the EOI it fakes at the end of its input). */
 static gboolean
-_jpeg_walk_step(GInputStream *p_in, gsize *pu_pad, guint32 *p_w, guint32 *p_h,
-                GgazeJpegPeekStatus *p_status) {
+_jpeg_walk_sof(JpegWalk *p_walk, gsize u_seglen) {
+   guint8 c_sof[GGAZE_JPEG_SOF_FIXED_LEN - 2]; /* precision, h, w, count */
+   if (++p_walk->u_frames > 1 ||
+       streamread_exact(p_walk->p_in, c_sof, sizeof(c_sof), NULL) !=
+          STREAMREAD_OK) {
+      return (FALSE);
+   }
+   gsize u_components = (gsize)c_sof[5] * GGAZE_JPEG_SOF_COMPONENT_LEN;
+   if (u_components == 0 ||
+       u_seglen != GGAZE_JPEG_SOF_FIXED_LEN + u_components) {
+      return (FALSE);
+   }
+   p_walk->u_h = ((guint32)c_sof[1] << 8) | c_sof[2];
+   p_walk->u_w = ((guint32)c_sof[3] << 8) | c_sof[4];
+   return (streamread_skip(p_walk->p_in, u_components, NULL) == STREAMREAD_OK);
+}
+
+/* One step of the walk: find the next marker and take its segment. TRUE to
+ * keep walking. FALSE when the walk is over, with *p_status set:
+ * GGAZE_JPEG_PEEK_OK at a scan header (SOS) with exactly ONE frame header
+ * ahead of it, GGAZE_JPEG_PEEK_NO_FRAME for everything else -- a scan
+ * header with no frame header ahead of it, a second frame header or a
+ * malformed one (_jpeg_walk_sof()), no marker (EOF, a read error, the
+ * padding budget spent), a marker that ends the walk, or a segment whose
+ * length is under its minimum (_segment_min_len()) or runs past the end.
+ * Every length read from the file is 16 bits and is checked before it is
+ * used, so nothing here can run away. */
+static gboolean
+_jpeg_walk_step(JpegWalk *p_walk, GgazeJpegPeekStatus *p_status) {
    guint8 u_marker = 0;
    guint8 c_len[2];
    *p_status = GGAZE_JPEG_PEEK_NO_FRAME;
-   if (streamread_jpeg_marker_budgeted(p_in, &u_marker, pu_pad, NULL) !=
-          STREAMREAD_OK ||
-       _marker_ends_walk(u_marker) ||
-       streamread_exact(p_in, c_len, sizeof(c_len), NULL) != STREAMREAD_OK) {
+   if (streamread_jpeg_marker_budgeted(p_walk->p_in, &u_marker, &p_walk->u_pad,
+                                       NULL) != STREAMREAD_OK) {
+      return (FALSE);
+   }
+   if (u_marker == GGAZE_JPEG_MARKER_SOS) {
+      if (p_walk->u_frames == 1) {
+         *p_status = GGAZE_JPEG_PEEK_OK;
+      }
+      return (FALSE);
+   }
+   if (_marker_ends_walk(u_marker) ||
+       streamread_exact(p_walk->p_in, c_len, sizeof(c_len), NULL) !=
+          STREAMREAD_OK) {
       return (FALSE);
    }
    gsize u_seglen = ((gsize)c_len[0] << 8) | c_len[1];
-   if (_is_sof_marker(u_marker)) {
-      *p_status = _jpeg_walk_sof(p_in, u_seglen, p_w, p_h);
+   if (u_seglen < _segment_min_len(u_marker)) {
       return (FALSE);
    }
-   /* A length counts its own two bytes. The skip is a seek on a file, so
-    * a segment running past the end shows as EOF here or at the next
-    * marker read, never as a size. */
-   return (u_seglen >= 2 &&
-           streamread_skip(p_in, u_seglen - 2, NULL) == STREAMREAD_OK);
+   if (_is_sof_marker(u_marker)) {
+      return (_jpeg_walk_sof(p_walk, u_seglen));
+   }
+   /* The skip is a seek on a file, so a segment running past the end shows
+    * as EOF here or at the next marker read, never as a size. */
+   return (streamread_skip(p_walk->p_in, u_seglen - 2, NULL) == STREAMREAD_OK);
 }
 
 /* The walk behind both entry points (detect.h says what it guarantees):
- * SOI, then marker by marker to the first frame header, giving up after
- * GGAZE_JPEG_PEEK_MAX_SEGMENTS segments or STREAMREAD_JPEG_MAX_PAD stray
- * bytes in total. A failed or short read of the SOI itself is "not a JPEG"
- * (the caller's decoder reports the unreadable file); once the SOI has
- * been seen, every failure is "no frame header". */
+ * SOI, then marker by marker to the first scan header, counting the frame
+ * headers on the way, and giving up after GGAZE_JPEG_PEEK_MAX_SEGMENTS
+ * segments (the scan header itself is the one marker more the loop reads)
+ * or STREAMREAD_JPEG_MAX_PAD stray bytes in total. A failed or short read
+ * of the SOI itself is "not a JPEG" (the caller's decoder reports the
+ * unreadable file); once the SOI has been seen, every failure is "no frame
+ * header". *p_w and *p_h are written for GGAZE_JPEG_PEEK_OK only. */
 static GgazeJpegPeekStatus
 _jpeg_walk(GInputStream *p_in, guint32 *p_w, guint32 *p_h) {
    guint8 c_soi[2];
@@ -327,13 +399,17 @@ _jpeg_walk(GInputStream *p_in, guint32 *p_w, guint32 *p_h) {
       return (GGAZE_JPEG_PEEK_NOT_JPEG);
    }
    GgazeJpegPeekStatus e_status = GGAZE_JPEG_PEEK_NO_FRAME;
-   gsize               u_pad    = 0;
-   for (guint u = 0; u < GGAZE_JPEG_PEEK_MAX_SEGMENTS; u++) {
-      if (!_jpeg_walk_step(p_in, &u_pad, p_w, p_h, &e_status)) {
-         return (e_status);
+   JpegWalk            s_walk   = {.p_in = p_in};
+   for (guint u = 0; u <= GGAZE_JPEG_PEEK_MAX_SEGMENTS; u++) {
+      if (!_jpeg_walk_step(&s_walk, &e_status)) {
+         break; /* a step that walks on leaves "no frame header" */
       }
    }
-   return (GGAZE_JPEG_PEEK_NO_FRAME);
+   if (e_status == GGAZE_JPEG_PEEK_OK) {
+      *p_w = s_walk.u_w;
+      *p_h = s_walk.u_h;
+   }
+   return (e_status);
 }
 
 GgazeJpegPeekStatus

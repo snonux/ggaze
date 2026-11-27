@@ -510,14 +510,21 @@ loader_load_pixbuf_scaled(GFile *p_file, int i_max_px, GCancellable *p_cancel,
    return (_scaled_via_pixbuf(p_file, i_max_px, p_cancel, p_err));
 }
 
-/* Header-only dimensions for anything GdkPixbuf can parse (the STORED
- * dimensions, before orientation, which is what an EXIF card reports next
- * to its Orientation line): no pixel decode, so no oversized-header stall.
- * TRUE with *p_w and *p_h set when GdkPixbuf parsed a header whose size the
- * decoders would accept; a header they would refuse (oversized) has no
- * honest size to report, so it is FALSE rather than an echoed crafted
- * 65500x65500. On a glycin desktop this call spawns a sandboxed loader, so
- * it is the LAST resort in loader_peek_dimensions(), never the first. */
+/* Dimensions from gdk_pixbuf_get_file_info(), for the formats nothing
+ * else here can size (the STORED dimensions, before orientation, which is
+ * what an EXIF card reports next to its Orientation line). TRUE with *p_w
+ * and *p_h set when GdkPixbuf reported a size the decoders would accept; a
+ * size they would refuse (oversized) is no honest size to report, so it is
+ * FALSE rather than an echoed crafted 65500x65500.
+ *
+ * This is NOT a bounded header parse, whatever its name suggests. On
+ * gdk-pixbuf 2.42 it stops a real decoder at its size callback; on a
+ * glycin desktop (2.44) it runs a sandboxed loader that sizes its work off
+ * the declared dimensions like a full decode does, with no cancellable:
+ * measured > 40 s on a JPEG declaring 65500x65500 (rn4 review). So it is
+ * the LAST resort in loader_peek_dimensions(), and a JPEG never reaches
+ * it: the frame-header walk sizes a JPEG or nothing does
+ * (_peek_via_jpeg_header()). */
 static gboolean
 _peek_via_pixbuf_header(const char *c_path, int *p_w, int *p_h) {
    *p_w = 0;
@@ -534,59 +541,57 @@ _peek_via_pixbuf_header(const char *c_path, int *p_w, int *p_h) {
    return (*p_w > 0);
 }
 
-/* What the decoder-free JPEG peek decided for loader_peek_dimensions():
- * gdk-pixbuf's header parse is consulted for UNDECIDED only. */
-typedef enum {
-   JPEG_PEEK_SIZED,    /* p_w and p_h hold a size within the caps */
-   JPEG_PEEK_REFUSED,  /* oversized, or no frame header the decoders would
-                        * agree on: no size, and no gdk-pixbuf either */
-   JPEG_PEEK_UNDECIDED /* a zero side (DNL-deferred height), or the file
-                        * stopped being a JPEG after the sniff: gdk-pixbuf's
-                        * header parse may still know */
-} JpegPeekVerdict;
-
 /* Decoder-free JPEG dimensions: the frame-header walk detect.c already
  * does for the oversized-header guard, no gdk-pixbuf (no glycin sandbox
  * spawn) and no libjpeg (whose only way to learn a size is a full decode).
- * Three outcomes, because two of the walk's answers must NOT fall through:
- *   - a declared size over the cap is REFUSED outright. There is no honest
- *     size to report (same as _peek_via_pixbuf_header()), and asking
- *     gdk-pixbuf would spawn a glycin sandbox only to reject its answer
- *     again;
- *   - no frame header (GGAZE_JPEG_PEEK_NO_FRAME: SOS first, a marker the
- *     decoders read differently, a bad segment length, a cut file) is
- *     REFUSED too: fail closed, exactly as loader_load() and
- *     loader_load_pixbuf_scaled() do for the same file, so a JPEG the
- *     loader refuses is not one the info card sizes -- and the size
- *     gdk-pixbuf would report for it is by definition one the decoders
- *     disagree on. That gdk-pixbuf's header parse decodes no pixels does
- *     not make it free either: on a glycin desktop it is a sandbox spawn;
- *   - a zero side is UNDECIDED, not SIZED: a DNL-deferred height of 0 is
- *     legal JPEG that detect_jpeg_dims_within_bounds() deliberately lets
- *     through, and reporting 0 as a dimension would have been TRUE with a
- *     meaningless size. GGAZE_JPEG_PEEK_NOT_JPEG is UNDECIDED as well: the
- *     sniff said JPEG, so the file changed or became unreadable since, and
- *     the header parse gives whatever is there now its verdict. */
-static JpegPeekVerdict
+ * TRUE with *p_w and *p_h set when the walk found the file's one frame
+ * header and it declares a size within the caps. Everything else is FALSE
+ * and FINAL -- the walk sizes a JPEG or nothing does, because the only
+ * other size source here, gdk_pixbuf_get_file_info(), is a decoder run
+ * with no bound of its own (_peek_via_pixbuf_header()):
+ *   - a declared size over the cap has no honest size to report;
+ *   - no frame header (GGAZE_JPEG_PEEK_NO_FRAME: none or several ahead of
+ *     the scan, a marker or length the decoders read differently, a cut
+ *     file) is refused exactly as loader_load() and
+ *     loader_load_pixbuf_scaled() refuse the same file, so a JPEG the
+ *     loader will not load is not one the info card sizes;
+ *   - a zero side (a DNL-deferred height of 0 is legal JPEG, and
+ *     detect_jpeg_dims_within_bounds() deliberately lets it through to
+ *     the decoders) is no dimension to report. Until the review of rn4
+ *     this case went on to gdk-pixbuf "for its verdict"; a 16x0 decoy
+ *     ahead of a 65500x65500 frame header made that a 40 s stall of the
+ *     info worker;
+ *   - GGAZE_JPEG_PEEK_NOT_JPEG after a sniff that said JPEG: the file
+ *     changed or became unreadable in between. Whatever it is now was
+ *     not sniffed, so it is not handed to gdk-pixbuf either; the card
+ *     shows no size until the next gather. */
+static gboolean
 _peek_via_jpeg_header(const char *c_path, int *p_w, int *p_h) {
    guint32             u_w = 0, u_h = 0;
    GgazeJpegPeekStatus e_status =
       detect_jpeg_peek_dims_from_path(c_path, &u_w, &u_h);
-   if (e_status == GGAZE_JPEG_PEEK_NO_FRAME) {
-      return (JPEG_PEEK_REFUSED);
-   }
-   if (e_status != GGAZE_JPEG_PEEK_OK) {
-      return (JPEG_PEEK_UNDECIDED);
-   }
-   if (u_w == 0 || u_h == 0) {
-      return (JPEG_PEEK_UNDECIDED);
-   }
-   if (!detect_jpeg_dims_within_bounds(u_w, u_h, NULL)) {
-      return (JPEG_PEEK_REFUSED);
+   if (e_status != GGAZE_JPEG_PEEK_OK || u_w == 0 || u_h == 0 ||
+       !detect_jpeg_dims_within_bounds(u_w, u_h, NULL)) {
+      return (FALSE);
    }
    *p_w = (int)u_w;
    *p_h = (int)u_h;
-   return (JPEG_PEEK_SIZED);
+   return (TRUE);
+}
+
+/* TRUE when p_head begins with a JPEG SOI (FF D8): what makes a file a
+ * JPEG to the decoders behind gdk-pixbuf, which is one byte less than the
+ * sniffer's FF D8 FF. libjpeg skips stray bytes behind the SOI, and glycin
+ * picks its loader by the file's NAME as well as its content -- "x.jpg"
+ * holding FF D8 00 and then a stream declaring 65500x65500 sniffs as
+ * unknown here and stalled gdk_pixbuf_get_file_info() for 60 s (measured,
+ * glycin-loaders 2.2.6). The walk starts at the SOI and reads past such
+ * bytes like the decoders do, so the peek goes by the SOI too -- as the
+ * pixbuf backend's guard does, and the thumbnail path's, which walks
+ * every file. */
+static gboolean
+_begins_with_soi(const guint8 *p_head, gsize u_len) {
+   return (u_len >= 2 && p_head[0] == 0xFF && p_head[1] == 0xD8);
 }
 
 #if GGAZE_HAVE_ANY_BACKEND
@@ -612,27 +617,23 @@ _peek_via_backend(GFile *p_file, int *p_w, int *p_h) {
  * size source, in this order:
  *   - JPEG: the decoder-free frame-header walk, whatever backends are
  *     built (the jpeg backend's only way to learn a size is a full
- *     decode). It decides for an oversized header and for a file with no
- *     frame header (FALSE, nothing else asked) and defers only a zero
- *     side;
+ *     decode), and nothing else: what the walk does not size has no size
+ *     (_peek_via_jpeg_header()). "JPEG" is _begins_with_soi() here, not
+ *     the sniffer's FF D8 FF;
  *   - a format a specific backend claims (JXL/AVIF/HEIF): that backend,
  *     never gdk-pixbuf (see _peek_via_backend());
- *   - everything else: the gdk-pixbuf header parse.
+ *   - everything else: gdk_pixbuf_get_file_info().
  * The previous order tried gdk-pixbuf FIRST and only fell back to a
  * backend, which is what let a garbage JXL hang the info worker even in a
  * build with libjxl. */
 static gboolean
 _peek_dims_sniffed(GFile *p_file, const char *c_path, const guint8 *p_head,
                    gsize u_len, int *p_w, int *p_h) {
-   GgazeFormat e_format = detect_format(p_head, u_len);
-   if (e_format == GGAZE_FMT_JPEG) {
-      JpegPeekVerdict e_verdict = _peek_via_jpeg_header(c_path, p_w, p_h);
-      if (e_verdict != JPEG_PEEK_UNDECIDED) {
-         return (e_verdict == JPEG_PEEK_SIZED);
-      }
+   if (_begins_with_soi(p_head, u_len)) {
+      return (_peek_via_jpeg_header(c_path, p_w, p_h));
    }
 #if GGAZE_HAVE_ANY_BACKEND
-   else if (_specific_backend_claims(p_head, u_len)) {
+   if (_specific_backend_claims(p_head, u_len)) {
       return (_peek_via_backend(p_file, p_w, p_h));
    }
 #else

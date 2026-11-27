@@ -399,6 +399,154 @@ test_jpeg_walk_ambiguous_marker_is_no_frame(void) {
    }
 }
 
+/* Review of rn4, layout 1: a frame header of a kind zune-jpeg (glycin)
+ * skips as a segment -- anything but C0-C2 -- ahead of the huge baseline
+ * one. The walk stopped at the first SOFn, reported the decoy's 16x16 and
+ * the load stalled 25 s; with the decoy's height 0 the info card's peek
+ * went on to gdk-pixbuf, which stalled too. Two frame headers ahead of the
+ * scan are no frame header, whatever kind the first is: a baseline decoy
+ * (C0) is libjpeg's "duplicate SOF" and refused the same. */
+static void
+test_jpeg_walk_sof_decoy_is_no_frame(void) {
+   const struct {
+      guint8  u_code;
+      guint16 u_h;
+   } cases[] = {{0xC3, 16}, {0xC3, 0}, {0xC9, 16}, {0xCF, 16}, {0xC0, 16}};
+   for (gsize u = 0; u < G_N_ELEMENTS(cases); u++) {
+      guint32 u_w = 0xdeadbeef, u_h = 0xdeadbeef;
+      g_test_message("FF %02X, 16x%u", cases[u].u_code, cases[u].u_h);
+      GgazeJpegPeekStatus e_status = _peek_file(
+         ggtest_jpeg_layout_sof_decoy(cases[u].u_code, 16, cases[u].u_h), &u_w,
+         &u_h);
+      g_assert_cmpint(e_status, ==, GGAZE_JPEG_PEEK_NO_FRAME);
+      g_assert_cmpuint(u_w, ==, 0xdeadbeef);
+      g_assert_false(detect_jpeg_peek_admits(e_status, u_w, u_h, NULL));
+   }
+}
+
+/* Negative: ONE frame header ahead of the scan is sized whatever its kind
+ * -- progressive (C2), lossless (C3), arithmetic (C9) and the rest. A
+ * decoder that does not support the kind refuses the file by itself; one
+ * that does sizes its work off exactly this header. C4, C8 and CC are not
+ * frame headers (DHT, JPG, DAC): a file with only one of those has none. */
+static void
+test_jpeg_walk_lone_sof_kinds_are_sized(void) {
+   const guint8 kinds[] = {0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7,
+                           0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF};
+   for (gsize u = 0; u < G_N_ELEMENTS(kinds); u++) {
+      guint32 u_w = 0, u_h = 0;
+      g_test_message("FF %02X", kinds[u]);
+      g_assert_cmpint(
+         _peek_file(ggtest_jpeg_layout_lone_sof(kinds[u], 7, 5), &u_w, &u_h),
+         ==, GGAZE_JPEG_PEEK_OK);
+      g_assert_cmpuint(u_w, ==, 7);
+      g_assert_cmpuint(u_h, ==, 5);
+   }
+   const guint8 others[] = {0xC4, 0xC8, 0xCC};
+   for (gsize u = 0; u < G_N_ELEMENTS(others); u++) {
+      guint32 u_w = 0xdeadbeef, u_h = 0xdeadbeef;
+      g_test_message("FF %02X", others[u]);
+      g_assert_cmpint(
+         _peek_file(ggtest_jpeg_layout_lone_sof(others[u], 7, 5), &u_w, &u_h),
+         ==, GGAZE_JPEG_PEEK_NO_FRAME);
+      g_assert_cmpuint(u_w, ==, 0xdeadbeef);
+   }
+}
+
+/* SOI, p_lead, a 7x5 frame header, p_mid, a scan header, p_tail: the
+ * walk's verdict (the size is checked when there is one). */
+static GgazeJpegPeekStatus
+_peek_around(const guint8 *p_lead, guint u_lead, const guint8 *p_mid,
+             guint u_mid, gboolean b_sos) {
+   GByteArray *p_jpg = ggtest_jpeg_new_soi();
+   g_byte_array_append(p_jpg, p_lead, u_lead);
+   ggtest_jpeg_append_sof(p_jpg, 0xC0, 7, 5);
+   g_byte_array_append(p_jpg, p_mid, u_mid);
+   if (b_sos) {
+      ggtest_jpeg_append_sos(p_jpg);
+   }
+   guint32             u_w = 0xdeadbeef, u_h = 0xdeadbeef;
+   GgazeJpegPeekStatus e_status = _peek_file(p_jpg, &u_w, &u_h);
+   g_assert_cmpuint(u_w, ==, e_status == GGAZE_JPEG_PEEK_OK ? 7 : 0xdeadbeef);
+   g_assert_cmpuint(u_h, ==, e_status == GGAZE_JPEG_PEEK_OK ? 5 : 0xdeadbeef);
+   return (e_status);
+}
+
+/* The frame header is the ONE ahead of the first scan header, whole and
+ * of the length its component count gives (what libjpeg and zune-jpeg both
+ * insist on): a second one, one whose length would let it hold something
+ * else, one without components, and one no scan header follows -- the
+ * file ends, or says EOI -- are all "no frame header". */
+static void
+test_jpeg_walk_frame_header_rules(void) {
+   const guint8 none[] = {0};
+   const guint8 eoi[]  = {0xFF, 0xD9};
+
+   /* A second 7x5 baseline frame header. */
+   const guint8 second[] = {0xFF, 0xC0, 0x00, 0x0B, 0x08, 0x00, 0x05,
+                            0x00, 0x07, 0x01, 0x01, 0x11, 0x00};
+
+   /* One component, but a length of 14 where 11 holds it. */
+   const guint8 long_sof[] = {0xFF, 0xC1, 0x00, 0x0E, 0x08, 0x00, 0x05, 0x00,
+                              0x07, 0x01, 0x01, 0x11, 0x00, 0x00, 0x00, 0x00};
+
+   /* No components at all. */
+   const guint8 no_comp[] = {0xFF, 0xC1, 0x00, 0x08, 0x08,
+                             0x00, 0x05, 0x00, 0x07, 0x00};
+
+   /* An (empty) table segment and a restart interval, as any real file
+    * has between its frame and its scan header. */
+   const guint8 dht[] = {0xFF, 0xC4, 0x00, 0x02, 0xFF,
+                         0xDD, 0x00, 0x04, 0x00, 0x00};
+
+   g_assert_cmpint(_peek_around(none, 0, none, 0, TRUE), ==,
+                   GGAZE_JPEG_PEEK_OK);
+   g_assert_cmpint(_peek_around(none, 0, dht, sizeof(dht), TRUE), ==,
+                   GGAZE_JPEG_PEEK_OK);
+   g_assert_cmpint(_peek_around(none, 0, second, sizeof(second), TRUE), ==,
+                   GGAZE_JPEG_PEEK_NO_FRAME);
+   g_assert_cmpint(_peek_around(long_sof, sizeof(long_sof), none, 0, TRUE), ==,
+                   GGAZE_JPEG_PEEK_NO_FRAME);
+   g_assert_cmpint(_peek_around(none, 0, long_sof, sizeof(long_sof), TRUE), ==,
+                   GGAZE_JPEG_PEEK_NO_FRAME);
+   g_assert_cmpint(_peek_around(no_comp, sizeof(no_comp), none, 0, TRUE), ==,
+                   GGAZE_JPEG_PEEK_NO_FRAME);
+   g_assert_cmpint(_peek_around(none, 0, none, 0, FALSE), ==,
+                   GGAZE_JPEG_PEEK_NO_FRAME);
+   g_assert_cmpint(_peek_around(none, 0, eoi, sizeof(eoi), TRUE), ==,
+                   GGAZE_JPEG_PEEK_NO_FRAME);
+}
+
+/* Review of rn4, layout 2: an APP0 of length 6. zune-jpeg reads one byte
+ * past it (jpeg_layouts.h), loses the 16x16 frame header behind it and
+ * finds the huge one; the walk trusted the length and said 16x16. No JFIF
+ * or JFXX APP0 is shorter than 8, so every APP0 length under 8 ahead of
+ * the scan is refused -- ahead of the frame header or behind it -- and 8
+ * and JFIF's 16 are walked as before. */
+static void
+test_jpeg_walk_short_app0_is_no_frame(void) {
+   guint32             u_w = 0xdeadbeef, u_h = 0xdeadbeef;
+   GgazeJpegPeekStatus e_status =
+      _peek_file(ggtest_jpeg_layout_app0_len6(), &u_w, &u_h);
+   g_assert_cmpint(e_status, ==, GGAZE_JPEG_PEEK_NO_FRAME);
+   g_assert_cmpuint(u_w, ==, 0xdeadbeef);
+   g_assert_false(detect_jpeg_peek_admits(e_status, u_w, u_h, NULL));
+
+   const guint8 none[] = {0};
+   for (guint u_seglen = 2; u_seglen <= 16; u_seglen++) {
+      guint8              app0[2 + 16] = {0xFF, 0xE0, 0x00, (guint8)u_seglen};
+      GgazeJpegPeekStatus e_want       = GGAZE_JPEG_PEEK_OK;
+      if (u_seglen < 8) {
+         e_want = GGAZE_JPEG_PEEK_NO_FRAME;
+      }
+      g_test_message("APP0, length %u", u_seglen);
+      g_assert_cmpint(_peek_around(app0, u_seglen + 2, none, 0, TRUE), ==,
+                      e_want);
+      g_assert_cmpint(_peek_around(none, 0, app0, u_seglen + 2, TRUE), ==,
+                      e_want);
+   }
+}
+
 /* Failure path C: a camera JPEG with a full-size EXIF APP1 and an APP2
  * ahead of the frame header puts it past 80 KiB. The old scan read a fixed
  * 64 KiB prefix, called that "inconclusive" and the callers refused the
@@ -1042,6 +1190,14 @@ _add_jpeg_walk_tests(void) {
                    test_jpeg_walk_short_segment_length_is_no_frame);
    g_test_add_func("/detect/jpeg_walk/ambiguous_marker_is_no_frame",
                    test_jpeg_walk_ambiguous_marker_is_no_frame);
+   g_test_add_func("/detect/jpeg_walk/sof_decoy_is_no_frame",
+                   test_jpeg_walk_sof_decoy_is_no_frame);
+   g_test_add_func("/detect/jpeg_walk/lone_sof_kinds_are_sized",
+                   test_jpeg_walk_lone_sof_kinds_are_sized);
+   g_test_add_func("/detect/jpeg_walk/frame_header_rules",
+                   test_jpeg_walk_frame_header_rules);
+   g_test_add_func("/detect/jpeg_walk/short_app0_is_no_frame",
+                   test_jpeg_walk_short_app0_is_no_frame);
    g_test_add_func("/detect/jpeg_walk/padded_small_is_sized",
                    test_jpeg_walk_padded_small_is_sized);
    g_test_add_func("/detect/jpeg_walk/padded_huge_is_oversized",

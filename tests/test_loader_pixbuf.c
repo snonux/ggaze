@@ -63,6 +63,7 @@
 #include "pixbuf_modules.h"
 #include "streamread.h"
 #include "tiny_images.h"
+#include "wait_until.h"
 
 static GdkTexture *
 load_fixture(const gchar *c_name) {
@@ -120,13 +121,15 @@ test_missing_file_errors(void) {
    g_free(c_path);
 }
 
-/* Write raw bytes to a unique temp file; caller unlinks and g_frees the
+/* Write raw bytes to a unique temp file named after c_template (it holds
+ * "XXXXXX"; a suffix behind that gives the file an extension, which is
+ * part of how glycin picks a loader); caller unlinks and g_frees the
  * returned path. */
 static gchar *
-write_tmp(const guint8 *p_buf, gsize u_len) {
+write_tmp_as(const char *c_template, const guint8 *p_buf, gsize u_len) {
    gchar  *c_path = NULL;
    GError *p_sub  = NULL;
-   gint    i_fd   = g_file_open_tmp("ggaze-XXXXXX", &c_path, &p_sub);
+   gint    i_fd   = g_file_open_tmp(c_template, &c_path, &p_sub);
    g_assert_no_error(p_sub);
    g_assert_cmpint(i_fd, >=, 0);
    gsize u_off = 0;
@@ -139,6 +142,12 @@ write_tmp(const guint8 *p_buf, gsize u_len) {
    return (c_path);
 }
 
+/* The same, to a file without an extension. */
+static gchar *
+write_tmp(const guint8 *p_buf, gsize u_len) {
+   return (write_tmp_as("ggaze-XXXXXX", p_buf, u_len));
+}
+
 /* Write raw bytes to a temp file and load them (magic-byte / corrupt cases). */
 static GdkTexture *
 load_bytes(const guint8 *p_buf, gsize u_len, GError **p_err) {
@@ -149,6 +158,89 @@ load_bytes(const guint8 *p_buf, gsize u_len, GError **p_err) {
    unlink(c_path);
    g_free(c_path);
    return (p_tex);
+}
+
+/* --- bounded calls on crafted files ---------------------------------------
+ *
+ * A crafted file that gets past a size guard reaches a decoder that cannot
+ * be cancelled and may not come back for a minute, or at all. So the tests
+ * of those guards never call the loader on their own thread: the call runs
+ * on a worker, the test waits for its verdict for GGAZE_REFUSAL_BUDGET_US
+ * (scaled like every wait budget: sanitizer lanes, GGAZE_TEST_TIMEOUT_SCALE)
+ * and then FAILS -- g_error(), which takes the stuck worker down with the
+ * process -- instead of hanging the suite until meson kills it. A refusal
+ * is a walk over a few header bytes; what it replaces took 25 s and more. */
+#define GGAZE_REFUSAL_BUDGET_US (1 * G_USEC_PER_SEC)
+
+typedef enum {
+   ENTRY_LOAD,   /* loader_load(): the large view, prefetch, enhancer */
+   ENTRY_SCALED, /* loader_load_pixbuf_scaled(): the thumbnail pool */
+   ENTRY_PEEK,   /* loader_peek_dimensions(): the info card */
+   ENTRY_COUNT
+} EntryPoint;
+
+static const char *const ENTRY_NAMES[ENTRY_COUNT] = {
+   "loader_load", "loader_load_pixbuf_scaled", "loader_peek_dimensions"};
+
+typedef struct {
+   EntryPoint e_entry;
+   GFile     *p_file;
+   gboolean   b_got;  /* a texture, a pixbuf or a size came back */
+   GError    *p_err;  /* the load's or the scaled decode's; the peek has none */
+   gint       i_done; /* atomic */
+} BoundedCall;
+
+static gpointer
+_bounded_call_thread(gpointer p_data) {
+   BoundedCall *p_call = (BoundedCall *)p_data;
+   GObject     *p_obj  = NULL;
+   int          i_w = -1, i_h = -1;
+   switch (p_call->e_entry) {
+   case ENTRY_LOAD:
+      p_obj = (GObject *)loader_load(p_call->p_file, NULL, &p_call->p_err);
+      break;
+   case ENTRY_SCALED:
+      p_obj = (GObject *)loader_load_pixbuf_scaled(p_call->p_file, 128, NULL,
+                                                   &p_call->p_err);
+      break;
+   default:
+      p_call->b_got = loader_peek_dimensions(p_call->p_file, &i_w, &i_h);
+      break;
+   }
+   if (p_obj != NULL) {
+      p_call->b_got = TRUE;
+      g_object_unref(p_obj);
+   }
+   g_atomic_int_set(&p_call->i_done, 1);
+   return (NULL);
+}
+
+static gboolean
+_flag_is_set(gpointer p_data) {
+   return (g_atomic_int_get((gint *)p_data) != 0);
+}
+
+/* Run e_entry on the file at c_path, bounded. TRUE when something came
+ * back (a picture or a size); FALSE for a refusal, with the entry point's
+ * error in *pp_err (caller frees; NULL for the peek, which has none). No
+ * verdict within the budget is a test failure naming c_what. */
+static gboolean
+_bounded_call(const char *c_what, EntryPoint e_entry, const gchar *c_path,
+              GError **pp_err) {
+   BoundedCall s_call = {.e_entry = e_entry};
+   s_call.p_file      = g_file_new_for_path(c_path);
+
+   GThread *p_thread = g_thread_new("bounded", _bounded_call_thread, &s_call);
+   if (!ggtest_wait_until(_flag_is_set, &s_call.i_done,
+                          GGAZE_REFUSAL_BUDGET_US)) {
+      g_error("%s: %s() gave no verdict within the budget -- a decoder has "
+              "the crafted file",
+              c_what, ENTRY_NAMES[e_entry]);
+   }
+   g_thread_join(p_thread);
+   g_object_unref(s_call.p_file);
+   *pp_err = s_call.p_err;
+   return (s_call.b_got);
 }
 
 /* A signature-only header must fail with a G_IO_ERROR whatever is built in:
@@ -917,11 +1009,10 @@ _peek_counting_opens(const guint8 *p_jpg, gsize u_len, guint *p_opens) {
  * FALSE for "oversized" and "SOF not in the prefix" alike and fell through
  * to gdk_pixbuf_get_file_info() -- a glycin sandbox spawn on Fedora >= 41
  * whose 65500x65500 answer was then rejected a second time. Exactly two
- * opens (sniff + SOF peek) prove the third call never happened; the two
- * tests right below prove the same counter does see the third open when
- * the peek legitimately defers. (An earlier version counted FIFO sessions
- * and could pass with 2 even when gdk-pixbuf WAS asked: see the harness
- * comment above.) */
+ * opens (sniff + SOF peek) prove the third call never happened; that the
+ * counter does see an open gdk-pixbuf makes is the control in the test
+ * right below. (An earlier version counted FIFO sessions and could pass
+ * with 2 even when gdk-pixbuf WAS asked: see the harness comment above.) */
 static void
 test_oversized_jpeg_peek_skips_pixbuf(void) {
    guint8 jpg[GGAZE_SOF_JPEG_LEN];
@@ -933,17 +1024,25 @@ test_oversized_jpeg_peek_skips_pixbuf(void) {
 
 /* A SOF declaring height 0 (a DNL marker would supply it later) is legal
  * JPEG that detect_jpeg_dims_within_bounds() deliberately lets through, so
- * the peek used to return TRUE with *p_h == 0. It must never report a zero
- * side: the verdict is FALSE, reached by deferring to gdk-pixbuf's header
- * parse (the third open) exactly as loader_load_pixbuf_scaled() lets the
- * real decoder judge such a file, and that parse's own > 0 check. */
+ * the peek once returned TRUE with *p_h == 0, and then -- until the review
+ * of rn4 -- deferred to gdk-pixbuf's "header parse" for the verdict (a
+ * third open). That parse is no header parse on a glycin desktop: it was
+ * measured to stall 40 s on a JPEG whose real frame header is huge, and
+ * "height 0" is exactly what a decoy ahead of one can declare. So a JPEG
+ * the walk does not size is refused, here like everywhere: FALSE in two
+ * opens (sniff + walk). The control: a PNG's peek IS gdk-pixbuf's, and
+ * the counter sees that open (sniff + gdk-pixbuf = two, where a JPEG's
+ * two are sniff + walk). */
 static void
 test_zero_height_jpeg_peek_is_false(void) {
    guint8 jpg[GGAZE_SOF_JPEG_LEN];
    _build_sof_jpeg(jpg, 6, 0);
    guint u_opens = 0;
    g_assert_false(_peek_counting_opens(jpg, sizeof(jpg), &u_opens));
-   g_assert_cmpuint(u_opens, ==, 3);
+   g_assert_cmpuint(u_opens, ==, 2);
+
+   g_assert_true(_peek_counting_opens(TINY_PNG, sizeof(TINY_PNG), &u_opens));
+   g_assert_cmpuint(u_opens, ==, 2);
 }
 
 /* A JPEG with no frame header at all (SOI, an APP0, then zero fill to the
@@ -1059,6 +1158,75 @@ test_crafted_jpeg_scaled(void) {
       unlink(c_path);
       g_free(c_path);
    }
+}
+
+/* The layouts of rn4's review (tests/helpers/jpeg_layouts.h): a frame
+ * header of a kind zune-jpeg skips (lossless C3) as a 16x16 decoy ahead of
+ * the huge baseline one -- declaring a height, or 0 for "it comes later" --
+ * and an APP0 of length 6, which zune-jpeg reads one byte past. Each was
+ * admitted as 16x16 and stalled the decode for 25 s and more; the
+ * height-0 decoy sent the info card's peek to gdk_pixbuf_get_file_info(),
+ * which stalled as well. All three entry points refuse each within the
+ * budget: the two decodes as "no frame header" (INVALID_DATA), the peek
+ * in exactly two opens -- the sniff and the walk, never gdk-pixbuf. In a
+ * build with the jpeg backend the decodes are jpeg.c's guard, without it
+ * pixbuf.c's and loader.c's: one verdict either way. */
+static void
+test_decoy_jpeg_refused_everywhere(void) {
+   GByteArray *p_cases[] = {
+      ggtest_jpeg_layout_sof_decoy(0xC3, 16, 16),
+      ggtest_jpeg_layout_sof_decoy(0xC3, 16, 0),
+      ggtest_jpeg_layout_app0_len6(),
+   };
+   const char *c_names[] = {"SOF3 decoy", "SOF3 decoy, height 0", "APP0 len 6"};
+   for (gsize u = 0; u < G_N_ELEMENTS(p_cases); u++) {
+      OpenCounter s_counter;
+      GError     *p_err = NULL;
+      _open_counter_start(&s_counter, p_cases[u]->data, p_cases[u]->len);
+      g_assert_false(
+         _bounded_call(c_names[u], ENTRY_PEEK, s_counter.c_path, &p_err));
+      g_assert_cmpuint(_open_counter_finish(&s_counter), ==, 2);
+
+      gchar *c_path = write_tmp(p_cases[u]->data, p_cases[u]->len);
+      g_byte_array_unref(p_cases[u]);
+      for (EntryPoint e = ENTRY_LOAD; e <= ENTRY_SCALED; e++) {
+         g_assert_false(_bounded_call(c_names[u], e, c_path, &p_err));
+         g_assert_error(p_err, G_IO_ERROR, G_IO_ERROR_INVALID_DATA);
+         g_clear_error(&p_err);
+      }
+      unlink(c_path);
+      g_free(c_path);
+   }
+}
+
+/* A JPEG the SNIFFER does not name one: an SOI, a stray 00, then a stream
+ * declaring 65500x65500 (jpeg_layouts.h), in a file called .jpg. libjpeg
+ * skips the stray byte and glycin goes by the name, so every decoder
+ * behind gdk-pixbuf reads the huge frame header. The two decodes walked
+ * such a file already (their guards start at the SOI); the info card's
+ * peek went by the sniff, handed it to gdk_pixbuf_get_file_info() and
+ * stalled there for 60 s. All three refuse it now, the peek in two opens
+ * (sniff + walk). */
+static void
+test_stray_byte_jpeg_refused_everywhere(void) {
+   GByteArray *p_jpg = ggtest_jpeg_layout_stray_byte_huge();
+   g_assert_cmpint(detect_format(p_jpg->data, p_jpg->len), ==,
+                   GGAZE_FMT_UNKNOWN);
+   gchar *c_path = write_tmp_as("ggaze-XXXXXX.jpg", p_jpg->data, p_jpg->len);
+   g_byte_array_unref(p_jpg);
+
+   GgtestOpenCounter s_counter;
+   GError           *p_err = NULL;
+   ggtest_open_counter_start(&s_counter, c_path);
+   g_assert_false(_bounded_call("SOI + stray", ENTRY_PEEK, c_path, &p_err));
+   g_assert_cmpuint(ggtest_open_counter_finish(&s_counter), ==, 2);
+   for (EntryPoint e = ENTRY_LOAD; e <= ENTRY_SCALED; e++) {
+      g_assert_false(_bounded_call("SOI + stray", e, c_path, &p_err));
+      g_assert_error(p_err, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED);
+      g_clear_error(&p_err);
+   }
+   unlink(c_path);
+   g_free(c_path);
 }
 
 /* --- the pixbuf backend on a GFile served from memory ------------------ */
@@ -2378,6 +2546,10 @@ _add_peek_tests(void) {
                    test_padded_jpeg_peek_is_sized);
    g_test_add_func("/loader/pixbuf/crafted_jpeg_peek_refused",
                    test_crafted_jpeg_peek_refused);
+   g_test_add_func("/loader/pixbuf/decoy_jpeg_refused_everywhere",
+                   test_decoy_jpeg_refused_everywhere);
+   g_test_add_func("/loader/pixbuf/stray_byte_jpeg_refused_everywhere",
+                   test_stray_byte_jpeg_refused_everywhere);
    g_test_add_func("/loader/pixbuf/crafted_jpeg_scaled",
                    test_crafted_jpeg_scaled);
    g_test_add_func("/loader/pixbuf/peek_dimensions_unknown_cases",
