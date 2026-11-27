@@ -1994,18 +1994,21 @@ test_gif_too_large_to_walk_is_refused_unread(void) {
     * walking them a byte at a time. */
    g_assert_cmpint(g_get_monotonic_time() - i_t0, <, G_USEC_PER_SEC);
 
-   /* At the cap it is read and walked as before: nothing in it, so no
-    * frame is over the bound and the refusal -- if any -- is the
-    * decoder's, not this guard's. */
+   /* At the cap it IS read -- and refused for what is in it: 64 MiB that
+    * begin no GIF block are over the junk budget (animation.h), so the
+    * walk stops after a few KiB and no decoder is given the file. That
+    * matters as much as the size cap: fedora:40's gdk-pixbuf needed 37 s
+    * to crawl through exactly this file before it gave up. */
    _set_file_size(c_path, LOADER_GIF_WALK_MAX_BYTES);
+   i_t0              = g_get_monotonic_time();
    GFile     *p_file = g_file_new_for_path(c_path);
    GError    *p_err  = NULL;
    GdkPixbuf *p_pix  = loader_load_pixbuf_scaled(p_file, 128, NULL, &p_err);
-   if (p_pix == NULL) {
-      g_assert_nonnull(p_err);
-      g_assert_false(g_str_has_prefix(p_err->message, "GIF frame: "));
-      g_clear_error(&p_err);
-   }
+   g_assert_null(p_pix);
+   g_assert_error(p_err, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED);
+   g_assert_true(g_str_has_prefix(p_err->message, "GIF frame: over "));
+   g_clear_error(&p_err);
+   g_assert_cmpint(g_get_monotonic_time() - i_t0, <, 5 * G_USEC_PER_SEC);
    g_clear_object(&p_pix);
    g_object_unref(p_file);
    unlink(c_path);

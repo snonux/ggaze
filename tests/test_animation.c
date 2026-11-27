@@ -386,6 +386,56 @@ test_gif_frames_within_bounds(void) {
    g_assert_true(animation_gif_frames_within_bounds(NULL, 0, NULL));
 }
 
+/* A GIF may hold a little junk between its blocks and no more
+ * (ANIMATION_GIF_JUNK_MAX bytes over the whole file). The walk follows a
+ * decoder past such bytes, one at a time -- and so does the decoder: on
+ * fedora:40's gdk-pixbuf a 64 MiB file that only BEGINS like a GIF kept a
+ * thumbnail worker busy for 37 s. A file with more junk than a damaged GIF
+ * has is no GIF to hand on: refused, with the walk ending there. */
+static void
+test_gif_frames_junk_is_bounded(void) {
+   GError *p_err = NULL;
+   /* Within the budget: walked through as before, the frame behind it
+    * counts (here: within bounds). */
+   GByteArray *p_gif = gif_header();
+   gif_append_frame_at(p_gif, 0, 0, 8, 6);
+   guint8 *p_junk = g_malloc0(ANIMATION_GIF_JUNK_MAX + 1);
+   g_byte_array_append(p_gif, p_junk, ANIMATION_GIF_JUNK_MAX);
+   gif_append_frame_at(p_gif, 0, 0, 8, 6);
+   g_assert_true(
+      animation_gif_frames_within_bounds(p_gif->data, p_gif->len, &p_err));
+   g_assert_no_error(p_err);
+   g_byte_array_unref(p_gif);
+
+   /* One byte over: refused, whatever lies behind it. */
+   p_gif = gif_header();
+   gif_append_frame_at(p_gif, 0, 0, 8, 6);
+   g_byte_array_append(p_gif, p_junk, ANIMATION_GIF_JUNK_MAX + 1);
+   gif_append_frame_at(p_gif, 0, 0, 8, 6);
+   g_assert_false(
+      animation_gif_frames_within_bounds(p_gif->data, p_gif->len, &p_err));
+   g_assert_error(p_err, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED);
+   g_assert_true(g_str_has_prefix(p_err->message, "GIF frame: "));
+   g_clear_error(&p_err);
+   g_byte_array_unref(p_gif);
+
+   /* A megabyte of nothing behind a GIF header: refused, and quickly --
+    * the walk stops at the budget instead of reading to the end. */
+   p_gif         = gif_header();
+   guint8 *p_big = g_malloc0(1024 * 1024);
+   gint64  i_t0  = g_get_monotonic_time();
+   for (guint u = 0; u < 64; u++) {
+      g_byte_array_append(p_gif, p_big, 1024 * 1024);
+   }
+   i_t0 = g_get_monotonic_time();
+   g_assert_false(
+      animation_gif_frames_within_bounds(p_gif->data, p_gif->len, NULL));
+   g_assert_cmpint(g_get_monotonic_time() - i_t0, <, G_USEC_PER_SEC / 10);
+   g_byte_array_unref(p_gif);
+   g_free(p_big);
+   g_free(p_junk);
+}
+
 /* The frames are bounded TOGETHER, and wherever a decoder may find them:
  * two frames that are each within the caps but reach 30000 wide and 30000
  * high between them are refused (a decoder may grow its canvas to hold
@@ -1042,6 +1092,8 @@ _add_probe_tests(void) {
                    test_probe_gif_garbage_and_cuts);
    g_test_add_func("/animation/gif_frames/within_bounds",
                    test_gif_frames_within_bounds);
+   g_test_add_func("/animation/gif_frames/junk_is_bounded",
+                   test_gif_frames_junk_is_bounded);
    g_test_add_func("/animation/gif_frames/bounded_together_and_behind_junk",
                    test_gif_frames_bounded_together_and_behind_junk);
    g_test_add_func("/animation/gif_frames/every_prefix",

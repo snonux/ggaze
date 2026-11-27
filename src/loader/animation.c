@@ -133,6 +133,9 @@ typedef struct {
    gboolean        b_loop_seen; /* the first loop extension was read */
    guint           u_reach_x;
    guint           u_reach_y;
+   gsize           u_junk;      /* bytes skipped that begin no block */
+   gboolean        b_junk_over; /* more of them than ANIMATION_GIF_JUNK_MAX:
+                                 * the walk gave up there */
 } GifWalk;
 
 /* The image descriptor at p_desc (complete): 0x2C, then left, top, width
@@ -217,6 +220,13 @@ _gif_walk(const guint8 *p_buf, gsize u_len, gboolean b_past_junk,
          continue; /* next block */
       }
       if (!b_past_junk || !_gif_stopped_on_junk(p_buf, u_len, u_pos)) {
+         break;
+      }
+      /* One junk byte at a time, like the decoder -- but not without end:
+       * past the budget this is no GIF to hand on, and neither this walk
+       * nor a decoder should crawl through the rest of it. */
+      if (++p_walk->u_junk > ANIMATION_GIF_JUNK_MAX) {
+         p_walk->b_junk_over = TRUE;
          break;
       }
       u_pos++;
@@ -319,6 +329,13 @@ animation_gif_frames_within_bounds(const guint8 *p_buf, gsize u_len,
    GgazeAnimProbe st_probe = {0};
    GifWalk        st_walk  = {.p_probe = &st_probe};
    _gif_walk(p_buf, u_len, TRUE, &st_walk);
+   if (st_walk.b_junk_over) {
+      g_set_error(p_err, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
+                  "GIF frame: over %u bytes between the blocks are no GIF "
+                  "data (a damaged or mislabelled file)",
+                  (guint)ANIMATION_GIF_JUNK_MAX);
+      return (FALSE);
+   }
    /* The area a decoder may have to hold: the logical screen, grown to
     * wherever a frame reaches beyond it. */
    guint u_w = MAX(st_probe.u_width, st_walk.u_reach_x);

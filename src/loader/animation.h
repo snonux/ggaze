@@ -97,6 +97,16 @@ typedef struct {
 gboolean animation_probe(const guint8 *p_buf, gsize u_len,
                          GgazeAnimProbe *p_out);
 
+/* The junk a GIF may hold over the whole file -- bytes that begin no
+ * block, which a decoder (and so the walk above) reads past one at a time.
+ * A damaged GIF has a few; a file with more is not a GIF anyone should be
+ * handed, and without a limit the DECODER is the one that crawls through
+ * it: gdk-pixbuf 2.42's own GIF loader (fedora:40, no glycin) took 37 s
+ * over 64 MiB of zeros behind a GIF header, on a thumbnail worker that
+ * cannot be cancelled. Past the limit animation_gif_frames_within_bounds()
+ * refuses the file ("GIF frame: ...") and stops walking. */
+#define ANIMATION_GIF_JUNK_MAX 4096
+
 /* The dimension cap (detect.h) on a GIF's FRAMES, for every call site that
  * is about to hand a GIF to a decoder: p_buf is the whole file. FALSE with
  * a G_IO_ERROR_NOT_SUPPORTED whose message begins "GIF frame: " (p_err may
