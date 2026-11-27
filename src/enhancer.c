@@ -813,12 +813,41 @@ _append_presets(GeglNode *p_graph, GeglNode *p_prev, const GPtrArray *p_presets,
    return (p_prev);
 }
 
+/* The presets' output cut back to p_in's extent (3o4). A colour op leaves
+ * the extent alone, but an area op in a user preset grows it -- measured:
+ * gegl:box-blur radius=4 turns 64x48 into (-4,-4) 72x56, a drop shadow
+ * adds its offset -- and everything after the presets reads the size of
+ * what it is handed: the export wrote the padded image, the quarter turn
+ * and the straighten took the padded box for the image, and the user's
+ * crop, offset by the box's origin, came out shifted by the radius, while
+ * the controller, the logical size and the crop overlay all work from the
+ * image's own size (transform_output_size). So the picture the presets
+ * make is the image's rectangle and nothing else. Only appended when the
+ * box really differs: a chain of colour presets is built exactly as
+ * before. Returns the new tail (p_prev itself when nothing grew). */
+static GeglNode *
+_append_extent_crop(GeglNode *p_graph, GeglNode *p_prev, GeglBuffer *p_in) {
+   const GeglRectangle *p_ext  = gegl_buffer_get_extent(p_in);
+   GeglRectangle        t_bbox = gegl_node_get_bounding_box(p_prev);
+   if (gegl_rectangle_equal(&t_bbox, p_ext)) {
+      return (p_prev);
+   }
+   GeglNode *p_crop = gegl_node_new_child(
+      p_graph, "operation", "gegl:crop", "x", (gdouble)p_ext->x, "y",
+      (gdouble)p_ext->y, "width", (gdouble)p_ext->width, "height",
+      (gdouble)p_ext->height, NULL);
+   gegl_node_link(p_prev, p_crop);
+   return (p_crop);
+}
+
 /* Run p_in through the presets enabled in u_mask (bit i: row i, in row
  * order) and then the transform p_xf (nullable), and return the sink buffer.
- * gegl:buffer-sink allocates the output itself: handing it a pre-created
- * buffer leaked one GeglBuffer per apply (the sink replaced the pointer).
- * d_px_scale is how p_in compares with the full-resolution image: the
- * presets' pixel lengths are scaled by it (1: the image itself -- the
+ * The presets' result is cut back to p_in's extent before the transform
+ * (_append_extent_crop), so the transform always works on an image of
+ * p_in's size. gegl:buffer-sink allocates the output itself: handing it a
+ * pre-created buffer leaked one GeglBuffer per apply (the sink replaced the
+ * pointer). d_px_scale is how p_in compares with the full-resolution image:
+ * the presets' pixel lengths are scaled by it (1: the image itself -- the
  * export, and every chain before 8l2). p_xf must already be in p_in's
  * pixels (transform_scale). */
 GeglBuffer *
@@ -834,6 +863,9 @@ enhancer_priv_run_chain(GeglBuffer *p_in, const GPtrArray *p_presets,
    if (p_prev == NULL) {
       g_object_unref(p_graph);
       return (NULL);
+   }
+   if (b_any) {
+      p_prev = _append_extent_crop(p_graph, p_prev, p_in);
    }
    if (p_xf != NULL && !transform_is_identity(p_xf)) {
       p_prev = _append_transform(p_graph, p_prev, p_xf);

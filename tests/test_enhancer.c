@@ -979,6 +979,87 @@ test_straighten_autocrop_is_opaque(void) {
    enhancer_delete(p_e);
 }
 
+/* The RGBA8 pixels of p_rect in p_buf, row-major, caller frees. */
+static guint8 *
+_rect_pixels(GeglBuffer *p_buf, const GeglRectangle *p_rect) {
+   guint8 *px = g_malloc((gsize)p_rect->width * p_rect->height * 4);
+   gegl_buffer_get(p_buf, p_rect, 1.0, babl_format("R'G'B'A u8"), px,
+                   p_rect->width * 4, GEGL_ABYSS_NONE);
+   return (px);
+}
+
+/* The preset list with one user preset "U" running c_graph as row 8 (bit
+ * GGAZE_ENHANCE_BIT(8)); the caller unrefs it. */
+static GPtrArray *
+_list_with_user_graph(const char *c_graph) {
+   Enhancer  *p_e     = enhancer_new();
+   GPtrArray *p_pairs = settings_pair_array_new();
+   g_ptr_array_add(p_pairs, settings_pair_new("U", c_graph));
+   enhancer_set_user_presets(p_e, p_pairs);
+   GPtrArray *p_all = g_ptr_array_ref((GPtrArray *)enhancer_get_presets(p_e));
+   g_ptr_array_unref(p_pairs);
+   enhancer_delete(p_e);
+   return (p_all);
+}
+
+/* 3o4: a preset whose op grows its output (gegl:box-blur pads the extent by
+ * its radius, a drop shadow by its offset) still renders the IMAGE: the
+ * chain's output is the input's extent, so the export is the original's
+ * size, a quarter turn gives exactly transform_output_size, and a crop
+ * picks the pixels the crop tool laid its rectangle on -- the top-left
+ * quadrant of the uncropped render, not one shifted by the radius. Before,
+ * a radius 4 blur on 64x48 came out as (-4,-4) 72x56. */
+static void
+test_extent_growing_preset(void) {
+   if (!gegl_has_operation("gegl:box-blur")) {
+      g_test_skip("gegl:box-blur is not installed");
+      return;
+   }
+   GPtrArray  *p_all = _list_with_user_graph("gegl:box-blur radius=4");
+   GeglBuffer *p_in  = _opaque_halves(64, 48);
+   GError     *p_err = NULL;
+   GeglBuffer *p_full =
+      enhancer_apply_chain(p_in, p_all, GGAZE_ENHANCE_BIT(8), NULL, &p_err);
+   g_assert_no_error(p_err);
+   const GeglRectangle *p_x = gegl_buffer_get_extent(p_full);
+   g_assert_cmpint(p_x->x, ==, 0);
+   g_assert_cmpint(p_x->y, ==, 0);
+   g_assert_cmpint(p_x->width, ==, 64);
+   g_assert_cmpint(p_x->height, ==, 48);
+   /* The blur did run: the colour boundary at x = 32 is no longer hard. */
+   GeglRectangle t_mid = {31, 24, 1, 1};
+   guint8       *p_mid = _rect_pixels(p_full, &t_mid);
+   g_assert_cmpint(p_mid[2], >, 0);
+   g_free(p_mid);
+   Transform t;
+   transform_init(&t);
+   t.b_crop = TRUE;
+   t.t_crop = (CropRect){0, 0, 32, 24};
+   GeglBuffer *p_crop =
+      enhancer_apply_chain(p_in, p_all, GGAZE_ENHANCE_BIT(8), &t, &p_err);
+   g_assert_no_error(p_err);
+   g_assert_cmpint(gegl_buffer_get_width(p_crop), ==, 32);
+   g_assert_cmpint(gegl_buffer_get_height(p_crop), ==, 24);
+   GeglRectangle t_quad = {0, 0, 32, 24};
+   guint8       *p_want = _rect_pixels(p_full, &t_quad);
+   guint8       *p_got  = _rect_pixels(p_crop, gegl_buffer_get_extent(p_crop));
+   g_assert_cmpmem(p_got, 32 * 24 * 4, p_want, 32 * 24 * 4);
+   g_free(p_want);
+   g_free(p_got);
+   g_object_unref(p_crop);
+   t.b_crop    = FALSE;
+   t.i_quarter = 1;
+   GeglBuffer *p_turn =
+      enhancer_apply_chain(p_in, p_all, GGAZE_ENHANCE_BIT(8), &t, &p_err);
+   g_assert_no_error(p_err);
+   g_assert_cmpint(gegl_buffer_get_width(p_turn), ==, 48);
+   g_assert_cmpint(gegl_buffer_get_height(p_turn), ==, 64);
+   g_object_unref(p_turn);
+   g_object_unref(p_full);
+   g_object_unref(p_in);
+   g_ptr_array_unref(p_all);
+}
+
 /* The RGBA8 pixels of a GdkTexture, row-major, caller frees. */
 static guint8 *
 _texture_pixels(GdkTexture *p_tex) {
@@ -1965,6 +2046,8 @@ main(int argc, char **argv) {
    g_test_add_func("/enhancer/transform_export", test_transform_export);
    g_test_add_func("/enhancer/straighten_autocrop_is_opaque",
                    test_straighten_autocrop_is_opaque);
+   g_test_add_func("/enhancer/extent_growing_preset",
+                   test_extent_growing_preset);
    g_test_add_func("/enhancer/export_matches_preview",
                    test_export_matches_preview);
    g_test_add_func("/enhancer/transform_crop_on_oriented_jpeg",

@@ -417,6 +417,14 @@ straighten angle in 0.5° steps within ±45°, the auto-crop flag, and a
 which the enhancer appends to the chain after the colour presets in decision
 #35's order — the same chain for the async preview and the `s` export:
 
+- **The presets never change the image's size (3o4).** A colour op keeps
+  its input's extent, but an area op in a user preset grows it
+  (`gegl:box-blur radius=4` turns 64×48 into (−4,−4) 72×56; a drop shadow
+  adds its offset). The chain therefore cuts the presets' output back to
+  the source's extent (`_append_extent_crop`, only when it differs) before
+  the transform: otherwise the export was the padded image, a quarter turn
+  disagreed with `transform_output_size`, and a crop came out shifted by
+  the radius.
 - **`[` / `]` — rotate 90°**: `gegl:rotate` with origin (0, 0) and the
   *nearest* sampler, which makes a quarter turn an exact pixel permutation
   (`gegl:rotate-on-center` about a non-integer centre would resample). One-
