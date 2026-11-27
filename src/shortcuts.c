@@ -981,6 +981,21 @@ _help_groups(void) {
    return (p_groups);
 }
 
+/* Row u_i's key as text: the UI's label ("Shift+g") for the man page, or
+ * GTK's accelerator name ("<Shift>g") for the shortcuts window. Caller
+ * frees. (A function of its own also keeps a multi-line conditional out
+ * of an aligned declaration run, which clang-format 18 and 22 lay out
+ * differently.) */
+static char *
+_row_key_text(gsize u_i, gboolean b_labels) {
+   if (b_labels) {
+      return (
+         shortcuts_key_label(SHORTCUTS[u_i].u_keyval, SHORTCUTS[u_i].e_mods));
+   }
+   return (
+      gtk_accelerator_name(SHORTCUTS[u_i].u_keyval, SHORTCUTS[u_i].e_mods));
+}
+
 /* Collect merged help rows for one group, preserving first-appearance order
  * and merging same-title entries (h+Left, 1..8, plus+equal, ...) into one row.
  */
@@ -995,11 +1010,8 @@ _help_rows_for_group(const char *c_group, gboolean b_labels) {
          continue;
       }
       /* One-keystroke rows are merged by title (h Left, 1..8, ...). */
-      char *c_accel  = b_labels ? shortcuts_key_label(SHORTCUTS[u_i].u_keyval,
-                                                      SHORTCUTS[u_i].e_mods)
-                                : gtk_accelerator_name(SHORTCUTS[u_i].u_keyval,
-                                                       SHORTCUTS[u_i].e_mods);
-      HelpRow *p_row = NULL;
+      char    *c_accel = _row_key_text(u_i, b_labels);
+      HelpRow *p_row   = NULL;
       for (guint u_j = 0; u_j < p_rows->len; u_j++) {
          HelpRow *p_existing = (HelpRow *)g_ptr_array_index(p_rows, u_j);
          if (g_strcmp0(p_existing->c_title, SHORTCUTS[u_i].c_title) == 0) {
