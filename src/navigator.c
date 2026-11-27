@@ -971,7 +971,10 @@ navigator_set_removal_pending(Navigator *p_nav, GFile *p_file,
 gboolean
 navigator_set_current(Navigator *p_nav, guint u_index) {
    g_return_val_if_fail(GGAZE_IS_NAVIGATOR(p_nav), FALSE);
-   if (u_index >= p_nav->p_files->len) {
+   /* Never a removed entry: its file is gone, and current is what every
+    * per-image action acts on (the grid's highlight could land on a
+    * placeholder and ask for it). */
+   if (!_is_live_index(p_nav, u_index)) {
       return (FALSE);
    }
    if (p_nav->i_current == (gint)u_index) {
@@ -986,8 +989,8 @@ gboolean
 navigator_set_current_file(Navigator *p_nav, GFile *p_file) {
    g_return_val_if_fail(GGAZE_IS_NAVIGATOR(p_nav), FALSE);
    gint i = _find_index_by_file(p_nav, p_file);
-   if (i < 0) {
-      return (FALSE);
+   if (i < 0 || !_is_live_index(p_nav, (guint)i)) {
+      return (FALSE); /* not listed, or a removed entry (see above) */
    }
    if (p_nav->i_current == i) {
       return (FALSE);
@@ -1160,6 +1163,9 @@ void
 navigator_toggle_mark(Navigator *p_nav, GFile *p_file) {
    g_return_if_fail(GGAZE_IS_NAVIGATOR(p_nav));
    g_return_if_fail(G_IS_FILE(p_file));
+   if (g_hash_table_contains(p_nav->p_removed, p_file)) {
+      return; /* a placeholder: nothing an action could act on */
+   }
    if (g_hash_table_contains(p_nav->p_marks, p_file)) {
       g_hash_table_remove(p_nav->p_marks, p_file);
       /* If the unmarked file was the range anchor, drop it: a subsequent `V`

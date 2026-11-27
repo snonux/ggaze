@@ -654,11 +654,18 @@ _select_current(GgazeGrid *p_grid) {
    GtkWidget *p_child =
       _find_cell(p_grid, navigator_get_current(p_grid->p_nav));
    if (p_child == NULL) {
-      /* No image to rest on (a folder of sub-folders only): the first
-       * folder cell takes the highlight, so the keys have a cursor. */
+      /* No image to rest on (a folder of sub-folders only, or every image
+       * removed): the highlight stays on the folder cell it is on, else
+       * the first folder cell takes it, so the keys have a cursor. It
+       * never stays on a removed image's placeholder: Enter there opened
+       * the large view on a file that is gone. */
+      GtkWidget *p_sel   = _selected_cell(p_grid);
       GtkWidget *p_first = gtk_widget_get_first_child(p_grid->p_flow);
-      if (p_first == NULL || _cell_folder(p_first) == NULL ||
-          _selected_cell(p_grid) != NULL) {
+      if (p_sel != NULL && _cell_folder(p_sel) != NULL) {
+         return;
+      }
+      if (p_first == NULL || _cell_folder(p_first) == NULL) {
+         gtk_flow_box_unselect_all(GTK_FLOW_BOX(p_grid->p_flow));
          return;
       }
       p_child = p_first;
@@ -1476,8 +1483,13 @@ ggaze_grid_step_folder(GgazeGrid *p_grid, int i_dir) {
    if (p_sel == NULL) {
       return (FALSE);
    }
-   GtkWidget *p_to = (i_dir < 0) ? gtk_widget_get_prev_sibling(p_sel)
-                                 : gtk_widget_get_next_sibling(p_sel);
+   /* The next cell that is not a removed image's placeholder: the
+    * highlight on one made a file that is gone navigator.current. */
+   GtkWidget *p_to = p_sel;
+   do {
+      p_to = (i_dir < 0) ? gtk_widget_get_prev_sibling(p_to)
+                         : gtk_widget_get_next_sibling(p_to);
+   } while (p_to != NULL && _cell_is_removed(p_grid, p_to));
    if (_cell_folder(p_sel) == NULL &&
        (p_to == NULL || _cell_folder(p_to) == NULL)) {
       return (FALSE); /* image to image: the owner's prev/next */

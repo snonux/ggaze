@@ -473,6 +473,71 @@ assert_current(Navigator *p_nav, const char *c_expected) {
    g_free(c_name);
 }
 
+/* on4: stepping off a folder cell with Left / Right must not land the
+ * highlight on a removed image's placeholder -- that made the removed file
+ * navigator.current -- and with every image removed the highlight belongs
+ * on a folder cell, not on the last placeholder. */
+static void
+test_grid_step_skips_placeholders(void) {
+   char *c_root = g_dir_make_tmp("ggaze-gridstep-XXXXXX", NULL);
+   g_assert_nonnull(c_root);
+   char *c_sub = g_build_filename(c_root, "sub", NULL);
+   g_assert_cmpint(g_mkdir(c_sub, 0700), ==, 0);
+   copy_fixture_as(c_root, "plain.jpg", "a.jpg");
+   copy_fixture_as(c_root, "plain.jpg", "b.jpg");
+   GFile     *p_root  = g_file_new_for_path(c_root);
+   GFile     *p_sub   = g_file_new_for_path(c_sub);
+   GFile     *p_a     = g_file_get_child(p_root, "a.jpg");
+   GFile     *p_b     = g_file_get_child(p_root, "b.jpg");
+   Navigator *p_nav   = navigator_new(p_root, GGAZE_SORT_NAME, FALSE, FALSE);
+   Thumbnail *p_thumb = thumbnail_new();
+   GgazeGrid *p_grid  = GGAZE_GRID(ggaze_grid_new(p_nav, p_thumb, 128, FALSE));
+   GtkWindow *p_win   = GTK_WINDOW(gtk_window_new());
+   gtk_window_set_child(p_win, GTK_WIDGET(p_grid));
+   gtk_window_set_default_size(p_win, 700, 400);
+   gtk_window_present(p_win);
+   drain_main(300);
+
+   g_assert_true(navigator_set_current_file(p_nav, p_b));
+   navigator_mark_removed(p_nav, p_a);
+   drain_main(100);
+   g_assert_true(ggaze_grid_select_folder(p_grid, p_sub));
+   g_assert_true(ggaze_grid_step_folder(p_grid, 1));
+   drain_main(100);
+   GFile *p_sel = ggaze_grid_get_selected_file(p_grid);
+   g_assert_nonnull(p_sel);
+   g_assert_true(g_file_equal(p_sel, p_b)); /* over a's placeholder */
+   assert_current(p_nav, "b.jpg");
+   g_assert_false(navigator_is_removed(p_nav, navigator_get_current(p_nav)));
+
+   /* Every image gone (the file-ops layer leaves a removed cursor like
+    * this): the highlight goes to the folder cell. */
+   navigator_mark_removed(p_nav, p_b);
+   navigator_next(p_nav);
+   drain_main(100);
+   g_assert_null(navigator_get_current(p_nav));
+   g_assert_null(ggaze_grid_get_selected_file(p_grid));
+   GFile *p_folder = ggaze_grid_get_selected_folder(p_grid);
+   g_assert_nonnull(p_folder);
+   g_assert_true(g_file_equal(p_folder, p_sub));
+   /* ... and stepping right from it finds no image to rest on. */
+   g_assert_true(ggaze_grid_step_folder(p_grid, 1));
+   g_assert_null(ggaze_grid_get_selected_file(p_grid));
+
+   ggaze_grid_detach(p_grid);
+   gtk_window_destroy(p_win);
+   thumbnail_delete(p_thumb);
+   navigator_delete(p_nav);
+   g_object_unref(p_a);
+   g_object_unref(p_b);
+   g_object_unref(p_sub);
+   g_object_unref(p_root);
+   drain_main(300);
+   g_assert_cmpint(g_rmdir(c_sub), ==, 0);
+   g_free(c_sub);
+   cleanup_temp_dir(c_root);
+}
+
 /* Page Down / Page Up move the cursor by the complete rows the viewport
  * shows (a full screenful of pictures),
  * stopping at the last / first row; Shift + a cursor key marks from where
@@ -810,6 +875,8 @@ main(int i_argc, char **c_argv) {
    g_test_add_func("/grid/rows_keep_their_height",
                    test_grid_rows_keep_their_height);
    g_test_add_func("/grid/browse_sub_folders", test_browse_sub_folders);
+   g_test_add_func("/grid/step_skips_placeholders",
+                   test_grid_step_skips_placeholders);
    g_test_add_func("/grid/page_and_shift_select",
                    test_grid_page_and_shift_select);
    g_test_add_func("/grid/loads_one_page_ahead",

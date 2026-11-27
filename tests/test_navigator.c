@@ -762,6 +762,43 @@ test_nav_skips_removed(void) {
    cleanup_temp_dir(c_dir);
 }
 
+/* on4: a removed entry (a grey placeholder) can be neither the cursor nor
+ * marked, whoever asks: the grid could put its highlight on one and so
+ * make it current, and `v` then marked a file no action can act on. */
+static void
+test_removed_is_never_current_or_marked(void) {
+   char *c_dir = make_temp_dir();
+   write_file(c_dir, "a.jpg", "x", 1);
+   write_file(c_dir, "b.jpg", "x", 1);
+   write_file(c_dir, "c.jpg", "x", 1);
+   GFile *p_a = file_ref(c_dir, "a.jpg");
+   GFile *p_b = file_ref(c_dir, "b.jpg");
+
+   GFile     *p_dirf = g_file_new_for_path(c_dir);
+   Navigator *p_nav  = navigator_new(p_dirf, GGAZE_SORT_NAME, TRUE, TRUE);
+   navigator_mark_removed(p_nav, p_b); /* current stays a (index 0) */
+
+   g_assert_false(navigator_set_current_file(p_nav, p_b));
+   assert_name(navigator_get_current(p_nav), "a.jpg");
+   g_assert_false(navigator_set_current(p_nav, 1));
+   assert_name(navigator_get_current(p_nav), "a.jpg");
+   navigator_toggle_mark(p_nav, p_b);
+   g_assert_false(navigator_is_marked(p_nav, p_b));
+   g_assert_cmpuint(navigator_get_mark_count(p_nav), ==, 0);
+
+   /* A live entry is unaffected. */
+   navigator_toggle_mark(p_nav, p_a);
+   g_assert_true(navigator_is_marked(p_nav, p_a));
+   g_assert_true(navigator_set_current(p_nav, 2));
+   assert_name(navigator_get_current(p_nav), "c.jpg");
+
+   navigator_delete(p_nav);
+   g_object_unref(p_a);
+   g_object_unref(p_b);
+   g_object_unref(p_dirf);
+   cleanup_temp_dir(c_dir);
+}
+
 /* Wrap skips removed entries: with a, c live and b removed, next from c wraps
  * to a (not b), and prev from a wraps to c (not b). */
 static void
@@ -1136,6 +1173,8 @@ test_sort_name_natural(void) {
 static void
 add_removed_tests(void) {
    g_test_add_func("/navigator/nav_skips_removed", test_nav_skips_removed);
+   g_test_add_func("/navigator/removed_is_never_current_or_marked",
+                   test_removed_is_never_current_or_marked);
    g_test_add_func("/navigator/nav_wrap_skips_removed",
                    test_nav_wrap_skips_removed);
    g_test_add_func("/navigator/nav_nowrap_stops_at_edge",
