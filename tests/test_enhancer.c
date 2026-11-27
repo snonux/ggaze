@@ -182,7 +182,10 @@ test_export_write_failure(gconstpointer p_data) {
       return;
    }
    if (g_test_subprocess()) {
-      GeglBuffer   *p_buf = _noise_buffer(800, 600);
+      /* "wide.png" is past the loader's 32768-pixel side cap: the PNG
+       * check's other branch (the IEND tail, see _png_whole). */
+      gboolean    b_wide = g_str_has_prefix(c_name, "wide");
+      GeglBuffer *p_buf = _noise_buffer(b_wide ? 32800 : 800, b_wide ? 8 : 600);
       struct rlimit t_lim = {16384, 16384};
       signal(SIGXFSZ, SIG_IGN); /* EFBIG from write(), not a signal */
       g_assert_cmpint(setrlimit(RLIMIT_FSIZE, &t_lim), ==, 0);
@@ -212,22 +215,27 @@ test_export_jpeg_too_wide(void) {
 
 /* /enhancer/export_noise_succeeds: the control for the two above -- the
  * same noise, no limit, every format: TRUE, one file over the limit's
- * size (so the failures are the limit's doing, not the buffer's). */
+ * size (so the failures are the limit's doing, not the buffer's). The
+ * fourth is a PNG wider than the LOADER's side cap (32768), which a
+ * straighten without auto-crop can produce: intact_png refuses to walk it
+ * for its size, and the export must not read that as a failed write. */
 static void
 test_export_noise_succeeds(void) {
-   static const char *const NAMES[] = {"n.png", "n.jpg", "n.webp"};
+   static const char *const NAMES[] = {"n.png", "n.jpg", "n.webp", "wide.png"};
    Enhancer                *p_e     = enhancer_new();
    GeglBuffer              *p_buf   = _noise_buffer(800, 600);
+   GeglBuffer              *p_wide  = _noise_buffer(32800, 8);
    char                    *c_tmp   = g_dir_make_tmp("ggaze-wok-XXXXXX", NULL);
    for (gsize u = 0; u < G_N_ELEMENTS(NAMES); u++) {
       if (u == 2 && !gegl_has_operation("gegl:webp-save")) {
          g_test_message("gegl:webp-save unavailable; skipping webp");
          continue;
       }
-      char   *c_path = g_build_filename(c_tmp, NAMES[u], NULL);
-      GFile  *p_out  = g_file_new_for_path(c_path);
-      GError *p_err  = NULL;
-      g_assert_true(enhancer_export_chain(p_buf, enhancer_get_presets(p_e),
+      GeglBuffer *p_this = u == 3 ? p_wide : p_buf;
+      char       *c_path = g_build_filename(c_tmp, NAMES[u], NULL);
+      GFile      *p_out  = g_file_new_for_path(c_path);
+      GError     *p_err  = NULL;
+      g_assert_true(enhancer_export_chain(p_this, enhancer_get_presets(p_e),
                                           GGAZE_ENHANCE_BIT(1), NULL, p_out,
                                           &p_err));
       g_assert_no_error(p_err);
@@ -241,6 +249,7 @@ test_export_noise_succeeds(void) {
    }
    g_assert_cmpint(g_rmdir(c_tmp), ==, 0);
    g_free(c_tmp);
+   g_object_unref(p_wide);
    g_object_unref(p_buf);
    enhancer_delete(p_e);
 }
@@ -1930,6 +1939,8 @@ main(int argc, char **argv) {
    g_test_add_func("/enhancer/builtin_presets", test_builtin_presets);
    g_test_add_func("/enhancer/export", test_export);
    g_test_add_data_func("/enhancer/export_write_failure/png", "cut.png",
+                        test_export_write_failure);
+   g_test_add_data_func("/enhancer/export_write_failure/wide_png", "wide.png",
                         test_export_write_failure);
    g_test_add_data_func("/enhancer/export_write_failure/webp", "cut.webp",
                         test_export_write_failure);

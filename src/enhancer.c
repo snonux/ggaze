@@ -1234,20 +1234,39 @@ _read_edge(const char *c_path, gboolean b_tail, guint8 *p_out, gsize u_n,
    GFileInputStream *p_in   = g_file_read(p_file, NULL, NULL);
    GSeekable        *p_seek = (GSeekable *)p_in;
    gsize             u_got  = 0;
-   gboolean          b_ok =
-      p_in != NULL && g_seekable_seek(p_seek, 0, G_SEEK_END, NULL, NULL);
-   if (b_ok) {
-      *pu_size     = (guint64)g_seekable_tell(p_seek);
-      goffset i_at = b_tail ? (goffset)(*pu_size - u_n) : 0;
-      b_ok = *pu_size >= u_n &&
-             g_seekable_seek(p_seek, i_at, G_SEEK_SET, NULL, NULL) &&
-             g_input_stream_read_all(G_INPUT_STREAM(p_in), p_out, u_n, &u_got,
-                                     NULL, NULL) &&
-             u_got == u_n;
-   }
-   g_clear_object(&p_in);
+   gboolean          b_ok   = FALSE;
    g_object_unref(p_file);
+   if (p_in == NULL) {
+      return (FALSE);
+   }
+   if (g_seekable_seek(p_seek, 0, G_SEEK_END, NULL, NULL)) {
+      *pu_size = (guint64)g_seekable_tell(p_seek);
+      b_ok     = *pu_size >= u_n;
+   }
+   if (b_ok) {
+      goffset i_at = b_tail ? (goffset)(*pu_size - u_n) : 0;
+      b_ok         = g_seekable_seek(p_seek, i_at, G_SEEK_SET, NULL, NULL);
+   }
+   if (b_ok) {
+      g_input_stream_read_all(G_INPUT_STREAM(p_in), p_out, u_n, &u_got, NULL,
+                              NULL);
+      b_ok = u_got == u_n;
+   }
+   g_object_unref(p_in);
    return (b_ok);
+}
+
+/* A PNG's last chunk: IEND, empty, with its CRC. */
+static const guint8 PNG_IEND[12] = {0,   0,   0,    0,    'I',  'E',
+                                    'N', 'D', 0xae, 0x42, 0x60, 0x82};
+
+/* TRUE iff c_tmp ends with the IEND chunk. */
+static gboolean
+_png_ends(const char *c_tmp) {
+   guint8  c_end[sizeof(PNG_IEND)];
+   guint64 u_size = 0;
+   return (_read_edge(c_tmp, TRUE, c_end, sizeof(c_end), &u_size) &&
+           memcmp(c_end, PNG_IEND, sizeof(PNG_IEND)) == 0);
 }
 
 /* TRUE iff the PNG at c_tmp is whole: intact_png's walk -- every chunk
@@ -1258,20 +1277,14 @@ _read_edge(const char *c_path, gboolean b_tail, guint8 *p_out, gsize u_n,
  * a saver that only ever appends writes last. */
 static gboolean
 _png_whole(const char *c_tmp, GError **p_err) {
-   static const guint8 IEND[12] = {0,   0,   0,    0,    'I',  'E',
-                                   'N', 'D', 0xae, 0x42, 0x60, 0x82};
-   GFile              *p_tmp    = g_file_new_for_path(c_tmp);
-   GError             *p_why    = NULL;
-   gboolean            b_ok     = intact_png(p_tmp, NULL, NULL, &p_why);
+   GFile   *p_tmp = g_file_new_for_path(c_tmp);
+   GError  *p_why = NULL;
+   gboolean b_ok  = intact_png(p_tmp, NULL, NULL, &p_why);
    g_object_unref(p_tmp);
-   if (!b_ok && g_error_matches(p_why, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED)) {
-      guint8  c_end[sizeof(IEND)];
-      guint64 u_size = 0;
-      b_ok           = _read_edge(c_tmp, TRUE, c_end, sizeof(c_end), &u_size) &&
-                       memcmp(c_end, IEND, sizeof(IEND)) == 0;
-      if (b_ok) {
-         g_clear_error(&p_why);
-      }
+   if (!b_ok && g_error_matches(p_why, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED) &&
+       _png_ends(c_tmp)) {
+      g_clear_error(&p_why);
+      b_ok = TRUE;
    }
    if (!b_ok) {
       g_propagate_error(p_err, p_why);
@@ -1309,14 +1322,18 @@ _webp_whole(const char *c_tmp, GError **p_err) {
 static gboolean
 _can_append(const char *c_tmp, GError **p_err) {
    GFile             *p_tmp = g_file_new_for_path(c_tmp);
-   GFileOutputStream *p_os =
-      g_file_append_to(p_tmp, G_FILE_CREATE_NONE, NULL, p_err);
-   GOutputStream *p_out = (GOutputStream *)p_os;
-   gboolean b_ok = p_os != NULL &&
-                   g_output_stream_write_all(p_out, "", 1, NULL, NULL, p_err) &&
-                   g_output_stream_close(p_out, NULL, p_err);
-   g_clear_object(&p_os);
+   GFileOutputStream *p_os  = NULL;
+   gboolean           b_ok  = FALSE;
+   p_os = g_file_append_to(p_tmp, G_FILE_CREATE_NONE, NULL, p_err);
    g_object_unref(p_tmp);
+   if (p_os == NULL) {
+      return (FALSE);
+   }
+   if (g_output_stream_write_all(G_OUTPUT_STREAM(p_os), "", 1, NULL, NULL,
+                                 p_err)) {
+      b_ok = g_output_stream_close(G_OUTPUT_STREAM(p_os), NULL, p_err);
+   }
+   g_object_unref(p_os);
    return (b_ok);
 }
 
