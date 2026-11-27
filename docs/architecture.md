@@ -105,7 +105,8 @@ together.
   is what keeps a JXL out of gdk-pixbuf in a libjxl build too), and the
   thumbnail cache read reads its entry once, bounded at
   `GGAZE_THUMB_ENTRY_MAX_BYTES`, gates those bytes and decodes a PNG entry
-  only (through a `GdkPixbufLoader`, never by path) -- so wherever the
+  only, and only one whose header declares no more than its bucket's size
+  (through a `GdkPixbufLoader`, never by path) -- so wherever the
   gated bytes are the decoded bytes the guarantee is exact, and only the
   two gdk-pixbuf decodes that open the file once more (the fit-to-size
   thumbnail decode, the header-only size peek) remain best-effort against

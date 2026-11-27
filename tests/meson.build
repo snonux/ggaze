@@ -93,13 +93,17 @@ gsettings_env.set('GSETTINGS_SCHEMA_DIR', ggaze_gschema_dir)
 # icc_build.c (ICC profiles built from (signature, data) tags, gen.py's
 # _icc_from_tags in C) is how test_icc and test_enhancer_icc build the
 # exact profile a case needs -- 'para' curves of any type, 'curv' tables of
-# any length -- instead of patching a fixture's (xb2 review 4).
+# any length -- instead of patching a fixture's (xb2 review 4);
+# png_build.c (a valid 1-bit PNG of any declared size in a few KB, with
+# tEXt chunks) is how test_thumbnail plants a cache entry that carries a
+# real entry's Thumb::* keys and declares more than its bucket (cp4).
 test_helpers_inc = include_directories('helpers')
 test_helpers_lib = static_library(
    'ggaze_test_helpers',
    ['helpers/gtk_helpers.c', 'helpers/mem_file.c', 'helpers/open_counter.c',
     'helpers/temp_dir.c', 'helpers/wait_until.c', 'helpers/file_stamp.c',
-    'helpers/pixbuf_modules.c', 'helpers/icc_build.c', ggaze_conf_h],
+    'helpers/pixbuf_modules.c', 'helpers/icc_build.c', 'helpers/png_build.c',
+    ggaze_conf_h],
    include_directories : [inc, src_inc, test_helpers_inc],
    dependencies : ggaze_deps,
    install : false,

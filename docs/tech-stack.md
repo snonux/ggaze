@@ -222,7 +222,15 @@ one byte more is regenerated: `test_oversize_entry_regenerated`) -- runs
 `loader_sniff_bytes()` on that buffer, and decodes it through a
 `GdkPixbufLoader` (`pixbuf_util_decode_bytes()`, the same routine the
 pixbuf backend uses) only when the sniff says PNG -- a TMS entry is a PNG
-by spec, so anything else is junk to regenerate, not to decode. gdk-pixbuf
+by spec, so anything else is junk to regenerate, not to decode -- and the
+PNG's header (`detect_header_dims()`) declares no more pixels a side than
+the bucket the entry sits in (128, 256 or 512). The byte cap does not
+bound that: a 12 KB entry declaring 10001x10001 used to be decoded in full
+(425 MB peak RSS per pool worker) before the loader's 100-megapixel cap
+refused it, and one just under that cap with the right `Thumb::*` keys
+was shown at its full size
+(`test_entry_over_bucket_regenerated`,
+`test_huge_declared_entry_not_decoded`). gdk-pixbuf
 never gets the entry's path, so there is no second open for a foreign
 writer to race and no gdk-pixbuf sniff to disagree with ours; the
 `Thumb::MTime`/`Thumb::URI` tEXt options come back through the loader

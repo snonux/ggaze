@@ -36,7 +36,12 @@ typedef struct Thumbnail Thumbnail;
  * 1 MiB uncompressed) -- room for a foreign writer's uncompressed or
  * metadata-heavy PNG, none for a decoy. Public so the test can pin it
  * (an entry padded to exactly the cap is still served; one byte more is
- * regenerated). */
+ * regenerated).
+ *
+ * The byte bound says nothing about pixels -- a PNG of 12 KB can declare
+ * 10001x10001 -- so an entry's declared size is bounded as well, by the
+ * bucket it sits in (128, 256 or 512 px a side, as the TMS has it): one
+ * that declares more is regenerated without being decoded (task cp4). */
 #define GGAZE_THUMB_ENTRY_MAX_BYTES (16u * 1024u * 1024u)
 
 /* Upper bound on the decode pool's worker threads (the pool takes ~half
