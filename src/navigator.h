@@ -109,6 +109,11 @@ void      navigator_set_hide_raw(Navigator *p_nav, gboolean b_hide_raw);
  * navigator, so window.c can tell "hidden RAW sidecar" from "not an image"
  * without owning a copy of the extension table. */
 gboolean navigator_is_raw_name(const char *c_name);
+/* The basename of the RAW file the listing hides behind the JPEG p_file
+ * (the hide-raw preference; borrowed, valid until the next relist), or
+ * NULL: p_file has no RAW twin, or RAW files are listed. For telling the
+ * user that an action on the JPEG leaves its twin where it is. */
+const char *navigator_get_hidden_raw_twin(Navigator *p_nav, GFile *p_file);
 
 /* --- marks (path-based; survive re-sort; cleared on remove) ------------- */
 gboolean navigator_is_marked(Navigator *p_nav, GFile *p_file);

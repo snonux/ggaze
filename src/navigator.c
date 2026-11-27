@@ -45,11 +45,13 @@ struct _Navigator {
    GgazeSort   e_sort;
    gboolean    b_wrap;
    gboolean    b_hide_raw;
-   GHashTable *p_marks;   /* GFile* (owned refs) -> presence */
-   GHashTable *p_removed; /* GFile* (owned refs): trashed/deleted, dimmed */
-   GHashTable *p_pending; /* GFile* (owned refs): being removed right now
-                           * (navigator_set_removal_pending) */
-   GFile *p_last_mark;    /* anchor for `V` range-mark (owned ref, NULL=none) */
+   GHashTable *p_marks;     /* GFile* (owned refs) -> presence */
+   GHashTable *p_removed;   /* GFile* (owned refs): trashed/deleted, dimmed */
+   GHashTable *p_pending;   /* GFile* (owned refs): being removed right now
+                             * (navigator_set_removal_pending) */
+   GHashTable *p_raw_twins; /* lower-case stem -> basename of the RAW the
+                             * listing hides behind that JPEG (both owned) */
+   GFile *p_last_mark; /* anchor for `V` range-mark (owned ref, NULL=none) */
    GFileMonitor *p_monitor;
    guint         u_debounce_ms;
    guint         u_debounce_id; /* 0 = none pending */
@@ -278,9 +280,12 @@ _enumerate_entries(Navigator *p_nav, GHashTable *p_jpeg_stems) {
    return (p_entries);
 }
 
-/* Drop RAW sidecars that have a JPEG twin (decision #33). */
+/* Drop RAW sidecars that have a JPEG twin (decision #33), noting each in
+ * p_twins (stem -> the RAW's basename): the file is still in the folder,
+ * and an action on its JPEG should be able to say so. */
 static void
-_drop_raw_sidecars(GPtrArray *p_entries, GHashTable *p_jpeg_stems) {
+_drop_raw_sidecars(GPtrArray *p_entries, GHashTable *p_jpeg_stems,
+                   GHashTable *p_twins) {
    for (gsize u_i = p_entries->len; u_i > 0; u_i--) {
       Entry *p_e = (Entry *)g_ptr_array_index(p_entries, u_i - 1);
       if (!_is_raw_ext(_ext_of(p_e->c_name))) {
@@ -288,9 +293,11 @@ _drop_raw_sidecars(GPtrArray *p_entries, GHashTable *p_jpeg_stems) {
       }
       char *c_stem = _stem_lower(p_e->c_name);
       if (g_hash_table_contains(p_jpeg_stems, c_stem)) {
+         g_hash_table_insert(p_twins, c_stem, g_strdup(p_e->c_name));
          g_ptr_array_remove_index(p_entries, u_i - 1);
+      } else {
+         g_free(c_stem);
       }
-      g_free(c_stem);
    }
 }
 
@@ -509,8 +516,10 @@ _relist(Navigator *p_nav) {
    GPtrArray *p_entries = _enumerate_entries(p_nav, p_jpeg_stems);
    if (p_entries == NULL) {
       p_entries = g_ptr_array_new_with_free_func(_entry_free);
-   } else if (p_nav->b_hide_raw) {
-      _drop_raw_sidecars(p_entries, p_jpeg_stems);
+   }
+   g_hash_table_remove_all(p_nav->p_raw_twins); /* of the old listing */
+   if (p_nav->b_hide_raw) {
+      _drop_raw_sidecars(p_entries, p_jpeg_stems, p_nav->p_raw_twins);
    }
    g_hash_table_unref(p_jpeg_stems);
    g_ptr_array_sort_with_data(p_entries, _compare_entries,
@@ -741,6 +750,7 @@ navigator_dispose(GObject *p_obj) {
    }
    g_clear_pointer(&p_nav->p_marks, g_hash_table_unref);
    g_clear_pointer(&p_nav->p_removed, g_hash_table_unref);
+   g_clear_pointer(&p_nav->p_raw_twins, g_hash_table_unref);
    g_clear_pointer(&p_nav->p_pending, g_hash_table_unref);
    g_clear_pointer(&p_nav->p_touched, g_hash_table_unref);
    g_clear_pointer(&p_nav->p_modified, g_hash_table_unref);
@@ -776,6 +786,8 @@ navigator_init(Navigator *p_nav) {
    p_nav->p_pending =
       g_hash_table_new_full((GHashFunc)g_file_hash, (GEqualFunc)g_file_equal,
                             (GDestroyNotify)g_object_unref, NULL);
+   p_nav->p_raw_twins =
+      g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
    p_nav->p_touched =
       g_hash_table_new_full((GHashFunc)g_file_hash, (GEqualFunc)g_file_equal,
                             (GDestroyNotify)g_object_unref, NULL);
@@ -1132,6 +1144,21 @@ void
 navigator_set_wrap(Navigator *p_nav, gboolean b_wrap) {
    g_return_if_fail(GGAZE_IS_NAVIGATOR(p_nav));
    p_nav->b_wrap = b_wrap;
+}
+
+const char *
+navigator_get_hidden_raw_twin(Navigator *p_nav, GFile *p_file) {
+   g_return_val_if_fail(GGAZE_IS_NAVIGATOR(p_nav), NULL);
+   g_return_val_if_fail(G_IS_FILE(p_file), NULL);
+   char       *c_name = g_file_get_basename(p_file);
+   const char *c_twin = NULL;
+   if (c_name != NULL && _is_jpeg_ext(_ext_of(c_name))) {
+      char *c_stem = _stem_lower(c_name);
+      c_twin = (const char *)g_hash_table_lookup(p_nav->p_raw_twins, c_stem);
+      g_free(c_stem);
+   }
+   g_free(c_name);
+   return (c_twin);
 }
 
 gboolean

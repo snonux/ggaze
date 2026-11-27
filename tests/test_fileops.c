@@ -310,6 +310,45 @@ test_rescan_before_apply_keeps_placeholder(void) {
    fx_teardown(&fx);
 }
 
+/* oo4: a RAW+JPEG shooter culls by the JPEGs, and ggaze hides the RAW
+ * twins: trashing, deleting or moving a JPEG left its RAW behind without a
+ * word, in a folder that then looked empty. The report says so. */
+static void
+test_reports_name_the_raw_twins_left_behind(void) {
+   Fx fx = {0};
+   fx_setup(&fx);
+   touch(fx.c_dir, "a.raf");
+   touch(fx.c_dir, "b.RAF");
+   navigator_rescan(fx.p_nav); /* both hidden behind their JPEGs */
+   g_assert_cmpuint(navigator_get_count(fx.p_nav), ==, 3);
+
+   trash_now(&fx, nav_file(&fx, 0));
+   g_assert_cmpstr(fx.c_last, ==,
+                   "Trashed a.jpg — u to undo · RAW twin a.raf kept (hidden "
+                   "by Preferences)");
+   fileops_undo(fx.p_fo);
+
+   navigator_toggle_mark(fx.p_nav, nav_file(&fx, 0));
+   navigator_toggle_mark(fx.p_nav, nav_file(&fx, 1));
+   GList *p_t = fileops_capture_targets(fx.p_fo);
+   g_assert_true(fileops_move(fx.p_fo, 0, p_t));
+   g_list_free_full(p_t, g_object_unref);
+   g_assert_cmpstr(fx.c_last, ==,
+                   "Moved 2 files to keep · 2 RAW twins kept (hidden by "
+                   "Preferences)");
+   g_assert_true(exists(fx.c_dir, "a.raf")); /* they did stay */
+   g_assert_true(exists(fx.c_dir, "b.RAF"));
+
+   /* No twin, no note. */
+   GFile *p_c = g_object_ref(nav_file(&fx, 2));
+   GList  t_c = {p_c, NULL, NULL};
+   fileops_delete_files_async(fx.p_fo, &t_c);
+   fileops_flush(fx.p_fo);
+   g_assert_cmpstr(fx.c_last, ==, "Deleted c.jpg permanently (no undo)");
+   g_object_unref(p_c);
+   fx_teardown(&fx);
+}
+
 /* The undo order is the KEY order. A `d` whose result had not been applied
  * yet when `m` ran was recorded as the newer action (its undo batch is
  * noted when the worker's first result is drained, the move's at once), so
@@ -1148,6 +1187,8 @@ main(int i_argc, char **c_argv) {
                    test_async_jobs_applied_by_the_drain_tick);
    g_test_add_func("/fileops/rescan_before_apply_keeps_placeholder",
                    test_rescan_before_apply_keeps_placeholder);
+   g_test_add_func("/fileops/reports_name_the_raw_twins_left_behind",
+                   test_reports_name_the_raw_twins_left_behind);
    g_test_add_func("/fileops/move_after_a_pending_trash_is_undone_first",
                    test_move_after_a_pending_trash_is_undone_first);
    g_test_add_func("/fileops/trash_report_says_when_the_current_image_stays",

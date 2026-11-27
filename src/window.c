@@ -558,6 +558,57 @@ _can_undo_file_op(GgazeWindow *p_win) {
            (p_win->p_mover != NULL && mover_can_undo(p_win->p_mover)));
 }
 
+/* Why the "Cannot read <folder>" page shows, as its description. That is
+ * Pango markup to AdwStatusPage and the error text carries the folder's
+ * path: a '&' or '<' in it made the page drop the whole description. With
+ * a folder to go back to, the way back is named (the page has no ".."
+ * cell). Caller frees. */
+static char *
+_unreadable_description(GgazeWindow *p_win) {
+   const char *c_error = navigator_get_error(p_win->p_nav);
+   char  *c_why  = g_markup_escape_text((c_error != NULL) ? c_error : "", -1);
+   GFile *p_up   = _browse_parent(p_win);
+   char  *c_desc = g_strdup_printf(
+      "%s%s", c_why, (p_up != NULL) ? "\nPress Backspace to go back" : "");
+   g_clear_object(&p_up);
+   g_free(c_why);
+   return (c_desc);
+}
+
+/* Fill the page that stands in for a folder with no image to show: it
+ * cannot be read, every listed image is a placeholder now, or it holds
+ * none. */
+static void
+_describe_empty_folder(GgazeWindow *p_win) {
+   char *c_folder = g_file_get_basename(navigator_get_dir(p_win->p_nav));
+   char *c_title  = NULL;
+   char *c_desc   = NULL;
+   if (!navigator_is_readable(p_win->p_nav)) {
+      c_title = g_strdup_printf("Cannot read %s", c_folder);
+      c_desc  = _unreadable_description(p_win);
+   } else if (navigator_get_count(p_win->p_nav) > 0) {
+      /* Trashed, deleted or moved. The page used to say "All N images
+       * trashed -- Press u to restore the last one" in each case, and
+       * after a permanent delete `u` answered "Nothing to undo". */
+      c_title = g_strdup_printf("No images left in %s", c_folder);
+      c_desc  = g_strdup(_can_undo_file_op(p_win)
+                            ? "Press u to undo the last trash or move, "
+                              "Ctrl+r to refresh, or o to open something else"
+                            : "Press Ctrl+r to refresh, or o to open "
+                              "something else");
+   } else {
+      c_title = g_strdup_printf("No images in %s", c_folder);
+      c_desc  = g_strdup("Press o to open an image, Shift+o a folder, "
+                         "or drop one here");
+   }
+   adw_status_page_set_title(ADW_STATUS_PAGE(p_win->p_status_page), c_title);
+   adw_status_page_set_description(ADW_STATUS_PAGE(p_win->p_status_page),
+                                   c_desc);
+   g_free(c_title);
+   g_free(c_desc);
+   g_free(c_folder);
+}
+
 /* Show the empty-state page when the folder has nothing live to show (no
  * images, all trashed, unreadable), else bring the grid back if the empty
  * page is up. The title keeps "<folder> · 0/N" through _update_header. */
@@ -566,8 +617,7 @@ _update_empty_state(GgazeWindow *p_win) {
    if (p_win->p_nav == NULL) {
       return;
    }
-   guint u_live = navigator_get_remaining(p_win->p_nav);
-   if (u_live > 0) {
+   if (navigator_get_remaining(p_win->p_nav) > 0) {
       if (_get_view(p_win) == GGAZE_VIEW_EMPTY) {
          _set_view(p_win, GGAZE_VIEW_GRID);
       }
@@ -582,46 +632,8 @@ _update_empty_state(GgazeWindow *p_win) {
       }
       return;
    }
-   char *c_folder = g_file_get_basename(navigator_get_dir(p_win->p_nav));
-   guint u_total  = navigator_get_count(p_win->p_nav);
-   char *c_title  = NULL;
-   char *c_desc   = NULL;
-   if (!navigator_is_readable(p_win->p_nav)) {
-      c_title = g_strdup_printf("Cannot read %s", c_folder);
-      /* The description is Pango markup to AdwStatusPage and the error
-       * text carries the folder's path: a '&' or '<' in it made the page
-       * drop the whole description. */
-      const char *c_error = navigator_get_error(p_win->p_nav);
-      char  *c_why = g_markup_escape_text((c_error != NULL) ? c_error : "", -1);
-      GFile *p_up  = _browse_parent(p_win);
-      c_desc       = g_strdup_printf(
-         "%s%s", c_why, (p_up != NULL) ? "\nPress Backspace to go back" : "");
-      g_clear_object(&p_up);
-      g_free(c_why);
-   } else if (u_total > 0) {
-      /* Every listed image is a placeholder now: trashed, deleted or
-       * moved. The page used to say "All N images trashed -- Press u to
-       * restore the last one" in each case, and after a permanent delete
-       * `u` answered "Nothing to undo". */
-      c_title = g_strdup_printf("No images left in %s", c_folder);
-      c_desc  = g_strdup(_can_undo_file_op(p_win)
-                            ? "Press u to undo the last trash or move, "
-                              "Ctrl+r to refresh, or o to open something else"
-                            : "Press Ctrl+r to refresh, or o to open "
-                              "something else");
-   } else {
-      c_title = g_strdup_printf("No images in %s", c_folder);
-
-      c_desc = g_strdup("Press o to open an image, Shift+o a folder, "
-                        "or drop one here");
-   }
-   adw_status_page_set_title(ADW_STATUS_PAGE(p_win->p_status_page), c_title);
-   adw_status_page_set_description(ADW_STATUS_PAGE(p_win->p_status_page),
-                                   c_desc);
+   _describe_empty_folder(p_win);
    _set_view(p_win, GGAZE_VIEW_EMPTY);
-   g_free(c_title);
-   g_free(c_desc);
-   g_free(c_folder);
 }
 
 /* --- actions ------------------------------------------------------------- */

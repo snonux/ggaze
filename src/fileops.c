@@ -49,6 +49,53 @@ _reportf(FileOps *p_fo, const char *c_fmt, ...) {
    g_free(c_msg);
 }
 
+static void _reportf_noted(FileOps *p_fo, const char *c_note, const char *c_fmt,
+                           ...) G_GNUC_PRINTF(3, 4);
+
+/* Like _reportf, with c_note appended after a separator when there is one
+ * (the RAW twins a successful action left behind, _raw_twins_note). */
+static void
+_reportf_noted(FileOps *p_fo, const char *c_note, const char *c_fmt, ...) {
+   va_list t_args;
+   va_start(t_args, c_fmt);
+   char *c_msg = g_strdup_vprintf(c_fmt, t_args);
+   va_end(t_args);
+   if (c_note != NULL) {
+      char *c_full = g_strconcat(c_msg, " \u00b7 ", c_note, NULL);
+      g_free(c_msg);
+      c_msg = c_full;
+   }
+   _report(p_fo, c_msg);
+   g_free(c_msg);
+}
+
+/* What an action on p_files leaves behind without the user seeing it: the
+ * RAW twins the listing hides behind those JPEGs (the hide-raw
+ * preference). A RAW+JPEG shooter culls by the JPEGs; the RAWs stay in a
+ * folder that then looks empty, so the report names them. Report text
+ * (caller frees), or NULL when there is none. Main thread, BEFORE the
+ * action: a relist drops the twin table's entry with the JPEG. */
+static char *
+_raw_twins_note(Navigator *p_nav, GList *p_files) {
+   guint       u_twins = 0;
+   const char *c_first = NULL;
+   for (GList *p_it = p_files; p_it != NULL; p_it = p_it->next) {
+      const char *c_twin =
+         navigator_get_hidden_raw_twin(p_nav, G_FILE(p_it->data));
+      if (c_twin != NULL && u_twins++ == 0) {
+         c_first = c_twin;
+      }
+   }
+   if (u_twins == 0) {
+      return (NULL);
+   }
+   return (
+      (u_twins == 1)
+         ? g_strdup_printf("RAW twin %s kept (hidden by Preferences)", c_first)
+         : g_strdup_printf("%u RAW twins kept (hidden by Preferences)",
+                           u_twins));
+}
+
 FileOps *
 fileops_new(Mover *p_mover, Undo *p_undo, FileOpsReportFn fn_report,
             gpointer p_host) {
@@ -154,17 +201,20 @@ fileops_files_include_current(FileOps *p_fo, GList *p_files) {
 /* Report the outcome of a permanent delete over p_files, u_failed of which
  * could not be removed. */
 static void
-_report_delete(FileOps *p_fo, GList *p_files, guint u_failed) {
+_report_delete(FileOps *p_fo, GList *p_files, guint u_failed,
+               const char *c_raw_note) {
    guint u_done = g_list_length(p_files) - u_failed;
    if (u_failed > 0) {
       _reportf(p_fo, "Delete failed for %u file%s", u_failed,
                u_failed == 1 ? "" : "s");
    } else if (u_done == 1) {
       char *c_name = g_file_get_basename(G_FILE(p_files->data));
-      _reportf(p_fo, "Deleted %s permanently (no undo)", c_name);
+      _reportf_noted(p_fo, c_raw_note, "Deleted %s permanently (no undo)",
+                     c_name);
       g_free(c_name);
    } else {
-      _reportf(p_fo, "Deleted %u files permanently (no undo)", u_done);
+      _reportf_noted(p_fo, c_raw_note, "Deleted %u files permanently (no undo)",
+                     u_done);
    }
 }
 
@@ -202,6 +252,9 @@ typedef struct {
    gboolean b_kept_current; /* main thread, at the start: the image on
                              * screen was none of the targets (they were
                              * marks) */
+   char *c_raw_note;        /* main thread, at the start: the RAW twins the
+                             * targets leave behind, as report text (owned,
+                             * NULL for none) */
    guint u_failed;          /* main thread: files that could not be removed */
    char *c_error;           /* main thread: the first failure's text (owned) */
 } Job;
@@ -220,6 +273,7 @@ _job_free(Job *p_job) {
    g_hash_table_unref(p_job->p_set);
    g_list_free_full(p_job->p_files, (GDestroyNotify)g_object_unref);
    g_free(p_job->c_error);
+   g_free(p_job->c_raw_note);
    g_free(p_job);
 }
 
@@ -272,7 +326,7 @@ _job_run(gpointer p_data, gpointer p_user) {
 static void
 _job_report(FileOps *p_fo, Job *p_job) {
    if (p_job->p_trash == NULL) {
-      _report_delete(p_fo, p_job->p_files, p_job->u_failed);
+      _report_delete(p_fo, p_job->p_files, p_job->u_failed, p_job->c_raw_note);
       return;
    }
    guint u_n = g_list_length(p_job->p_files);
@@ -282,15 +336,16 @@ _job_report(FileOps *p_fo, Job *p_job) {
    } else if (u_n > 1) {
       /* `d` acts on the marks: when the image on screen is none of them,
        * say so -- "Trashed 2 files" read as if it had gone too. */
-      _reportf(p_fo, "Trashed %u %sfiles%s — u to undo", u_n,
-               p_job->b_kept_current ? "marked " : "",
-               p_job->b_kept_current ? ", not the image on screen" : "");
+      _reportf_noted(p_fo, p_job->c_raw_note,
+                     "Trashed %u %sfiles%s — u to undo", u_n,
+                     p_job->b_kept_current ? "marked " : "",
+                     p_job->b_kept_current ? ", not the image on screen" : "");
    } else {
       char *c_name = g_file_get_basename(G_FILE(p_job->p_files->data));
       if (p_job->u_failed == 0) {
-         _reportf(p_fo, "Trashed %s%s — u to undo", c_name,
-                  p_job->b_kept_current ? " (marked), not the image on screen"
-                                        : "");
+         _reportf_noted(
+            p_fo, p_job->c_raw_note, "Trashed %s%s — u to undo", c_name,
+            p_job->b_kept_current ? " (marked), not the image on screen" : "");
       } else {
          _reportf(p_fo, "Trash failed for %s: %s", c_name,
                   p_job->c_error != NULL ? p_job->c_error : "?");
@@ -441,6 +496,7 @@ _job_start(FileOps *p_fo, Trash *p_trash, GList *p_files) {
    p_job->p_files        = p_files;
    p_job->b_kept_current = navigator_get_current(p_fo->p_nav) != NULL &&
                            !fileops_files_include_current(p_fo, p_files);
+   p_job->c_raw_note     = _raw_twins_note(p_fo->p_nav, p_files);
    p_job->p_set =
       g_hash_table_new((GHashFunc)g_file_hash, (GEqualFunc)g_file_equal);
    for (GList *p_it = p_files; p_it != NULL; p_it = p_it->next) {
@@ -575,11 +631,12 @@ _leave_moved_current(FileOps *p_fo, GFile *p_was) {
 
 static void
 _report_move(FileOps *p_fo, const SettingsPair *p_dest, gboolean b_ok,
-             guint u_moved, guint u_n, const GError *p_err) {
+             guint u_moved, guint u_n, const GError *p_err,
+             const char *c_raw_note) {
    const char *c_why = p_err != NULL ? p_err->message : "(no detail)";
    if (b_ok) {
-      _reportf(p_fo, "Moved %u file%s to %s", u_n, u_n == 1 ? "" : "s",
-               p_dest->c_name);
+      _reportf_noted(p_fo, c_raw_note, "Moved %u file%s to %s", u_n,
+                     u_n == 1 ? "" : "s", p_dest->c_name);
       return;
    }
    g_message("ggaze: move to '%s' failed: %s", p_dest->c_name, c_why);
@@ -608,7 +665,8 @@ fileops_move(FileOps *p_fo, guint u_dest_idx, GList *p_files) {
     * drained, i.e. AFTER this move, and `u` then took the two back in the
     * wrong order. (It also makes the targets' removed state current.) */
    fileops_flush(p_fo);
-   guint u_n = g_list_length(p_files);
+   guint u_n        = g_list_length(p_files);
+   char *c_raw_note = _raw_twins_note(p_fo->p_nav, p_files);
    /* Before mover_move/_dim_gone_targets: navigator_mark_removed emits
     * "changed" and can move current as a side effect. The targets were
     * captured at key-press time, so by the time a prompt is answered
@@ -626,7 +684,8 @@ fileops_move(FileOps *p_fo, guint u_dest_idx, GList *p_files) {
       undo_record_move(p_fo->p_undo); /* the mover recorded these */
    }
    _leave_moved_current(p_fo, p_was);
-   _report_move(p_fo, p_dest, b_ok, u_moved, u_n, p_err);
+   _report_move(p_fo, p_dest, b_ok, u_moved, u_n, p_err, c_raw_note);
+   g_free(c_raw_note);
    g_clear_error(&p_err);
    g_clear_object(&p_was);
    return (b_ok);

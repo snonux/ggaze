@@ -762,6 +762,39 @@ test_nav_skips_removed(void) {
    cleanup_temp_dir(c_dir);
 }
 
+/* oo4: the navigator knows which RAW it hides behind a JPEG, so that an
+ * action on the JPEG can say that its twin stays behind. */
+static void
+test_hidden_raw_twin(void) {
+   char *c_dir = make_temp_dir();
+   write_file(c_dir, "a.jpg", "x", 1);
+   write_file(c_dir, "A.RAF", "x", 1); /* a.jpg's twin, hidden */
+   write_file(c_dir, "b.jpg", "x", 1); /* no twin */
+   write_file(c_dir, "c.cr2", "x", 1); /* a RAW without a JPEG: listed */
+   GFile *p_a = file_ref(c_dir, "a.jpg");
+   GFile *p_b = file_ref(c_dir, "b.jpg");
+   GFile *p_c = file_ref(c_dir, "c.cr2");
+
+   GFile     *p_dirf = g_file_new_for_path(c_dir);
+   Navigator *p_nav  = navigator_new(p_dirf, GGAZE_SORT_NAME, TRUE, TRUE);
+   g_assert_cmpuint(navigator_get_count(p_nav), ==, 3);
+   g_assert_cmpstr(navigator_get_hidden_raw_twin(p_nav, p_a), ==, "A.RAF");
+   g_assert_null(navigator_get_hidden_raw_twin(p_nav, p_b));
+   g_assert_null(navigator_get_hidden_raw_twin(p_nav, p_c));
+
+   /* Shown, it is no hidden twin: it is a listed image like any other. */
+   navigator_set_hide_raw(p_nav, FALSE);
+   g_assert_cmpuint(navigator_get_count(p_nav), ==, 4);
+   g_assert_null(navigator_get_hidden_raw_twin(p_nav, p_a));
+
+   navigator_delete(p_nav);
+   g_object_unref(p_a);
+   g_object_unref(p_b);
+   g_object_unref(p_c);
+   g_object_unref(p_dirf);
+   cleanup_temp_dir(c_dir);
+}
+
 /* on4: a removed entry (a grey placeholder) can be neither the cursor nor
  * marked, whoever asks: the grid could put its highlight on one and so
  * make it current, and `v` then marked a file no action can act on. */
@@ -1173,6 +1206,7 @@ test_sort_name_natural(void) {
 static void
 add_removed_tests(void) {
    g_test_add_func("/navigator/nav_skips_removed", test_nav_skips_removed);
+   g_test_add_func("/navigator/hidden_raw_twin", test_hidden_raw_twin);
    g_test_add_func("/navigator/removed_is_never_current_or_marked",
                    test_removed_is_never_current_or_marked);
    g_test_add_func("/navigator/nav_wrap_skips_removed",
