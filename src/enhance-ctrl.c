@@ -238,9 +238,21 @@ struct EnhanceCtrl {
    guint u_orig_gen;               /* bumped by _drop_managed: a fetch that
                                     * lands under an older value is stale */
    GCancellable *p_enhance_cancel; /* in-flight enhance-apply GTask */
-   GCancellable *p_save_cancel;    /* in-flight export (`s`); cancelled on
-                                    * dispose so a closing window never gets
-                                    * a late completion */
+   GCancellable *p_save_cancel;    /* every export (`s`) of this controller
+                                    * (created with the first); cancelled
+                                    * on dispose ALONE, which skips an
+                                    * export whose worker has not started.
+                                    * A new save does not cancel the one
+                                    * before it (0o4): that never stopped
+                                    * a running export, only got it
+                                    * reported as failed */
+   guint u_save_seq;               /* saves requested so far: each export
+                                    * carries its number ... */
+   guint u_saved_seq;              /* ... and this is the number of the one
+                                    * the saved state below came from. With
+                                    * two exports in flight the one that
+                                    * was asked for LAST decides what
+                                    * "saved" is, whichever lands last */
    guint u_enhance_gen;            /* bumped on every apply/discard; a
                                     * completion whose request predates the
                                     * current value is stale and dropped
@@ -891,15 +903,41 @@ typedef struct {
    EnhanceSaveDoneFn fn_done;
    gpointer          p_done_data;
    guint             u_list_gen; /* the preset rows u_mask is in */
+   guint             u_seq;      /* which save this is (u_save_seq) */
 } _SaveReq;
+
+/* Whether the export p_req, which wrote its file, is what "saved" now
+ * means. Not when the preset rows moved under it (ai2: its mask is named
+ * in the old rows), and not when a save asked for AFTER it has already
+ * been recorded (0o4: two exports in flight land in either order, and the
+ * later request is the newer edit). */
+static gboolean
+_save_is_the_saved_state(const EnhanceCtrl *p_ctrl, const _SaveReq *p_req) {
+   return (p_req->u_list_gen == p_ctrl->u_list_gen &&
+           p_req->u_seq > p_ctrl->u_saved_seq);
+}
+
+/* Record what the export p_req wrote as the saved state. */
+static void
+_record_saved(EnhanceCtrl *p_ctrl, const _SaveReq *p_req) {
+   p_ctrl->b_have_saved = TRUE;
+   p_ctrl->u_saved_seq  = p_req->u_seq;
+   p_ctrl->u_saved_mask = p_req->u_mask;
+   p_ctrl->t_saved_xf   = p_req->t_xf;
+   memcpy(p_ctrl->d_saved_strength, p_req->d_strength,
+          sizeof(p_ctrl->d_saved_strength));
+   g_free(p_ctrl->c_saved_name);
+   p_ctrl->c_saved_name = g_file_get_basename(p_req->p_out);
+   _refresh_saved(p_ctrl);
+}
 
 /* A finished export records the pair it wrote as the saved one; the preview
  * is then saved iff the state still is (or comes back to) that pair -- a
  * mask that moved on while the worker ran stays dirty, as before, but is
- * saved again the moment it is toggled back. An export launched before a
- * Preferences change moved the preset rows (ai2) wrote a state named in
- * the old rows: it is reported but not recorded, so the screen stays
- * unsaved (a prompt too many, never a lost edit). */
+ * saved again the moment it is toggled back. An export that is not the
+ * saved state (_save_is_the_saved_state: the preset rows moved, or a later
+ * save already landed) is reported but not recorded; at worst the screen
+ * stays unsaved (a prompt too many, never a lost edit). */
 static void
 _save_done_cb(GObject *p_src, GAsyncResult *p_res, gpointer p_data) {
    (void)p_src;
@@ -909,18 +947,12 @@ _save_done_cb(GObject *p_src, GAsyncResult *p_res, gpointer p_data) {
    gboolean     b_ok   = enhancer_export_chain_finish(p_res, &p_err);
    if (!_disposed(p_ctrl)) {
       _save_report(p_ctrl, p_req->p_out, b_ok, p_err);
-      if (b_ok && p_req->u_list_gen == p_ctrl->u_list_gen) {
-         p_ctrl->b_have_saved = TRUE;
-         p_ctrl->u_saved_mask = p_req->u_mask;
-         p_ctrl->t_saved_xf   = p_req->t_xf;
-         memcpy(p_ctrl->d_saved_strength, p_req->d_strength,
-                sizeof(p_ctrl->d_saved_strength));
-         g_free(p_ctrl->c_saved_name);
-         p_ctrl->c_saved_name = g_file_get_basename(p_req->p_out);
-         _refresh_saved(p_ctrl);
+      if (b_ok && _save_is_the_saved_state(p_ctrl, p_req)) {
+         _record_saved(p_ctrl, p_req);
          _sync_panel(p_ctrl);
-         _sync_save_target(p_ctrl); /* that name is taken now: -1, -2 ... */
       }
+      /* The reserved name is on disk now, or free again: -1, -2 ... */
+      _sync_save_target(p_ctrl);
    }
    if (p_req->fn_done != NULL) {
       p_req->fn_done(b_ok, p_req->p_done_data);
@@ -931,11 +963,56 @@ _save_done_cb(GObject *p_src, GAsyncResult *p_res, gpointer p_data) {
    g_free(p_req);
 }
 
+/* The context of an export of the state on screen to p_out (taken). */
+static _SaveReq *
+_save_req_new(EnhanceCtrl *p_ctrl, GFile *p_out, EnhanceSaveDoneFn fn_done,
+              gpointer p_done_data) {
+   _SaveReq *p_req = g_new0(_SaveReq, 1);
+   p_req->p_host   = g_object_ref(p_ctrl->p_host);
+   p_req->p_ctrl   = p_ctrl;
+   p_req->p_out    = p_out;
+   p_req->u_mask   = p_ctrl->u_enhance_mask;
+   p_req->t_xf     = p_ctrl->t_xf;
+   memcpy(p_req->d_strength, p_ctrl->d_strength, sizeof(p_req->d_strength));
+   p_req->u_list_gen  = p_ctrl->u_list_gen;
+   p_req->u_seq       = ++p_ctrl->u_save_seq;
+   p_req->fn_done     = fn_done;
+   p_req->p_done_data = p_done_data;
+   return (p_req);
+}
+
+/* Start the export p_req describes, of the state on screen. An export
+ * already running is left alone (0o4): it writes another file, and
+ * cancelling it never stopped it. */
+static void
+_save_launch(EnhanceCtrl *p_ctrl, _SaveReq *p_req) {
+   char *c_name = g_file_get_basename(p_req->p_out);
+   char *c_msg  = g_strdup_printf("Saving %s…", c_name);
+   _show_status(p_ctrl, c_msg);
+   g_free(c_msg);
+   g_free(c_name);
+   if (p_ctrl->p_save_cancel == NULL) {
+      p_ctrl->p_save_cancel = g_cancellable_new();
+   }
+   /* The strengths go in as resolved graphs; the export snapshots the
+    * list, so it is released right away. */
+   GPtrArray *p_resolved = enhancer_presets_resolve(
+      enhancer_get_presets(p_ctrl->p_enhancer), p_ctrl->d_strength);
+   enhancer_export_chain_async(
+      p_ctrl->p_enhance_file, p_resolved, p_ctrl->u_enhance_mask, &p_ctrl->t_xf,
+      p_req->p_out, p_ctrl->p_save_cancel, _save_done_cb, p_req);
+   g_ptr_array_unref(p_resolved);
+   _sync_save_target(p_ctrl); /* the next save gets the name after it */
+}
+
 /* Export the previewed image with the enabled-preset chain to a non-colliding
  * "<stem>-enhanced[-<n>].<ext>" in the same folder, in a worker. The original
  * file is never touched: the worker reads it (enhancer_load) and writes only
- * to the freshly computed destination. The subject is p_enhance_file, the
- * file the preview belongs to -- see enhance_ctrl_can_save. */
+ * to the freshly computed destination, whose name is RESERVED from here to
+ * the export's end (enhancer_export_reserve_dest: the file itself appears
+ * only when it is complete, so a second save while this one runs must be
+ * told the name is taken). The subject is p_enhance_file, the file the
+ * preview belongs to -- see enhance_ctrl_can_save. */
 void
 enhance_ctrl_save_async(EnhanceCtrl *p_ctrl, EnhanceSaveDoneFn fn_done,
                         gpointer p_done_data) {
@@ -947,7 +1024,7 @@ enhance_ctrl_save_async(EnhanceCtrl *p_ctrl, EnhanceSaveDoneFn fn_done,
       }
       return;
    }
-   GFile *p_out = enhancer_export_dest_for(p_ctrl->p_enhance_file);
+   GFile *p_out = enhancer_export_reserve_dest(p_ctrl->p_enhance_file);
    if (p_out == NULL) {
       _show_status(p_ctrl, "Enhance-save failed: no free file name");
       if (fn_done != NULL) {
@@ -959,32 +1036,7 @@ enhance_ctrl_save_async(EnhanceCtrl *p_ctrl, EnhanceSaveDoneFn fn_done,
     * the strength run, so l after the save is a step of its own rather
     * than one that undoes past the saved value. */
    edit_history_end_run(p_ctrl->p_history);
-   g_cancellable_cancel(p_ctrl->p_save_cancel);
-   g_clear_object(&p_ctrl->p_save_cancel);
-   p_ctrl->p_save_cancel = g_cancellable_new();
-   _SaveReq *p_req       = g_new0(_SaveReq, 1);
-   p_req->p_host         = g_object_ref(p_ctrl->p_host);
-   p_req->p_ctrl         = p_ctrl;
-   p_req->p_out          = p_out;
-   p_req->u_mask         = p_ctrl->u_enhance_mask;
-   p_req->t_xf           = p_ctrl->t_xf;
-   memcpy(p_req->d_strength, p_ctrl->d_strength, sizeof(p_req->d_strength));
-   p_req->u_list_gen  = p_ctrl->u_list_gen;
-   p_req->fn_done     = fn_done;
-   p_req->p_done_data = p_done_data;
-   char *c_name       = g_file_get_basename(p_out);
-   char *c_msg        = g_strdup_printf("Saving %s…", c_name);
-   _show_status(p_ctrl, c_msg);
-   g_free(c_msg);
-   g_free(c_name);
-   /* The strengths go in as resolved graphs; the export snapshots the
-    * list, so it is released right away. */
-   GPtrArray *p_resolved = enhancer_presets_resolve(
-      enhancer_get_presets(p_ctrl->p_enhancer), p_ctrl->d_strength);
-   enhancer_export_chain_async(p_ctrl->p_enhance_file, p_resolved,
-                               p_ctrl->u_enhance_mask, &p_ctrl->t_xf, p_out,
-                               p_ctrl->p_save_cancel, _save_done_cb, p_req);
-   g_ptr_array_unref(p_resolved);
+   _save_launch(p_ctrl, _save_req_new(p_ctrl, p_out, fn_done, p_done_data));
 }
 
 /* --- panel sync ----------------------------------------------------------- */

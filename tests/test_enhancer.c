@@ -1296,6 +1296,171 @@ test_export_dest_for(void) {
    g_free(c_dir);
 }
 
+/* p_file's basename must be c_want; p_file is released. */
+static void
+_assert_named(GFile *p_file, const char *c_want) {
+   g_assert_nonnull(p_file);
+   char *c_name = g_file_get_basename(p_file);
+   g_assert_cmpstr(c_name, ==, c_want);
+   g_free(c_name);
+   g_object_unref(p_file);
+}
+
+/* /enhancer/export_dest_reserved (0o4): an export writes its destination
+ * only when it is done, so the folder cannot say which names exports in
+ * flight will take. A reserved name is skipped by the next reservation AND
+ * by the plain probe (the panel's "as <name>"), creates nothing on disk,
+ * and is free again once released. Before 0o4 two saves in a row got the
+ * same name and the slower export overwrote the faster one's file. */
+static void
+test_export_dest_reserved(void) {
+   char  *c_dir = g_dir_make_tmp("ggaze-reserve-XXXXXX", NULL);
+   char  *c_src = g_build_filename(c_dir, "IMG.jpg", NULL);
+   GFile *p_src = g_file_new_for_path(c_src);
+   GFile *p_a   = enhancer_export_reserve_dest(p_src);
+   GFile *p_b   = enhancer_export_reserve_dest(p_src);
+   g_assert_false(g_file_query_exists(p_a, NULL));
+   _assert_named(g_object_ref(p_a), "IMG-enhanced.jpg");
+   _assert_named(g_object_ref(p_b), "IMG-enhanced-1.jpg");
+   _assert_named(enhancer_export_dest_for(p_src), "IMG-enhanced-2.jpg");
+   _assert_named(enhancer_export_dest_for(p_src), "IMG-enhanced-2.jpg");
+   enhancer_export_release_dest(p_a);
+   _assert_named(enhancer_export_dest_for(p_src), "IMG-enhanced.jpg");
+   enhancer_export_release_dest(p_a); /* twice is harmless */
+   enhancer_export_release_dest(p_b);
+   _assert_named(enhancer_export_reserve_dest(p_src), "IMG-enhanced.jpg");
+   enhancer_export_release_dest(p_a);
+   g_object_unref(p_a);
+   g_object_unref(p_b);
+   g_object_unref(p_src);
+   g_free(c_src);
+   g_assert_cmpint(g_rmdir(c_dir), ==, 0); /* nothing was created */
+   g_free(c_dir);
+}
+
+/* One async export, run to its end on a main loop. */
+typedef struct {
+   GMainLoop *p_loop;
+   gboolean   b_ok;
+   GError    *p_err;
+} _ExportWait;
+
+static void
+_export_done(GObject *p_src, GAsyncResult *p_res, gpointer p_data) {
+   (void)p_src;
+   _ExportWait *p_w = (_ExportWait *)p_data;
+   p_w->b_ok        = enhancer_export_chain_finish(p_res, &p_w->p_err);
+   g_main_loop_quit(p_w->p_loop);
+}
+
+/* Reserve p_src's destination and export to it (Brightness on); returns
+ * the destination, with the outcome in *p_w. */
+static GFile *
+_export_async(GFile *p_src, GCancellable *p_cancel, _ExportWait *p_w) {
+   Enhancer *p_e   = enhancer_new();
+   GFile    *p_out = enhancer_export_reserve_dest(p_src);
+   p_w->p_loop     = g_main_loop_new(NULL, FALSE);
+   p_w->p_err      = NULL;
+   enhancer_export_chain_async(p_src, enhancer_get_presets(p_e),
+                               GGAZE_ENHANCE_BIT(1), NULL, p_out, p_cancel,
+                               _export_done, p_w);
+   g_main_loop_run(p_w->p_loop);
+   g_main_loop_unref(p_w->p_loop);
+   enhancer_delete(p_e);
+   return (p_out);
+}
+
+/* A copy of fixture c_name in a new temp folder (*pc_dir, caller frees). */
+static GFile *
+_fixture_copy(const char *c_name, char **pc_dir) {
+   *pc_dir = g_dir_make_tmp("ggaze-async-XXXXXX", NULL);
+   char *c_from =
+      g_build_filename(g_getenv("GGAZE_FIXTURES_DIR"), c_name, NULL);
+   char  *c_to   = g_build_filename(*pc_dir, c_name, NULL);
+   GFile *p_from = g_file_new_for_path(c_from);
+   GFile *p_to   = g_file_new_for_path(c_to);
+   g_assert_true(
+      g_file_copy(p_from, p_to, G_FILE_COPY_NONE, NULL, NULL, NULL, NULL));
+   g_object_unref(p_from);
+   g_free(c_from);
+   g_free(c_to);
+   return (p_to);
+}
+
+/* /enhancer/export_async_releases_its_name (0o4): the worker gives the
+ * reserved name back when it ends -- after a write (the file itself holds
+ * the name then: remove it and the name is free), and after a failure
+ * (nothing on disk, the name free at once). */
+static void
+test_export_async_releases_its_name(void) {
+   char       *c_dir = NULL;
+   GFile      *p_src = _fixture_copy("plain.jpg", &c_dir);
+   _ExportWait t_w;
+   GFile      *p_out = _export_async(p_src, NULL, &t_w);
+   g_assert_no_error(t_w.p_err);
+   g_assert_true(t_w.b_ok);
+   g_assert_true(g_file_query_exists(p_out, NULL));
+   _assert_named(enhancer_export_dest_for(p_src), "plain-enhanced-1.jpg");
+   g_assert_true(g_file_delete(p_out, NULL, NULL));
+   _assert_named(enhancer_export_dest_for(p_src), "plain-enhanced.jpg");
+   g_object_unref(p_out);
+   /* The source goes: the export fails, and holds no name afterwards. */
+   g_assert_true(g_file_delete(p_src, NULL, NULL));
+   p_out = _export_async(p_src, NULL, &t_w);
+   g_assert_false(t_w.b_ok);
+   g_assert_nonnull(t_w.p_err);
+   g_clear_error(&t_w.p_err);
+   g_assert_false(g_file_query_exists(p_out, NULL));
+   _assert_named(enhancer_export_dest_for(p_src), "plain-enhanced.jpg");
+   g_object_unref(p_out);
+   g_object_unref(p_src);
+   g_assert_cmpint(g_rmdir(c_dir), ==, 0);
+   g_free(c_dir);
+}
+
+static void
+_cancel_hook(gpointer p_data) {
+   g_cancellable_cancel(G_CANCELLABLE(p_data));
+}
+
+/* /enhancer/export_async_cancel (0o4): GEGL cannot be stopped, so a cancel
+ * that arrives after the worker started does not stop the write -- and
+ * must not be reported as a failure either: the file is on disk. (The
+ * GTask's check-cancellable default turned exactly that into "Operation
+ * was cancelled", and the controller called a written export failed.) A
+ * cancel BEFORE the worker starts skips the export: no file, CANCELLED,
+ * the name released. The load hook runs on the worker as its decode
+ * starts, which makes "after it started" deterministic. */
+static void
+test_export_async_cancel(void) {
+   char         *c_dir    = NULL;
+   GFile        *p_src    = _fixture_copy("plain.jpg", &c_dir);
+   GCancellable *p_cancel = g_cancellable_new();
+   _ExportWait   t_w;
+   enhancer_test_set_load_hook(_cancel_hook, p_cancel);
+   GFile *p_out = _export_async(p_src, p_cancel, &t_w);
+   enhancer_test_set_load_hook(NULL, NULL);
+   g_assert_true(g_cancellable_is_cancelled(p_cancel));
+   g_assert_true(g_file_query_exists(p_out, NULL));
+   g_assert_no_error(t_w.p_err);
+   g_assert_true(t_w.b_ok);
+   g_assert_true(g_file_delete(p_out, NULL, NULL));
+   g_object_unref(p_out);
+   /* Already cancelled when it is launched: nothing runs. */
+   p_out = _export_async(p_src, p_cancel, &t_w);
+   g_assert_false(t_w.b_ok);
+   g_assert_error(t_w.p_err, G_IO_ERROR, G_IO_ERROR_CANCELLED);
+   g_clear_error(&t_w.p_err);
+   g_assert_false(g_file_query_exists(p_out, NULL));
+   _assert_named(enhancer_export_dest_for(p_src), "plain-enhanced.jpg");
+   g_object_unref(p_out);
+   g_object_unref(p_cancel);
+   g_assert_true(g_file_delete(p_src, NULL, NULL));
+   g_object_unref(p_src);
+   g_assert_cmpint(g_rmdir(c_dir), ==, 0);
+   g_free(c_dir);
+}
+
 /* --- 8i2: tunable preset strengths ------------------------------------- */
 
 /* A 16x16 RGBA float gradient: every op the built-ins run changes it. */
@@ -1797,6 +1962,10 @@ main(int argc, char **argv) {
    g_test_add_func("/enhancer/preview_orientation", test_preview_orientation);
    g_test_add_func("/enhancer/user_graph_presets", test_user_graph_presets);
    g_test_add_func("/enhancer/export_dest_for", test_export_dest_for);
+   g_test_add_func("/enhancer/export_dest_reserved", test_export_dest_reserved);
+   g_test_add_func("/enhancer/export_async_releases_its_name",
+                   test_export_async_releases_its_name);
+   g_test_add_func("/enhancer/export_async_cancel", test_export_async_cancel);
    g_test_add_func("/enhancer/builtin_defaults_reproduce",
                    test_builtin_defaults_reproduce);
    g_test_add_func("/enhancer/resolve_strengths", test_resolve_strengths);

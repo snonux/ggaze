@@ -230,6 +230,15 @@ decodes the whole file through GEGL for its source — once per image.
   (no prompt). Slideshow auto-advance discards a dirty preview silently
   instead of blocking on an unanswerable prompt.
 - Export format: defaults to the original extension (JPEG quality 95).
+- **A save while an export is still running gets its own file (0o4).** The
+  export's file appears only when it is complete, so its name is *reserved*
+  from the key press to the export's end (`enhancer_export_reserve_dest`,
+  a per-process table: nothing is created on disk): `s`, another edit, `s`
+  again writes `-enhanced` and `-enhanced-1`, one per edit, and the panel's
+  *as <name>* moves on at once. The running export is not cancelled — a
+  cancel never stopped it, it only got a written file reported as failed.
+  With two exports in flight the save asked for last decides what "saved"
+  means, whichever lands last.
 - **A failed export leaves nothing behind (zn4).** Every format is written
   to a hidden temp file beside the destination (`.ggaze-save-XXXXXXXX.part`,
   which the navigator does not list), checked to be whole, and renamed into

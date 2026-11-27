@@ -441,9 +441,66 @@ enhancer_ext_supported(const char *c_ext) {
                              g_ascii_strcasecmp(c_ext, ".webp") == 0));
 }
 
-GFile *
-enhancer_export_dest_for(GFile *p_src) {
-   g_return_val_if_fail(G_IS_FILE(p_src), NULL);
+/* The destinations of exports in flight (0o4). An export writes its
+ * destination only at its very end (zn4: temp file, then rename), so for
+ * its whole run the folder does not show the name as taken. A second save
+ * that only probed the folder got the SAME name, and the two workers wrote
+ * one file -- the slower one last, whichever edit it carried. A name handed
+ * out by enhancer_export_reserve_dest() is therefore kept here until its
+ * export ends (_export_thread releases it) and every probe skips it.
+ * Nothing is created on disk for it: a placeholder file would be a broken
+ * image in the folder for as long as the export runs, the very thing the
+ * temp file avoids. Per process is enough, ggaze being single-instance:
+ * every window of the session shares this table. Keys are URIs (owned). */
+static GMutex      m_reserved;
+static GHashTable *p_reserved = NULL;
+
+/* PathutilTakenFn: an export in flight will write p_candidate. Called with
+ * m_reserved held. */
+static gboolean
+_dest_reserved(GFile *p_candidate, gpointer p_unused) {
+   (void)p_unused;
+   char    *c_uri = g_file_get_uri(p_candidate);
+   gboolean b_hit =
+      p_reserved != NULL && g_hash_table_contains(p_reserved, c_uri);
+   g_free(c_uri);
+   return (b_hit);
+}
+
+/* The first free "<c_prefix>[-<n>]<c_ext>" in p_dir that no export in
+ * flight holds; with b_reserve it is held from here on. */
+static GFile *
+_free_dest(GFile *p_dir, const char *c_prefix, const char *c_ext,
+           gboolean b_reserve) {
+   g_mutex_lock(&m_reserved);
+   GFile *p_out = pathutil_unique_child_where(p_dir, c_prefix, c_ext, 1,
+                                              _dest_reserved, NULL);
+   if (b_reserve && p_out != NULL) {
+      if (p_reserved == NULL) {
+         p_reserved =
+            g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+      }
+      g_hash_table_add(p_reserved, g_file_get_uri(p_out));
+   }
+   g_mutex_unlock(&m_reserved);
+   return (p_out);
+}
+
+void
+enhancer_export_release_dest(GFile *p_out) {
+   g_return_if_fail(G_IS_FILE(p_out));
+   char *c_uri = g_file_get_uri(p_out);
+   g_mutex_lock(&m_reserved);
+   if (p_reserved != NULL) {
+      g_hash_table_remove(p_reserved, c_uri);
+   }
+   g_mutex_unlock(&m_reserved);
+   g_free(c_uri);
+}
+
+/* The export destination for p_src (see enhancer.h), reserved or not. */
+static GFile *
+_dest_for(GFile *p_src, gboolean b_reserve) {
    char       *c_base = g_file_get_basename(p_src);
    char       *c_stem = NULL;
    const char *c_ext  = NULL;
@@ -457,12 +514,24 @@ enhancer_export_dest_for(GFile *p_src) {
    }
    char  *c_prefix = g_strconcat(c_stem, "-enhanced", NULL);
    GFile *p_dir    = g_file_get_parent(p_src);
-   GFile *p_out    = pathutil_unique_child(p_dir, c_prefix, c_ext, 1);
+   GFile *p_out    = _free_dest(p_dir, c_prefix, c_ext, b_reserve);
    g_clear_object(&p_dir);
    g_free(c_prefix);
    g_free(c_stem);
    g_free(c_base);
    return (p_out);
+}
+
+GFile *
+enhancer_export_dest_for(GFile *p_src) {
+   g_return_val_if_fail(G_IS_FILE(p_src), NULL);
+   return (_dest_for(p_src, FALSE));
+}
+
+GFile *
+enhancer_export_reserve_dest(GFile *p_src) {
+   g_return_val_if_fail(G_IS_FILE(p_src), NULL);
+   return (_dest_for(p_src, TRUE));
 }
 
 /* --- graph building ------------------------------------------------------- */
@@ -1410,6 +1479,12 @@ _export_req_free(_ExportReq *p_req) {
    g_free(p_req);
 }
 
+/* The export worker. A cancel is honoured only HERE, before any work: the
+ * decode, the chain and the write cannot be stopped, and once they ran the
+ * outcome is the write's (the task does not re-check the cancellable, see
+ * enhancer_export_chain_async). The destination's reservation (0o4) ends
+ * with the export on every path: after a write the file itself holds the
+ * name, after a failure or a cancel the name is free again. */
 static void
 _export_thread(GTask *p_task, gpointer p_src, gpointer p_task_data,
                GCancellable *p_cancel) {
@@ -1417,6 +1492,7 @@ _export_thread(GTask *p_task, gpointer p_src, gpointer p_task_data,
    (void)p_cancel;
    _ExportReq *p_req = (_ExportReq *)p_task_data;
    if (g_task_return_error_if_cancelled(p_task)) {
+      enhancer_export_release_dest(p_req->p_out);
       return;
    }
    GError     *p_err = NULL;
@@ -1427,6 +1503,7 @@ _export_thread(GTask *p_task, gpointer p_src, gpointer p_task_data,
                                    &p_req->t_xf, p_req->p_out, &p_err);
       g_object_unref(p_buf);
    }
+   enhancer_export_release_dest(p_req->p_out);
    if (!b_ok) {
       if (p_err == NULL) {
          g_set_error(&p_err, G_IO_ERROR, G_IO_ERROR_FAILED,
@@ -1463,6 +1540,10 @@ enhancer_export_chain_async(GFile *p_src, const GPtrArray *p_presets,
    enhancer_priv_snapshot_transform(&p_req->t_xf, p_xf);
    GTask *p_task = g_task_new(p_src, p_cancel, p_cb, p_data);
    g_task_set_task_data(p_task, p_req, (GDestroyNotify)_export_req_free);
+   /* The worker decides what a cancel means (_export_thread). Left on, a
+    * cancel after the write turned its TRUE into "Operation was
+    * cancelled": a failure reported for a file that is on disk (0o4). */
+   g_task_set_check_cancellable(p_task, FALSE);
    g_task_run_in_thread(p_task, _export_thread);
    g_object_unref(p_task);
 }

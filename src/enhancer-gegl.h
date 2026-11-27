@@ -79,7 +79,13 @@ gboolean enhancer_export_chain(GeglBuffer *p_in, const GPtrArray *p_presets,
  * all in a GTask worker, because the full-resolution decode + GEGL chain +
  * encode takes seconds on a 40 MP photo and used to freeze the UI
  * (AGENTS.md: decode runs in GTask threads). p_presets and p_xf (nullable)
- * are snapshotted. Finish returns TRUE on a real write. */
+ * are snapshotted. Finish returns TRUE iff p_out was written (as
+ * enhancer_export). p_out is normally a name reserved with
+ * enhancer_export_reserve_dest(): the worker releases the reservation when
+ * the export ends, however it ends (0o4). p_cancel (nullable) only skips
+ * an export whose worker has not started (G_IO_ERROR_CANCELLED, nothing
+ * written): GEGL cannot be stopped mid-flight, and an export that ran
+ * reports its own outcome, never a late cancel. */
 void     enhancer_export_chain_async(GFile *p_src, const GPtrArray *p_presets,
                                      guint32 u_mask, const Transform *p_xf,
                                      GFile *p_out, GCancellable *p_cancel,

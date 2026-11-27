@@ -42,6 +42,19 @@ gboolean pathutil_ensure_dir(GFile *p_dir, GError **p_err);
 GFile *pathutil_unique_child(GFile *p_dir, const char *c_prefix,
                              const char *c_suffix, guint u_start);
 
+/* TRUE iff p_candidate, a name that does not exist, must still not be
+ * used: the caller knows of a claim on it the folder does not show. */
+typedef gboolean (*PathutilTakenFn)(GFile *p_candidate, gpointer p_data);
+
+/* pathutil_unique_child() that also skips every candidate fn_taken
+ * (nullable = none) says is taken: the same names in the same order, for a
+ * caller whose files appear in the folder only later -- the enhance export
+ * writes its destination when it is done, so a second save has to be told
+ * the name is spoken for (0o4, enhancer_export_reserve_dest). */
+GFile *pathutil_unique_child_where(GFile *p_dir, const char *c_prefix,
+                                   const char *c_suffix, guint u_start,
+                                   PathutilTakenFn fn_taken, gpointer p_data);
+
 G_END_DECLS
 
 #endif /* GGAZE_PATHUTIL_H */

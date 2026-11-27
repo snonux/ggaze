@@ -1396,6 +1396,132 @@ test_save_exports_collision_safe_copy(void) {
    ggtest_cleanup_temp_dir(c_dir);
 }
 
+/* Counts the "Enhance-save failed" warnings the controller logs for a
+ * failed export (a status line can be overwritten before a test reads it;
+ * the log cannot), and passes every warning on. */
+static void
+count_failed_saves(const gchar *c_domain, GLogLevelFlags e_level,
+                   const gchar *c_msg, gpointer p_data) {
+   if (strstr(c_msg, "Enhance-save failed") != NULL) {
+      (*(guint *)p_data)++;
+   }
+   g_log_default_handler(c_domain, e_level, c_msg, NULL);
+}
+
+/* Pump until the window's refcount is back at the fixture's (10 s at
+ * most) and assert it is: every export and render in flight holds a
+ * window ref, so this is "all of them have landed". */
+static void
+wait_for_ref_settled(DirtyFixture *p_fx) {
+   for (guint u = 0;
+        u < 10000 && ((GObject *)p_fx->p_win)->ref_count != p_fx->u_ref; u++) {
+      g_main_context_iteration(NULL, FALSE);
+      g_usleep(1000);
+   }
+   assert_ref_settled(p_fx);
+}
+
+/* 0o4: `s`, another edit, `s` again before the first export has landed.
+ * The first export is not on disk yet (it is renamed into place at its
+ * very end), so the second save's probe of the folder found the same free
+ * name, and "cancelling" the first export did not stop it: both workers
+ * wrote plain-enhanced.jpg, the slower one last -- the OLDER edit over the
+ * newer export, with the panel saying "Saved" -- and the first was then
+ * reported as "Enhance-save failed: Operation was cancelled". Now each
+ * save reserves its name: two edits, two files, no failure, and the state
+ * on screen (the later save's) is the saved one whichever export landed
+ * last. */
+static void
+test_second_save_during_an_export_gets_its_own_file(void) {
+   DirtyFixture fx = {0};
+   fixture_open(&fx, "ggaze-enhance-twosaves-XXXXXX");
+   guint u_failed = 0;
+   guint u_log    = g_log_set_handler(NULL, G_LOG_LEVEL_WARNING,
+                                      count_failed_saves, &u_failed);
+   fire(fx.p_win, "win.enhance-save"); /* Auto-fix alone */
+   fire(fx.p_win, "win.enhance-2");    /* + Brightness: another edit */
+   fire(fx.p_win, "win.enhance-save"); /* while the first export runs */
+   char *c_one = g_build_filename(fx.c_dir, "plain-enhanced.jpg", NULL);
+   char *c_two = g_build_filename(fx.c_dir, "plain-enhanced-1.jpg", NULL);
+   wait_for_file(c_one);
+   wait_for_file(c_two);
+   wait_for_settled(fx.p_win);
+   wait_for_ref_settled(&fx);
+   g_log_remove_handler(NULL, u_log);
+   g_assert_cmpuint(u_failed, ==, 0);
+   gsize u_one = 0, u_two = 0;
+   char *c_a = load_bytes(c_one, &u_one);
+   char *c_b = load_bytes(c_two, &u_two);
+   g_assert_true(u_one != u_two || memcmp(c_a, c_b, u_one) != 0);
+   g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win));
+   g_assert_false(file_exists_in(fx.c_dir, "plain-enhanced-2.jpg"));
+   g_free(c_a);
+   g_free(c_b);
+   g_free(c_one);
+   g_free(c_two);
+   fixture_teardown(&fx);
+}
+
+/* An enhancer load hook (enhancer_test_set_load_hook) that holds the FIRST
+ * decode reaching it -- on its worker thread -- until i_release is set, so
+ * a subtest decides when that export lands. */
+typedef struct {
+   gint i_calls;
+   gint i_release;
+} HoldFirst;
+
+static void
+hold_first_load(gpointer p_data) {
+   HoldFirst *p_hold = (HoldFirst *)p_data;
+   if (g_atomic_int_add(&p_hold->i_calls, 1) == 0) {
+      while (!g_atomic_int_get(&p_hold->i_release)) {
+         g_usleep(1000);
+      }
+   }
+}
+
+/* 0o4, the order that lost the edit: the SECOND save's export lands first
+ * and the first save's -- the older edit -- last. The older export must
+ * not take the newer one's name (it has its own), must not be reported as
+ * failed, and must not become "the saved state" over the newer one: the
+ * screen shows the later save's edit and stays saved. */
+static void
+test_older_export_landing_last_changes_nothing(void) {
+   DirtyFixture fx = {0};
+   fixture_open(&fx, "ggaze-enhance-lateold-XXXXXX");
+   HoldFirst t_hold   = {0, 0};
+   guint     u_failed = 0;
+   guint     u_log    = g_log_set_handler(NULL, G_LOG_LEVEL_WARNING,
+                                          count_failed_saves, &u_failed);
+   char     *c_one    = g_build_filename(fx.c_dir, "plain-enhanced.jpg", NULL);
+   char     *c_two = g_build_filename(fx.c_dir, "plain-enhanced-1.jpg", NULL);
+   enhancer_test_set_load_hook(hold_first_load, &t_hold);
+   fire(fx.p_win, "win.enhance-save"); /* Auto-fix alone: held in its decode */
+   fire(fx.p_win, "win.enhance-2");    /* + Brightness */
+   wait_for_texture_change(fx.p_win, fx.p_mod);
+   fire(fx.p_win, "win.enhance-save"); /* the newer edit: runs through */
+   wait_for_file(c_two);
+   wait_for_status_prefix(fx.p_win, "Saved plain-enhanced-1.jpg");
+   g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win));
+   g_assert_false(g_file_test(c_one, G_FILE_TEST_EXISTS));
+   g_atomic_int_set(&t_hold.i_release, 1); /* now the older export lands */
+   wait_for_file(c_one);
+   wait_for_ref_settled(&fx);
+   enhancer_test_set_load_hook(NULL, NULL);
+   g_log_remove_handler(NULL, u_log);
+   g_assert_cmpuint(u_failed, ==, 0);
+   g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win));
+   gsize u_one = 0, u_two = 0;
+   char *c_a = load_bytes(c_one, &u_one);
+   char *c_b = load_bytes(c_two, &u_two);
+   g_assert_true(u_one != u_two || memcmp(c_a, c_b, u_one) != 0);
+   g_free(c_a);
+   g_free(c_b);
+   g_free(c_one);
+   g_free(c_two);
+   fixture_teardown(&fx);
+}
+
 /* Requirement 7 (partial, see file header): the dirty gate's non-dialog
  * branch is what every OTHER navigation test in this suite already
  * exercises. This subtest instead asserts the flag itself is correctly FALSE
@@ -6283,6 +6409,11 @@ add_feature_tests(void) {
    g_test_add_func("/enhance_flow/info_plots_preview", test_info_plots_preview);
    g_test_add_func("/enhance_flow/save_exports_collision_safe_copy",
                    test_save_exports_collision_safe_copy);
+   g_test_add_func("/enhance_flow/second_save_during_an_export_gets_its_"
+                   "own_file",
+                   test_second_save_during_an_export_gets_its_own_file);
+   g_test_add_func("/enhance_flow/older_export_landing_last_changes_nothing",
+                   test_older_export_landing_last_changes_nothing);
    g_test_add_func("/enhance_flow/navigate_when_not_dirty_is_immediate",
                    test_navigate_when_not_dirty_is_immediate);
    g_test_add_func("/enhance_flow/grid_select_gates_dirty_enhance",
