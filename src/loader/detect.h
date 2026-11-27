@@ -119,7 +119,22 @@ gboolean detect_header_dims(const guint8 *p_head, gsize u_len, guint32 *p_w,
  * come back at all. A PNG whose first chunk is not IHDR is refused here
  * too (G_IO_ERROR_INVALID_DATA): no decoder accepts one, and a size that
  * cannot be read where every decoder reads it is not a small size (the
- * lesson of rn4). */
+ * lesson of rn4).
+ *
+ * The error message begins with the format's name ("PNG: ", "GIF: ",
+ * "WebP: "), which is how a test tells this guard's refusal from the
+ * later check on a decoded pixbuf ("decoded image: "): both end in the
+ * same error code.
+ *
+ * For a GIF this is half the guard. The header holds the LOGICAL SCREEN
+ * only; each frame has an image descriptor of its own further into the
+ * file, and that is what a decoder allocates for (a 1x1 screen with a
+ * 60000x60000 frame passes here). Every call site that hands a GIF to a
+ * decoder therefore also runs animation_gif_frames_within_bounds()
+ * (loader/animation.h) over the whole file. The call sites are three --
+ * the pixbuf backend's load, the fit-to-size decode and
+ * loader_peek_dimensions(), whose gdk_pixbuf_get_file_info() is a decoder
+ * run on a glycin desktop -- and all three apply both checks. */
 gboolean detect_header_within_bounds(const guint8 *p_head, gsize u_len,
                                      GError **p_err);
 

@@ -97,6 +97,38 @@ typedef struct {
 gboolean animation_probe(const guint8 *p_buf, gsize u_len,
                          GgazeAnimProbe *p_out);
 
+/* The dimension cap (detect.h) on a GIF's FRAMES, for every call site that
+ * is about to hand a GIF to a decoder: p_buf is the whole file. FALSE with
+ * a G_IO_ERROR_NOT_SUPPORTED whose message begins "GIF frame: " (p_err may
+ * be NULL) when the area the file's frames span -- its logical screen,
+ * grown to the largest left + width and top + height any image descriptor
+ * declares -- has a side over GGAZE_IMAGE_MAX_SIDE or more pixels than
+ * GGAZE_IMAGE_MAX_PIXELS; TRUE otherwise, and for anything that is not a
+ * GIF.
+ *
+ * It exists because the logical screen detect_header_within_bounds()
+ * reads is not what a decoder sizes its work off: every image descriptor
+ * carries a position and a size of its own, 16 bits each, and glycin
+ * allocates for the frame. A 35-byte GIF with a 1x1 screen and one
+ * 60000x60000 frame passed the header guard and cost 30 s in a worker
+ * that cannot be cancelled (sn4 review). The frames are bounded together,
+ * not one by one, because a decoder may grow its canvas to hold them all.
+ *
+ * The walk is the probe's, with one difference: it does not stop at a
+ * byte that begins no block. gdk-pixbuf 2.42's GIF loader skips such
+ * bytes one at a time until the next block introducer (io-gif.c,
+ * gif_get_next_step(), and it checks no frame against the logical
+ * screen), so a frame behind junk is a frame to it; what lies behind the
+ * trailer (0x3B) is a frame to no decoder, and a descriptor the end of
+ * the file cuts short is one none can act on. That is 2.42's source as
+ * read, and glycin-loaders 2.2.6 as measured on the files in the tests;
+ * it is not a proof about every GIF decoder. One that resynchronises some
+ * other way -- skipping a junk byte's "sub-blocks", say -- could still
+ * reach a descriptor this walk read as data. O(file size), like the
+ * probe. */
+gboolean animation_gif_frames_within_bounds(const guint8 *p_buf, gsize u_len,
+                                            GError **p_err);
+
 /* The most pixels an animation may hold once every frame is decoded:
  * frames x canvas = 32 Mi pixels, 128 MiB of RGBA. The arithmetic behind
  * the figure: a played animation holds 4 bytes x frames x canvas for as

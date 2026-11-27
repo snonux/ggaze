@@ -3,10 +3,18 @@
  *
  * See animation.h. The two container walks are deliberately dumb: they
  * follow the length prefixes the formats give them and stop at the first
- * thing they do not understand, never decoding anything. What they say is
- * checked again by the decoder (a GdkPixbufAnimation that turns out static
- * is shown as a still), so a wrong count costs at most a missed animation,
- * never a wrong picture.
+ * thing they do not understand, never decoding anything. What the PROBE
+ * says is checked again by the decoder (a GdkPixbufAnimation that turns
+ * out static is shown as a still), so a wrong count costs at most a missed
+ * animation, never a wrong picture.
+ *
+ * The GIF walk has a second user that nothing checks again: the cap on a
+ * GIF's frames (animation_gif_frames_within_bounds(), task sn4), which is
+ * all that stands between a 35-byte file and a decoder allocating for a
+ * 60000x60000 frame. For that one the walk errs the other way: it does not
+ * stop at a byte that begins no block but reads on, as the most lenient
+ * decoder does, so that it sees every frame any decoder could
+ * (_gif_walk()).
  *
  * Copyright (c) 2026 ggaze contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -20,6 +28,22 @@
 #include <glib.h>
 
 #include "detect.h"
+
+/* Both containers store their numbers little-endian. */
+static guint32
+_le16(const guint8 *p) {
+   return ((guint32)p[0] | ((guint32)p[1] << 8));
+}
+
+static guint32
+_le24(const guint8 *p) {
+   return ((guint32)p[0] | ((guint32)p[1] << 8) | ((guint32)p[2] << 16));
+}
+
+static guint32
+_le32(const guint8 *p) {
+   return (_le24(p) | ((guint32)p[3] << 24));
+}
 
 /* --- GIF ------------------------------------------------------------------
  *
@@ -100,20 +124,45 @@ _gif_plays_for_count(guint u_count) {
    return ((u_count == 0) ? 0 : u_count + 1);
 }
 
-/* One block at *p_pos: count an image descriptor, read the first loop
- * extension into p_out->u_plays (*p_loop_seen says one was read; later
- * ones are ignored), skip whatever else is skippable. FALSE ends the walk
- * (trailer, garbage, or the buffer ran out mid-block). */
+/* What one walk over a GIF's blocks collects: the probe's answer, and how
+ * far its frames reach -- the largest left + width and top + height any
+ * image descriptor declares (0 without one), for the cap on them
+ * (animation_gif_frames_within_bounds()). */
+typedef struct {
+   GgazeAnimProbe *p_probe;
+   gboolean        b_loop_seen; /* the first loop extension was read */
+   guint           u_reach_x;
+   guint           u_reach_y;
+} GifWalk;
+
+/* The image descriptor at p_desc (complete): 0x2C, then left, top, width
+ * and height, 16 bits each, little-endian. Count the frame and note how
+ * far it reaches; a sum of two 16-bit fields cannot wrap a guint. */
+static void
+_gif_note_frame(const guint8 *p_desc, GifWalk *p_walk) {
+   guint u_right  = _le16(p_desc + 1) + _le16(p_desc + 5);
+   guint u_bottom = _le16(p_desc + 3) + _le16(p_desc + 7);
+   p_walk->p_probe->u_frames++;
+   p_walk->u_reach_x = MAX(p_walk->u_reach_x, u_right);
+   p_walk->u_reach_y = MAX(p_walk->u_reach_y, u_bottom);
+}
+
+/* One block at *p_pos: count an image descriptor (and note its reach),
+ * read the first loop extension into the probe's u_plays (later ones are
+ * ignored), skip whatever else is skippable. FALSE ends the walk, with
+ * *p_pos left on the byte that ended it (a trailer, a byte that begins no
+ * block, an image descriptor the buffer cuts short) or moved past the end
+ * (the buffer ran out inside a block's data). */
 static gboolean
-_gif_step(const guint8 *p_buf, gsize u_len, gsize *p_pos, GgazeAnimProbe *p_out,
-          gboolean *p_loop_seen) {
+_gif_step(const guint8 *p_buf, gsize u_len, gsize *p_pos, GifWalk *p_walk) {
    gsize u_pos   = *p_pos;
    guint u_count = 0;
    switch (p_buf[u_pos]) {
    case GIF_BLOCK_EXTENSION:
-      if (!*p_loop_seen && _gif_loop_ext(p_buf, u_len, u_pos, &u_count)) {
-         p_out->u_plays = _gif_plays_for_count(u_count);
-         *p_loop_seen   = TRUE;
+      if (!p_walk->b_loop_seen &&
+          _gif_loop_ext(p_buf, u_len, u_pos, &u_count)) {
+         p_walk->p_probe->u_plays = _gif_plays_for_count(u_count);
+         p_walk->b_loop_seen      = TRUE;
       }
       u_pos += 2; /* introducer + label */
       break;
@@ -123,7 +172,7 @@ _gif_step(const guint8 *p_buf, gsize u_len, gsize *p_pos, GgazeAnimProbe *p_out,
       }
       /* A descriptor whose header is complete counts even when its pixel
        * data is cut short below: the decoder shows what it can of it. */
-      p_out->u_frames++;
+      _gif_note_frame(p_buf + u_pos, p_walk);
       u_pos += GIF_IMAGE_DESC_LEN + _gif_color_table_len(p_buf[u_pos + 9]);
       u_pos += 1; /* LZW minimum code size */
       break;
@@ -134,20 +183,50 @@ _gif_step(const guint8 *p_buf, gsize u_len, gsize *p_pos, GgazeAnimProbe *p_out,
    return (_gif_skip_sub_blocks(p_buf, u_len, p_pos));
 }
 
+/* TRUE when the walk that stopped at u_pos stopped on a byte that begins
+ * no block and is no trailer: junk between two blocks. (A stop ON a block
+ * introducer is a descriptor cut by the end of the buffer.) */
+static gboolean
+_gif_stopped_on_junk(const guint8 *p_buf, gsize u_len, gsize u_pos) {
+   return (u_pos < u_len && p_buf[u_pos] != GIF_BLOCK_TRAILER &&
+           p_buf[u_pos] != GIF_BLOCK_IMAGE &&
+           p_buf[u_pos] != GIF_BLOCK_EXTENSION);
+}
+
+/* Walk the blocks of the GIF in p_buf into *p_walk (zeroed but for its
+ * probe). The probe's walk stops at the first byte that begins no block
+ * (b_past_junk FALSE): what it counts decides only whether the file is
+ * PLAYED, and the decoder checks that again. The walk behind the cap must
+ * not stop there (b_past_junk TRUE): gdk-pixbuf 2.42's GIF loader reads on
+ * past such bytes, one at a time, until it meets the next ',' '!' or ';',
+ * so a frame behind junk is a frame to it -- and a walk that sees fewer
+ * frames than a decoder does bounds nothing. */
 static void
-_gif_probe(const guint8 *p_buf, gsize u_len, GgazeAnimProbe *p_out) {
+_gif_walk(const guint8 *p_buf, gsize u_len, gboolean b_past_junk,
+          GifWalk *p_walk) {
    if (u_len < GIF_HEADER_LEN) {
       return;
    }
-   gboolean b_loop_seen = FALSE;
-   p_out->u_width       = (guint)p_buf[6] | ((guint)p_buf[7] << 8);
-   p_out->u_height      = (guint)p_buf[8] | ((guint)p_buf[9] << 8);
-   p_out->u_plays       = 1; /* no loop extension: play once */
-   gsize u_pos          = GIF_HEADER_LEN + _gif_color_table_len(p_buf[10]);
-   while (u_pos < u_len &&
-          _gif_step(p_buf, u_len, &u_pos, p_out, &b_loop_seen)) {
-      /* next block */
+   p_walk->p_probe->u_width  = _le16(p_buf + 6);
+   p_walk->p_probe->u_height = _le16(p_buf + 8);
+   p_walk->p_probe->u_plays  = 1; /* no loop extension: play once */
+
+   gsize u_pos = GIF_HEADER_LEN + _gif_color_table_len(p_buf[10]);
+   while (u_pos < u_len) {
+      if (_gif_step(p_buf, u_len, &u_pos, p_walk)) {
+         continue; /* next block */
+      }
+      if (!b_past_junk || !_gif_stopped_on_junk(p_buf, u_len, u_pos)) {
+         break;
+      }
+      u_pos++;
    }
+}
+
+static void
+_gif_probe(const guint8 *p_buf, gsize u_len, GgazeAnimProbe *p_out) {
+   GifWalk st_walk = {.p_probe = p_out};
+   _gif_walk(p_buf, u_len, FALSE, &st_walk);
 }
 
 /* --- WebP -----------------------------------------------------------------
@@ -167,21 +246,6 @@ enum {
    WEBP_VP8X_FLAG_ANIM = 0x02,
    WEBP_ANIM_LEN       = 6,
 };
-
-static guint32
-_le16(const guint8 *p) {
-   return ((guint32)p[0] | ((guint32)p[1] << 8));
-}
-
-static guint32
-_le24(const guint8 *p) {
-   return ((guint32)p[0] | ((guint32)p[1] << 8) | ((guint32)p[2] << 16));
-}
-
-static guint32
-_le32(const guint8 *p) {
-   return (_le24(p) | ((guint32)p[3] << 24));
-}
 
 /* The VP8X chunk's payload at p_c: the animation flag and the canvas,
  * stored as width-1 / height-1 in 24 bits each. */
@@ -244,6 +308,29 @@ animation_probe(const guint8 *p_buf, gsize u_len, GgazeAnimProbe *p_out) {
       break; /* every other format is a still here */
    }
    return (p_out->u_frames >= 2);
+}
+
+gboolean
+animation_gif_frames_within_bounds(const guint8 *p_buf, gsize u_len,
+                                   GError **p_err) {
+   if (p_buf == NULL || detect_format(p_buf, u_len) != GGAZE_FMT_GIF) {
+      return (TRUE);
+   }
+   GgazeAnimProbe st_probe = {0};
+   GifWalk        st_walk  = {.p_probe = &st_probe};
+   _gif_walk(p_buf, u_len, TRUE, &st_walk);
+   /* The area a decoder may have to hold: the logical screen, grown to
+    * wherever a frame reaches beyond it. */
+   guint u_w = MAX(st_probe.u_width, st_walk.u_reach_x);
+   guint u_h = MAX(st_probe.u_height, st_walk.u_reach_y);
+   if (u_w == 0 && u_h == 0) {
+      return (TRUE); /* nothing declared: the decoder's to refuse */
+   }
+   /* A side of 0 is no excuse for the other one (a 40000x0 frame is over
+    * the per-side cap), so it counts as 1 here rather than as "zero-sized",
+    * which detect_dims_within_bounds() reports as a different error. */
+   return (detect_dims_within_bounds("GIF frame", MAX(u_w, 1u), MAX(u_h, 1u),
+                                     NULL, p_err));
 }
 
 gboolean

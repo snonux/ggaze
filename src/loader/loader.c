@@ -63,7 +63,12 @@
  * something an attacker steers, and the alternative (loading the whole
  * file into memory to decode a thumbnail of it) would hold every source
  * file of a thumbnail pass in memory at once; it is documented rather
- * than closed.
+ * than closed. The declared-size guards of those two paths
+ * (_declared_size_guards(): the size a PNG / GIF / WebP header declares,
+ * the area a GIF's frames span; the JPEG frame-header walk) are
+ * best-effort in the same way. A GIF is the one format read whole there,
+ * because its frames can only be bounded by walking the file -- once,
+ * and freed before the decode opens it again.
  *
  * GGAZE_HAVE_ANY_BACKEND (ggaze-config.h) is 0 in the minimal build (every
  * loader feature off, the lane CI's coverage gate measures): the backend
@@ -81,6 +86,7 @@
 #include <gio/gio.h>
 #include <glib.h>
 
+#include "animation.h"
 #include "detect.h"
 #include "ggaze-config.h"
 #include "pixbuf-util.h"
@@ -438,25 +444,58 @@ _scaled_via_backend(GFile *p_file, int i_max_px, GCancellable *p_cancel,
 }
 #endif
 
+/* The declared-size guards of a PNG, GIF or WebP that gdk-pixbuf is about
+ * to be handed BY PATH -- the fit-to-size decode and
+ * gdk_pixbuf_get_file_info() -- on the sniff buffer p_head: the size the
+ * header declares (detect_header_within_bounds()), and for a GIF the area
+ * its frames span. That second one needs the whole file (the frames'
+ * image descriptors lie between the data blocks), so a GIF is read into
+ * memory once here, walked and freed: one more open, and the file's size
+ * held for the length of the walk. Like the sniff this is one open and
+ * the decode another (top-of-file comment); the pixbuf backend, which has
+ * the bytes it decodes, runs the same two checks on those. TRUE to hand
+ * the file on; FALSE with p_err set (may be NULL). Every other format
+ * passes: a JPEG has its own walk, and the rest are bounded only after
+ * their decode. */
+static gboolean
+_declared_size_guards(GFile *p_file, const guint8 *p_head, gsize u_len,
+                      GCancellable *p_cancel, GError **p_err) {
+   if (!detect_header_within_bounds(p_head, u_len, p_err)) {
+      return (FALSE);
+   }
+   if (detect_format(p_head, u_len) != GGAZE_FMT_GIF) {
+      return (TRUE);
+   }
+   gchar *c_buf  = NULL;
+   gsize  u_file = 0;
+   if (!g_file_load_contents(p_file, p_cancel, &c_buf, &u_file, NULL, p_err)) {
+      return (FALSE);
+   }
+   gboolean b_ok =
+      animation_gif_frames_within_bounds((const guint8 *)c_buf, u_file, p_err);
+   g_free(c_buf);
+   return (b_ok);
+}
+
 /* The declared-size guards of the GdkPixbuf path, before gdk-pixbuf sizes
  * its decode off the header: a JPEG's frame header (a walk of the file by
  * path, which is why a non-local file is refused here) and a PNG / GIF /
- * WebP's header field (in the sniff buffer p_head already). A decode asked
- * to fit i_max_px still decodes most formats at full size first. TRUE to
- * decode; FALSE with p_err set. */
+ * WebP's (_declared_size_guards()). A decode asked to fit i_max_px still
+ * decodes most formats at full size first. TRUE to decode; FALSE with
+ * p_err set. */
 static gboolean
 _scaled_size_guards(GFile *p_file, const guint8 *p_head, gsize u_len,
-                    GError **p_err) {
+                    GCancellable *p_cancel, GError **p_err) {
    char *c_path = g_file_get_path(p_file);
    if (c_path == NULL) {
       g_set_error(p_err, G_IO_ERROR, G_IO_ERROR_FAILED,
                   "cannot scale a non-local file");
       return (FALSE);
    }
-   gboolean b_ok = _reject_oversized_jpeg_path(c_path, p_err) &&
-                   detect_header_within_bounds(p_head, u_len, p_err);
+   gboolean b_ok = _reject_oversized_jpeg_path(c_path, p_err);
    g_free(c_path);
-   return (b_ok);
+   return (b_ok &&
+           _declared_size_guards(p_file, p_head, u_len, p_cancel, p_err));
 }
 
 /* The GdkPixbuf path of loader_load_pixbuf_scaled(): one more open of the
@@ -504,7 +543,7 @@ loader_load_pixbuf_scaled(GFile *p_file, int i_max_px, GCancellable *p_cancel,
       return (_scaled_via_backend(p_file, i_max_px, p_cancel, p_err));
    }
 #endif
-   if (!_scaled_size_guards(p_file, head, (gsize)i_read, p_err)) {
+   if (!_scaled_size_guards(p_file, head, (gsize)i_read, p_cancel, p_err)) {
       return (NULL);
    }
    return (_scaled_via_pixbuf(p_file, i_max_px, p_cancel, p_err));
@@ -521,10 +560,13 @@ loader_load_pixbuf_scaled(GFile *p_file, int i_max_px, GCancellable *p_cancel,
  * gdk-pixbuf 2.42 it stops a real decoder at its size callback; on a
  * glycin desktop (2.44) it runs a sandboxed loader that sizes its work off
  * the declared dimensions like a full decode does, with no cancellable:
- * measured > 40 s on a JPEG declaring 65500x65500 (rn4 review). So it is
- * the LAST resort in loader_peek_dimensions(), and a JPEG never reaches
- * it: the frame-header walk sizes a JPEG or nothing does
- * (_peek_via_jpeg_header()). */
+ * measured > 40 s on a JPEG declaring 65500x65500 (rn4 review) and 45 s
+ * on a GIF declaring a 20000x20000 screen (sn4 review). So it is the LAST
+ * resort in loader_peek_dimensions(), a JPEG never reaches it -- the
+ * frame-header walk sizes a JPEG or nothing does
+ * (_peek_via_jpeg_header()) -- and a PNG, GIF or WebP reaches it only
+ * past _declared_size_guards(). What is left to it unguarded are the
+ * formats ggaze reads no size of (TIFF, ICO, BMP, ...). */
 static gboolean
 _peek_via_pixbuf_header(const char *c_path, int *p_w, int *p_h) {
    *p_w = 0;
@@ -622,7 +664,12 @@ _peek_via_backend(GFile *p_file, int *p_w, int *p_h) {
  *     the sniffer's FF D8 FF;
  *   - a format a specific backend claims (JXL/AVIF/HEIF): that backend,
  *     never gdk-pixbuf (see _peek_via_backend());
- *   - everything else: gdk_pixbuf_get_file_info().
+ *   - everything else: gdk_pixbuf_get_file_info() -- behind the same
+ *     declared-size guards as the decodes (_declared_size_guards()),
+ *     because on a glycin desktop that call is a decoder run: a GIF
+ *     declaring a 20000x20000 screen was refused by loader_load() at once
+ *     and stalled this function for 45 s (sn4 review: the guard had been
+ *     added to the two decodes only).
  * The previous order tried gdk-pixbuf FIRST and only fell back to a
  * backend, which is what let a garbage JXL hang the info worker even in a
  * build with libjxl. */
@@ -636,9 +683,10 @@ _peek_dims_sniffed(GFile *p_file, const char *c_path, const guint8 *p_head,
    if (_specific_backend_claims(p_head, u_len)) {
       return (_peek_via_backend(p_file, p_w, p_h));
    }
-#else
-   (void)p_file;
 #endif
+   if (!_declared_size_guards(p_file, p_head, u_len, NULL, NULL)) {
+      return (FALSE);
+   }
    return (_peek_via_pixbuf_header(c_path, p_w, p_h));
 }
 

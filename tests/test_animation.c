@@ -287,6 +287,161 @@ test_probe_gif_garbage_and_cuts(void) {
    g_byte_array_unref(p_gif);
 }
 
+/* --- the cap on a GIF's frames (task sn4 review) --------------------------
+ *
+ * A GIF's logical screen is not what a decoder sizes its work off: each
+ * image descriptor has a position and a size of its own, and glycin
+ * allocates for THAT -- a 35-byte file with a 1x1 screen and a
+ * 60000x60000 frame took 30 s, uncancellable. So the caps apply to the
+ * area the frames reach, read by the same block walk the probe uses. */
+
+/* Append an image descriptor for a u_w x u_h frame at (u_left, u_top) with
+ * the nonsense data of gif_append_frame(). */
+static void
+gif_append_frame_at(GByteArray *p_gif, guint u_left, guint u_top, guint u_w,
+                    guint u_h) {
+   const guint8 u_desc[10] = {0x2C,
+                              (guint8)(u_left & 0xFF),
+                              (guint8)(u_left >> 8),
+                              (guint8)(u_top & 0xFF),
+                              (guint8)(u_top >> 8),
+                              (guint8)(u_w & 0xFF),
+                              (guint8)(u_w >> 8),
+                              (guint8)(u_h & 0xFF),
+                              (guint8)(u_h >> 8),
+                              0x00};
+   const guint8 u_data[5]  = {0x02, 0x02, 0x44, 0x01, 0x00};
+   g_byte_array_append(p_gif, u_desc, sizeof(u_desc));
+   g_byte_array_append(p_gif, u_data, sizeof(u_data));
+}
+
+/* An 8x6-screen GIF with one frame of u_w x u_h at (u_left, u_top) and a
+ * trailer: is it within the caps? */
+static gboolean
+gif_frame_within_bounds(guint u_left, guint u_top, guint u_w, guint u_h) {
+   GByteArray *p_gif = gif_header();
+   gif_append_frame_at(p_gif, u_left, u_top, u_w, u_h);
+   g_byte_array_append(p_gif, (const guint8 *)"\x3B", 1);
+   GError  *p_err = NULL;
+   gboolean b_ok =
+      animation_gif_frames_within_bounds(p_gif->data, p_gif->len, &p_err);
+   if (b_ok) {
+      g_assert_no_error(p_err);
+   } else {
+      g_assert_error(p_err, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED);
+      g_assert_nonnull(strstr(p_err->message, "GIF frame"));
+      g_clear_error(&p_err);
+   }
+   g_byte_array_unref(p_gif);
+   return (b_ok);
+}
+
+/* The review's file: screen 1x1, a 2-entry colour table, one frame of
+ * 60000x60000. Refused, as is any frame that is itself over the caps, or
+ * that its position pushes past them. Negative: frames at exactly the
+ * caps, the fixtures, a 1x1 GIF and a file that is no GIF pass. */
+static void
+test_gif_frames_within_bounds(void) {
+   GError *p_err = NULL;
+
+   const guint8 u_probe[] = {
+      'G',  'I',  'F',  '8',  '9',  'a',  0x01, 0x00, 0x01, 0x00, 0x80, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0x2C, 0x00, 0x00, 0x00, 0x00,
+      0x60, 0xEA, 0x60, 0xEA, 0x00, 0x02, 0x02, 0x44, 0x01, 0x00, 0x3B};
+
+   g_assert_cmpuint(sizeof(u_probe), ==, 35);
+   g_assert_false(
+      animation_gif_frames_within_bounds(u_probe, sizeof(u_probe), &p_err));
+   g_assert_error(p_err, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED);
+   g_assert_nonnull(strstr(p_err->message, "60000x60000"));
+   g_clear_error(&p_err);
+   g_assert_false(
+      animation_gif_frames_within_bounds(u_probe, sizeof(u_probe), NULL));
+
+   g_assert_false(gif_frame_within_bounds(0, 0, 10001, 10001)); /* pixels */
+   g_assert_false(gif_frame_within_bounds(0, 0, 32769, 1));     /* a side */
+   g_assert_false(gif_frame_within_bounds(0, 0, 1, 32769));
+   g_assert_false(gif_frame_within_bounds(32768, 0, 1, 1)); /* by position */
+   g_assert_false(gif_frame_within_bounds(0, 65535, 1, 65535));
+   g_assert_false(gif_frame_within_bounds(0, 0, 40000, 0)); /* no area, but */
+
+   g_assert_true(gif_frame_within_bounds(0, 0, 8, 6));
+   g_assert_true(gif_frame_within_bounds(0, 0, 10000, 10000));
+   g_assert_true(gif_frame_within_bounds(0, 0, 32768, 1));
+   g_assert_true(gif_frame_within_bounds(32767, 0, 1, 1));
+   g_assert_true(gif_frame_within_bounds(0, 0, 0, 0));
+
+   const char *c_fixtures[] = {"anim.gif", "manyframes.gif", "once.gif"};
+   for (gsize u = 0; u < G_N_ELEMENTS(c_fixtures); u++) {
+      gsize   u_len = 0;
+      guint8 *p_buf = read_fixture(c_fixtures[u], &u_len);
+      g_assert_true(animation_gif_frames_within_bounds(p_buf, u_len, &p_err));
+      g_assert_no_error(p_err);
+      g_free(p_buf);
+   }
+   g_assert_true(
+      animation_gif_frames_within_bounds(TINY_GIF, sizeof(TINY_GIF), NULL));
+   g_assert_true(
+      animation_gif_frames_within_bounds(TINY_PNG, sizeof(TINY_PNG), NULL));
+   g_assert_true(animation_gif_frames_within_bounds(NULL, 0, NULL));
+}
+
+/* The frames are bounded TOGETHER, and wherever a decoder may find them:
+ * two frames that are each within the caps but reach 30000 wide and 30000
+ * high between them are refused (a decoder may grow its canvas to hold
+ * both); so is a huge frame behind bytes that are no block, which
+ * gdk-pixbuf 2.42's GIF loader skips to the next ',' -- the probe's walk
+ * stops there, this one must not. What lies behind the trailer is no
+ * frame to any decoder. */
+static void
+test_gif_frames_bounded_together_and_behind_junk(void) {
+   GByteArray *p_gif = gif_header();
+   gif_append_frame_at(p_gif, 0, 0, 30000, 1);
+   gif_append_frame_at(p_gif, 0, 0, 1, 30000);
+   g_assert_false(
+      animation_gif_frames_within_bounds(p_gif->data, p_gif->len, NULL));
+   g_byte_array_unref(p_gif);
+
+   p_gif = gif_header();
+   gif_append_frame_at(p_gif, 0, 0, 8, 6);
+   g_byte_array_append(p_gif, (const guint8 *)"\x99\x00\x07", 3);
+   gif_append_frame_at(p_gif, 0, 0, 60000, 60000);
+   GgazeAnimProbe st_p;
+   g_assert_false(animation_probe(p_gif->data, p_gif->len, &st_p));
+   g_assert_cmpuint(st_p.u_frames, ==, 1); /* the probe stops at the junk */
+   g_assert_false(
+      animation_gif_frames_within_bounds(p_gif->data, p_gif->len, NULL));
+   g_byte_array_unref(p_gif);
+
+   p_gif = gif_header();
+   gif_append_frame_at(p_gif, 0, 0, 8, 6);
+   g_byte_array_append(p_gif, (const guint8 *)"\x3B", 1);
+   gif_append_frame_at(p_gif, 0, 0, 60000, 60000);
+   g_assert_true(
+      animation_gif_frames_within_bounds(p_gif->data, p_gif->len, NULL));
+   g_byte_array_unref(p_gif);
+}
+
+/* Every prefix of a file with a huge frame: never a crash or an over-read
+ * (the copy is sized to the prefix, for ASan), and refused from the byte
+ * that completes the huge descriptor on -- not before, since a descriptor
+ * that is not all there is one no decoder can act on. */
+static void
+test_gif_frames_every_prefix(void) {
+   GByteArray *p_gif = gif_header();
+   gif_append_frame_at(p_gif, 0, 0, 8, 6);
+   gsize u_desc_end = p_gif->len + 10; /* the second descriptor's last byte */
+   gif_append_frame_at(p_gif, 0, 0, 60000, 60000);
+   g_byte_array_append(p_gif, (const guint8 *)"\x3B", 1);
+   for (gsize u = 0; u <= p_gif->len; u++) {
+      guint8 *p_cut = g_memdup2(p_gif->data, u);
+      g_assert_cmpint(animation_gif_frames_within_bounds(p_cut, u, NULL), ==,
+                      u < u_desc_end);
+      g_free(p_cut);
+   }
+   g_byte_array_unref(p_gif);
+}
+
 /* The VP8X animation flag alone is not an animation: the frames are the
  * ANMF chunks, and one of them is a still. Without the flag, ANMF chunks
  * do not count at all. */
@@ -885,6 +1040,12 @@ _add_probe_tests(void) {
                    test_probe_gif_local_color_table);
    g_test_add_func("/animation/probe/gif_garbage_and_cuts",
                    test_probe_gif_garbage_and_cuts);
+   g_test_add_func("/animation/gif_frames/within_bounds",
+                   test_gif_frames_within_bounds);
+   g_test_add_func("/animation/gif_frames/bounded_together_and_behind_junk",
+                   test_gif_frames_bounded_together_and_behind_junk);
+   g_test_add_func("/animation/gif_frames/every_prefix",
+                   test_gif_frames_every_prefix);
    g_test_add_func("/animation/probe/webp_flag_and_frames",
                    test_probe_webp_flag_and_frames);
    g_test_add_func("/animation/probe/webp_bad_sizes",

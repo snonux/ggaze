@@ -107,7 +107,9 @@ GdkTexture *loader_load_finish(GAsyncResult *p_res, GError **p_err);
  * path uses run here, so a crafted header cannot stall the thumbnail pool
  * (best-effort for the GdkPixbuf path, which opens the file again after
  * the sniff's own open: see loader.c's top-of-file comment), together with
- * the dimension cap on what any format declares. Because the sniff opens
+ * the dimension cap: on what a PNG, GIF (its frames too) or WebP declares,
+ * before gdk-pixbuf sees the file, and for every other format on the size
+ * its module announces before it decodes. Because the sniff opens
  * the file first, a missing or unreadable file is
  * reported as a G_IO_ERROR (NOT_FOUND, PERMISSION_DENIED, ...) from GIO,
  * no longer as the G_FILE_ERROR gdk-pixbuf's path-taking call used to
@@ -165,6 +167,10 @@ gboolean loader_sniff_bytes_for_fallback(const guint8 *p_bytes, gsize u_len,
  * paths) or that declares a zero side (a DNL-deferred height): the
  * frame-header walk sizes a JPEG or nothing does. The frame header is
  * found wherever it lies, however much EXIF a camera put ahead of it.
+ * FALSE as well, and without asking gdk-pixbuf, for a PNG, GIF or WebP
+ * whose header -- or, for a GIF, whose frames -- declare more than the
+ * caps: the same guards as the two decodes, so what the loader refuses
+ * the info card does not size.
  * Callers gathering info for arbitrary files should run in a worker (the
  * decode path). */
 gboolean loader_peek_dimensions(GFile *p_file, int *p_w, int *p_h);
