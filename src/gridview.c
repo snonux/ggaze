@@ -65,9 +65,7 @@ G_DEFINE_TYPE(GgazeGrid, ggaze_grid, GTK_TYPE_WIDGET)
 /* Signals (see gridview.h). The grid never names a window action: it says
  * what the user asked for and the owner decides what that means. */
 static guint u_activate_signal    = 0;
-static guint u_navigate_signal    = 0;
 static guint u_mark_signal        = 0;
-static guint u_mark_all_signal    = 0;
 static guint u_open_folder_signal = 0;
 
 static void _queue_visible_thumbnails(GgazeGrid *p_grid);
@@ -580,77 +578,7 @@ _on_child_activated(GtkFlowBox *p_flow, GtkFlowBoxChild *p_child,
    g_signal_emit(p_grid, u_activate_signal, 0);
 }
 
-/* Keys the grid answers itself. Arrow/vi rows and Page Up/Down move the
- * cursor; Left/Right,
- * Ctrl+a and the middle-click mark are reported as signals for the owner to
- * act on (the grid does not know the window's action names). Ctrl+a must be
- * caught here: GtkFlowBox binds it to its own "select-all", which counts as
- * handled even in SINGLE selection mode, so the window's global shortcut
- * would never see it. */
-static gboolean
-_on_flow_key(GtkEventControllerKey *p_key, guint u_kv, guint u_kc,
-             GdkModifierType e_st, gpointer p_data) {
-   (void)p_key;
-   (void)u_kc;
-   GgazeGrid      *p_grid = GGAZE_GRID(p_data);
-   GdkModifierType e_mods = e_st & gtk_accelerator_get_default_mod_mask();
-   if (e_mods == GDK_CONTROL_MASK && u_kv == GDK_KEY_a) {
-      g_signal_emit(p_grid, u_mark_all_signal, 0);
-      return (TRUE);
-   }
-   if (e_mods == GDK_SHIFT_MASK) {
-      /* Shift + a cursor key extends the marks. Caught here, ahead of
-       * GtkFlowBox's own Shift+arrow bindings. */
-      int i_dx = (u_kv == GDK_KEY_Left) ? -1 : (u_kv == GDK_KEY_Right) ? 1 : 0;
-      int i_dy = (u_kv == GDK_KEY_Up) ? -1 : (u_kv == GDK_KEY_Down) ? 1 : 0;
-      if (i_dx != 0 || i_dy != 0) {
-         ggaze_grid_extend_selection(p_grid, i_dx, i_dy);
-         return (TRUE);
-      }
-   }
-   if (e_mods != 0) {
-      return (FALSE); /* other chords belong to the window */
-   }
-   if (u_kv == GDK_KEY_Return || u_kv == GDK_KEY_KP_Enter) {
-      GFile *p_folder = ggaze_grid_get_selected_folder(p_grid);
-      if (p_folder != NULL) {
-         _emit_open_folder(p_grid, p_folder);
-         return (TRUE);
-      }
-      /* Sync navigator.current to the highlighted cell before activating, so
-       * Enter opens the arrow-selected image, not a stale current. */
-      ggaze_grid_sync_current(p_grid);
-      g_signal_emit(p_grid, u_activate_signal, 0);
-      return (TRUE);
-   }
-   if (u_kv == GDK_KEY_j || u_kv == GDK_KEY_Down) {
-      /* Move the cursor down one row; h/l and Left/Right stay linear via the
-       * global win.next/win.prev shortcuts. */
-      ggaze_grid_move_cursor(p_grid, 1);
-      return (TRUE);
-   }
-   if (u_kv == GDK_KEY_k || u_kv == GDK_KEY_Up) {
-      ggaze_grid_move_cursor(p_grid, -1);
-      return (TRUE);
-   }
-   if (u_kv == GDK_KEY_Page_Down || u_kv == GDK_KEY_Page_Up) {
-      /* Caught here like j/k: GtkFlowBox has page bindings of its own,
-       * which move its cursor without the folder-cell rules above. */
-      ggaze_grid_move_page(p_grid, (u_kv == GDK_KEY_Page_Down) ? 1 : -1);
-      return (TRUE);
-   }
-   if (u_kv == GDK_KEY_Left || u_kv == GDK_KEY_Right) {
-      if (ggaze_grid_step_folder(p_grid, (u_kv == GDK_KEY_Left) ? -1 : 1)) {
-         return (TRUE);
-      }
-      g_signal_emit(p_grid, u_navigate_signal, 0,
-                    (u_kv == GDK_KEY_Left) ? -1 : 1);
-      return (TRUE);
-   }
-   return (FALSE); /* everything else (d, v, ...) is a window action */
-}
-
-/* A click (or GtkFlowBox's own Home/End/PageUp/PageDown bindings) moved the
+/* A click (or one of GtkFlowBox's own Home / End bindings) moved the
  * highlight: keep navigator.current in step through the select gate, so the
  * per-image actions (d/D/m/e/!/i) and the header act on the cell the user is
  * looking at, not on whatever was current before the click. Re-entrant
@@ -1292,18 +1220,12 @@ ggaze_grid_class_init(GgazeGridClass *p_klass) {
    u_activate_signal =
       g_signal_new("activate", G_TYPE_FROM_CLASS(p_klass), G_SIGNAL_RUN_LAST, 0,
                    NULL, NULL, g_cclosure_marshal_generic, G_TYPE_NONE, 0);
-   u_navigate_signal = g_signal_new(
-      "navigate", G_TYPE_FROM_CLASS(p_klass), G_SIGNAL_RUN_LAST, 0, NULL, NULL,
-      g_cclosure_marshal_generic, G_TYPE_NONE, 1, G_TYPE_INT);
    u_mark_signal = g_signal_new("mark-requested", G_TYPE_FROM_CLASS(p_klass),
                                 G_SIGNAL_RUN_LAST, 0, NULL, NULL,
                                 g_cclosure_marshal_generic, G_TYPE_NONE, 0);
    u_open_folder_signal = g_signal_new(
       "open-folder", G_TYPE_FROM_CLASS(p_klass), G_SIGNAL_RUN_LAST, 0, NULL,
       NULL, g_cclosure_marshal_generic, G_TYPE_NONE, 1, G_TYPE_FILE);
-   u_mark_all_signal = g_signal_new(
-      "mark-all-requested", G_TYPE_FROM_CLASS(p_klass), G_SIGNAL_RUN_LAST, 0,
-      NULL, NULL, g_cclosure_marshal_generic, G_TYPE_NONE, 0);
 }
 
 static void
@@ -1347,10 +1269,10 @@ ggaze_grid_init(GgazeGrid *p_grid) {
    g_signal_connect(p_grid, "map", G_CALLBACK(_on_map), NULL);
    g_signal_connect(p_grid->p_flow, "child-activated",
                     G_CALLBACK(_on_child_activated), p_grid);
-   GtkEventController *p_key = gtk_event_controller_key_new();
-   gtk_event_controller_set_propagation_phase(p_key, GTK_PHASE_CAPTURE);
-   g_signal_connect(p_key, "key-pressed", G_CALLBACK(_on_flow_key), p_grid);
-   gtk_widget_add_controller(p_grid->p_flow, p_key);
+   /* No key controller: the grid binds no key. Its keys are rows of the
+    * ONE key table (shortcuts.c), and the window's key router runs them
+    * ahead of GtkFlowBox's own bindings (window.c
+    * _table_key_before_widgets). */
    /* Middle-click on a cell toggles its mark (pointer-accessible marks). */
    GtkGesture *p_middle = gtk_gesture_click_new();
    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(p_middle),

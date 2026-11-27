@@ -3863,20 +3863,64 @@ _init_tool_state(GgazeWindow *p_win) {
 
 /* --- key router ----------------------------------------------------------- */
 
-/* The cursor keys in the large view, looked up in the global shortcut table
- * and run from here. They are in that table (Left / Right: previous / next
- * image, Up / Down: pan, Shift: pan sideways), but its GLOBAL-scope
- * controller never got to see them: GtkWindow binds the four arrows to
- * keyboard focus movement and answers first, so in the large view only the
- * vi keys and Page Up / Page Down changed the image. Not in the grid, whose
- * flow box takes the arrows itself (gridview.c _on_flow_key). TRUE iff the
- * key was one of them and ran its action. */
+/* TRUE iff u_keyval + e_state is a key that a widget below the window
+ * answers with a binding of its own in e_view, before the shortcut table
+ * (consulted in the bubble phase at the root) gets to see it:
+ *   - the four arrows: GtkWindow moves the keyboard focus with them, so in
+ *     the large view only the vi keys and the Page keys changed the image;
+ *   - in the grid, GtkFlowBox moves its own cursor with the arrows and the
+ *     Page keys (without the folder-cell and placeholder rules), activates
+ *     on Return / keypad Enter and takes Ctrl+a as its own select-all
+ *     (which counts as handled even in SINGLE selection mode). */
 static gboolean
-_large_view_arrow_key(GgazeWindow *p_win, guint u_keyval,
-                      GdkModifierType e_state) {
-   if (_get_view(p_win) != GGAZE_VIEW_LARGE ||
-       (u_keyval != GDK_KEY_Left && u_keyval != GDK_KEY_Right &&
-        u_keyval != GDK_KEY_Up && u_keyval != GDK_KEY_Down)) {
+_widget_bound_key(GgazeViewMode e_view, guint u_keyval,
+                  GdkModifierType e_state) {
+   gboolean b_grid = (e_view == GGAZE_VIEW_GRID);
+   switch (u_keyval) {
+   case GDK_KEY_Left:
+   case GDK_KEY_Right:
+   case GDK_KEY_Up:
+   case GDK_KEY_Down:
+      return (b_grid || e_view == GGAZE_VIEW_LARGE);
+   case GDK_KEY_Page_Up:
+   case GDK_KEY_Page_Down:
+   case GDK_KEY_Return:
+   case GDK_KEY_KP_Enter:
+      return (b_grid);
+   case GDK_KEY_a:
+      return (b_grid && (e_state & gtk_accelerator_get_default_mod_mask()) ==
+                           GDK_CONTROL_MASK);
+   default:
+      return (FALSE);
+   }
+}
+
+/* TRUE iff the grid keys are the router's to take: the grid is on screen
+ * and the keyboard focus is in it (or nowhere). With the focus elsewhere
+ * -- a header-bar button reached with Tab -- Return presses that button
+ * and the arrows move between the buttons, as in any GTK window. */
+static gboolean
+_focus_is_the_views(GgazeWindow *p_win) {
+   if (_get_view(p_win) != GGAZE_VIEW_GRID) {
+      return (TRUE); /* the large view's arrows: wherever the focus is */
+   }
+   GtkWidget *p_focus = gtk_root_get_focus(GTK_ROOT(p_win));
+   return (p_focus == NULL || p_win->p_grid == NULL ||
+           gtk_widget_is_ancestor(p_focus, GTK_WIDGET(p_win->p_grid)));
+}
+
+/* Run the key's action from the ONE key table when a widget's own binding
+ * would otherwise answer it first (_widget_bound_key). The grid used to
+ * catch its keys in a handler of its own -- a second copy of the table's
+ * rows (arrows, Page keys, Shift+arrows, Return, Ctrl+a) that called the
+ * same grid functions the table's actions call, that every key change had
+ * to be made in as well, and that no test executed. TRUE iff the key ran
+ * its action. */
+static gboolean
+_table_key_before_widgets(GgazeWindow *p_win, guint u_keyval,
+                          GdkModifierType e_state) {
+   if (!_widget_bound_key(_get_view(p_win), u_keyval, e_state) ||
+       !_focus_is_the_views(p_win)) {
       return (FALSE);
    }
    const char *c_action = shortcuts_global_action(u_keyval, e_state);
@@ -3893,11 +3937,11 @@ _large_view_arrow_key(GgazeWindow *p_win, guint u_keyval,
  * active tool's, then the open panel's, are answered (edit-mode.c) and
  * STOPPED, so the table never turns the crop tool's `h` into win.prev --
  * and, with neither on screen, a key goes on to that table untouched (a
- * digit then does nothing). Then the large view's cursor keys
- * (_large_view_arrow_key). A popover with keyboard focus (the m / e / !
- * choosers, the menu) keeps answering its own keys: the move popup's
- * digits must pick a destination, not a preset, and its arrows move its
- * own selection. */
+ * digit then does nothing). Then the keys a widget's own binding would
+ * answer before the table (_table_key_before_widgets). A popover with keyboard
+ * focus (the m / e / ! choosers, the menu) keeps answering its own keys: the
+ * move popup's digits must pick a destination, not a preset, and its arrows
+ * move its own selection. */
 static gboolean
 _key_router_cb(GtkEventControllerKey *p_c, guint u_keyval, guint u_kc,
                GdkModifierType e_state, gpointer p_data) {
@@ -3910,7 +3954,7 @@ _key_router_cb(GtkEventControllerKey *p_c, guint u_keyval, guint u_kc,
       return (GDK_EVENT_PROPAGATE);
    }
    if (ggaze_window_edit_key(p_win, u_keyval, e_state) ||
-       _large_view_arrow_key(p_win, u_keyval, e_state)) {
+       _table_key_before_widgets(p_win, u_keyval, e_state)) {
       return (GDK_EVENT_STOP);
    }
    return (GDK_EVENT_PROPAGATE);
@@ -4431,26 +4475,14 @@ _open_read_prefs(GgazeWindow *p_win, GgazeSort *pe_sort, gboolean *pb_wrap,
    }
 }
 
-/* Grid signals -> window actions. The grid reports intent ("navigate",
- * "mark-requested", "mark-all-requested"); only the window knows which
- * win.* action that maps to, so the widget stays usable without one. */
-static void
-_on_grid_navigate(GgazeGrid *p_grid, gint i_dir, gpointer p_data) {
-   (void)p_grid;
-   gtk_widget_activate_action(GTK_WIDGET(p_data),
-                              (i_dir < 0) ? "win.prev" : "win.next", NULL);
-}
-
+/* Grid signals -> window actions. The grid reports intent
+ * ("mark-requested", "activate", "open-folder"); only the window knows
+ * which win.* action that maps to, so the widget stays usable without
+ * one. Its keys are not signals: the key router runs them from the table. */
 static void
 _on_grid_mark_requested(GgazeGrid *p_grid, gpointer p_data) {
    (void)p_grid;
    gtk_widget_activate_action(GTK_WIDGET(p_data), "win.mark", NULL);
-}
-
-static void
-_on_grid_mark_all_requested(GgazeGrid *p_grid, gpointer p_data) {
-   (void)p_grid;
-   gtk_widget_activate_action(GTK_WIDGET(p_data), "win.mark-all", NULL);
 }
 
 static void
@@ -4493,12 +4525,8 @@ _open_rebuild_grid(GgazeWindow *p_win, gboolean b_hide_trashed) {
       p_win->p_nav, p_win->p_thumb, p_win->i_grid_size, b_hide_trashed));
    g_signal_connect(p_win->p_grid, "activate", G_CALLBACK(_on_grid_activate),
                     p_win);
-   g_signal_connect(p_win->p_grid, "navigate", G_CALLBACK(_on_grid_navigate),
-                    p_win);
    g_signal_connect(p_win->p_grid, "mark-requested",
                     G_CALLBACK(_on_grid_mark_requested), p_win);
-   g_signal_connect(p_win->p_grid, "mark-all-requested",
-                    G_CALLBACK(_on_grid_mark_all_requested), p_win);
    g_signal_connect(p_win->p_grid, "open-folder",
                     G_CALLBACK(_on_grid_open_folder), p_win);
    GFile *p_up = _browse_parent(p_win);

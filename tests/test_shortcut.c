@@ -406,8 +406,8 @@ test_shortcut_full_table_registered(void) {
     * 70 before wb2 + c / R / ] / [ = 74; 6i2 moved the eight digits to the
     * panel (-8) and added x (+1) = 67; Backspace (parent folder) = 68;
     * Shift+Up / Shift+Down (extend the marks) = 70; Ctrl+r (refresh) =
-    * 71; Shift+J / Shift+K = 73. */
-   g_assert_cmpint(g_list_model_get_n_items(G_LIST_MODEL(p_sc)), ==, 73);
+    * 71; Shift+J / Shift+K = 73; keypad Enter (open, xo4) = 74. */
+   g_assert_cmpint(g_list_model_get_n_items(G_LIST_MODEL(p_sc)), ==, 74);
    g_object_unref(p_sc);
    gtk_window_destroy(GTK_WINDOW(p_win));
    drain_main(200);
@@ -640,6 +640,191 @@ test_backspace_fullscreen(void) {
    cleanup_temp_dir(c_dir);
 }
 
+/* Offer the key to the key controllers of p_widget that work in e_phase;
+ * TRUE iff one of them took it. */
+static gboolean
+offer_key(GtkWidget *p_widget, GtkPropagationPhase e_phase, guint u_key,
+          GdkModifierType e_mods) {
+   GListModel *p_ctrls   = gtk_widget_observe_controllers(p_widget);
+   gboolean    b_handled = FALSE;
+   for (guint u = 0; u < g_list_model_get_n_items(p_ctrls) && !b_handled; u++) {
+      GtkEventController *p_c = g_list_model_get_item(p_ctrls, u);
+      if (GTK_IS_EVENT_CONTROLLER_KEY(p_c) &&
+          gtk_event_controller_get_propagation_phase(p_c) == e_phase) {
+         g_signal_emit_by_name(p_c, "key-pressed", u_key, 0, e_mods,
+                               &b_handled);
+      }
+      g_object_unref(p_c);
+   }
+   g_object_unref(p_ctrls);
+   return (b_handled);
+}
+
+/* Deliver a key press along the path GTK takes, as far as a test can walk
+ * it: the capture-phase key controllers from the window down to the focus
+ * widget, the bubble-phase ones back up, and last the window's shortcut
+ * table. (press_key above goes to the table directly, which is why no
+ * test noticed which handler a key pressed in the grid really reached.)
+ * Not walked: the key bindings a GTK widget class installs for itself --
+ * GtkFlowBox's arrows, Page keys, Return and Ctrl+a -- which is exactly
+ * why those keys must be taken in the capture phase, before the flow box
+ * sees them. TRUE iff something took the key. */
+static gboolean
+deliver_key(GgazeWindow *p_win, guint u_key, GdkModifierType e_mods) {
+   GPtrArray *p_path = g_ptr_array_new(); /* focus widget ... window */
+   for (GtkWidget *p_w = gtk_root_get_focus(GTK_ROOT(p_win)); p_w != NULL;
+        p_w            = gtk_widget_get_parent(p_w)) {
+      g_ptr_array_add(p_path, p_w);
+   }
+   if (p_path->len == 0) {
+      g_ptr_array_add(p_path, p_win);
+   }
+   gboolean b_handled = FALSE;
+   for (guint u = p_path->len; u > 0 && !b_handled; u--) {
+      b_handled = offer_key(g_ptr_array_index(p_path, u - 1), GTK_PHASE_CAPTURE,
+                            u_key, e_mods);
+   }
+   for (guint u = 0; u < p_path->len && !b_handled; u++) {
+      b_handled = offer_key(g_ptr_array_index(p_path, u), GTK_PHASE_BUBBLE,
+                            u_key, e_mods);
+   }
+   g_ptr_array_unref(p_path);
+   if (!b_handled) {
+      GtkShortcutController *p_sc = find_shortcut_controller(GTK_WIDGET(p_win));
+      GtkShortcut           *p_s =
+         find_shortcut_by_key(p_sc, gdk_keyval_to_lower(u_key), e_mods);
+      if (p_s != NULL) {
+         fire_shortcut(GTK_WIDGET(p_win), p_s);
+         g_object_unref(p_s);
+         b_handled = TRUE;
+      }
+      g_object_unref(p_sc);
+   }
+   drain_main(50);
+   return (b_handled);
+}
+
+/* The 1-based position the window title shows ("name . 5/17" -> 5). */
+static guint
+title_position(GgazeWindow *p_win) {
+   const char *c_title = gtk_window_get_title(GTK_WINDOW(p_win));
+   const char *c_slash = (c_title != NULL) ? strrchr(c_title, '/') : NULL;
+   g_assert_nonnull(c_slash);
+   const char *c_num = c_slash;
+   while (c_num > c_title && g_ascii_isdigit(c_num[-1])) {
+      c_num--;
+   }
+   return ((guint)g_ascii_strtoull(c_num, NULL, 10));
+}
+
+static gboolean
+title_has(GgazeWindow *p_win, const char *c_text) {
+   const char *c_title = gtk_window_get_title(GTK_WINDOW(p_win));
+   return (c_title != NULL && strstr(c_title, c_text) != NULL);
+}
+
+/* xo4: every key the grid answers, pressed with the focus on a cell, does
+ * its job through the path a real key press takes. These keys had a
+ * handler of their own in the grid (a second copy of the key table that no
+ * test ever executed); they are the window's key router's now. */
+static void
+test_grid_keys_delivered(void) {
+   char        *c_dir = NULL;
+   GgazeWindow *p_win = open_shortcut_folder(&c_dir);
+   GtkStack    *p_st  = ggaze_window_get_stack(p_win);
+   g_assert_cmpuint(title_position(p_win), ==, 1);
+   g_assert_true(deliver_key(p_win, GDK_KEY_Down, 0));
+   guint u_row = title_position(p_win); /* 1 + the columns of a row */
+   g_assert_cmpuint(u_row, >, 2);
+   g_assert_true(deliver_key(p_win, GDK_KEY_Right, 0));
+   g_assert_cmpuint(title_position(p_win), ==, u_row + 1);
+   g_assert_true(deliver_key(p_win, GDK_KEY_Left, 0));
+   g_assert_true(deliver_key(p_win, GDK_KEY_Up, 0));
+   g_assert_cmpuint(title_position(p_win), ==, 1);
+   g_assert_true(deliver_key(p_win, GDK_KEY_j, 0));
+   g_assert_cmpuint(title_position(p_win), ==, u_row);
+   g_assert_true(deliver_key(p_win, GDK_KEY_k, 0));
+   g_assert_true(deliver_key(p_win, GDK_KEY_Page_Down, 0));
+   g_assert_cmpuint(title_position(p_win), >=, u_row);
+   g_assert_true(deliver_key(p_win, GDK_KEY_Page_Up, 0));
+   g_assert_cmpuint(title_position(p_win), ==, 1);
+
+   g_assert_true(deliver_key(p_win, GDK_KEY_Right, GDK_SHIFT_MASK));
+   g_assert_true(title_has(p_win, "2 marked"));
+   g_assert_true(deliver_key(p_win, GDK_KEY_Down, GDK_SHIFT_MASK));
+   g_assert_false(title_has(p_win, "2 marked")); /* a row more */
+   g_assert_true(title_has(p_win, "marked"));
+   g_assert_true(deliver_key(p_win, GDK_KEY_Left, 0)); /* drops the run */
+   g_assert_false(title_has(p_win, "marked"));
+   g_assert_true(deliver_key(p_win, GDK_KEY_a, GDK_CONTROL_MASK));
+   g_assert_true(title_has(p_win, "17 marked"));
+   press_key(p_win, GDK_KEY_Escape, 0);
+   g_assert_false(title_has(p_win, "marked"));
+
+   g_assert_true(deliver_key(p_win, GDK_KEY_Return, 0));
+   GGTEST_WAIT_FOR_VIEW(p_win, 6, 3);
+   g_assert_cmpstr(gtk_stack_get_visible_child_name(p_st), ==, "large");
+   press_key(p_win, GDK_KEY_BackSpace, 0);
+   g_assert_cmpstr(gtk_stack_get_visible_child_name(p_st), ==, "grid");
+   g_assert_true(deliver_key(p_win, GDK_KEY_KP_Enter, 0));
+   GGTEST_WAIT_FOR_VIEW(p_win, 6, 3);
+   g_assert_cmpstr(gtk_stack_get_visible_child_name(p_st), ==, "large");
+   gtk_window_destroy(GTK_WINDOW(p_win));
+   drain_main(300);
+   cleanup_temp_dir(c_dir);
+}
+
+/* The first header-bar button that fires c_action, or NULL. */
+static GtkWidget *
+find_action_button(GtkWidget *p_root, const char *c_action) {
+   if (GTK_IS_BUTTON(p_root) &&
+       g_strcmp0(gtk_actionable_get_action_name(GTK_ACTIONABLE(p_root)),
+                 c_action) == 0) {
+      return (p_root);
+   }
+   for (GtkWidget *p_c = gtk_widget_get_first_child(p_root); p_c != NULL;
+        p_c            = gtk_widget_get_next_sibling(p_c)) {
+      GtkWidget *p_hit = find_action_button(p_c, c_action);
+      if (p_hit != NULL) {
+         return (p_hit);
+      }
+   }
+   return (NULL);
+}
+
+/* The router takes the grid's keys only while the focus is in the grid:
+ * with the focus on a header-bar button (Tab), Return must press THAT
+ * button, as in any GTK window -- the router must leave it alone. */
+static void
+test_router_leaves_header_buttons_their_keys(void) {
+   char        *c_dir = NULL;
+   GgazeWindow *p_win = open_shortcut_folder(&c_dir);
+   GtkStack    *p_st  = ggaze_window_get_stack(p_win);
+   /* In the grid the capture phase takes Return (and the keypad's). */
+   g_assert_true(
+      offer_key(GTK_WIDGET(p_win), GTK_PHASE_CAPTURE, GDK_KEY_KP_Enter, 0));
+   GGTEST_WAIT_FOR_VIEW(p_win, 6, 3);
+   g_assert_cmpstr(gtk_stack_get_visible_child_name(p_st), ==, "large");
+   press_key(p_win, GDK_KEY_BackSpace, 0);
+   g_assert_cmpstr(gtk_stack_get_visible_child_name(p_st), ==, "grid");
+
+   GtkWidget *p_btn = find_action_button(
+      gtk_window_get_titlebar(GTK_WINDOW(p_win)), "win.fullscreen");
+   g_assert_nonnull(p_btn);
+   g_assert_true(gtk_widget_grab_focus(p_btn));
+   drain_main(50);
+   g_assert_true(gtk_root_get_focus(GTK_ROOT(p_win)) == p_btn);
+   g_assert_false(
+      offer_key(GTK_WIDGET(p_win), GTK_PHASE_CAPTURE, GDK_KEY_Return, 0));
+   g_assert_false(
+      offer_key(GTK_WIDGET(p_win), GTK_PHASE_CAPTURE, GDK_KEY_Down, 0));
+   drain_main(50);
+   g_assert_cmpstr(gtk_stack_get_visible_child_name(p_st), ==, "grid");
+   gtk_window_destroy(GTK_WINDOW(p_win));
+   drain_main(300);
+   cleanup_temp_dir(c_dir);
+}
+
 /* bo4: the two-step Esc quit ("Press Esc again or q to quit") counts two
  * presses IN THE GRID. A trip through the large view in between starts
  * over: Esc (hint), Enter, Esc (back to the grid), Esc used to close the
@@ -808,6 +993,9 @@ main(int i_argc, char **c_argv) {
    g_test_add_func("/shortcut/shift_jk_backspace_marks",
                    test_shift_jk_and_backspace_marks);
    g_test_add_func("/shortcut/backspace_fullscreen", test_backspace_fullscreen);
+   g_test_add_func("/shortcut/grid_keys_delivered", test_grid_keys_delivered);
+   g_test_add_func("/shortcut/router_leaves_header_buttons_their_keys",
+                   test_router_leaves_header_buttons_their_keys);
    g_test_add_func("/shortcut/esc_quit_needs_two_presses_in_the_grid",
                    test_esc_quit_needs_two_presses_in_the_grid);
    g_test_add_func("/shortcut/header_buttons_do_not_take_focus",

@@ -148,12 +148,12 @@ void ggaze_grid_detach(GgazeGrid *p_grid);
  *                         argument, the folder to open
  *   "activate"            Enter / double-click on a cell (owner opens the
  *                         large view on the current file).
- *   "navigate" (gint dir) Left (-1) / Right (+1) pressed in the grid.
  *   "mark-requested"      middle-click on a cell (owner toggles the mark on
  *                         the selected cell).
- *   "mark-all-requested"  Ctrl+a pressed in the grid (GtkFlowBox would
- *                         otherwise swallow it as its own select-all).
- * A single click (or a GtkFlowBox Home/End/PageUp/PageDown move) syncs
+ * The grid binds no KEY: its keys are rows of the key table and the owner
+ * calls ggaze_grid_move_cursor / _move_page / _extend_selection /
+ * _step_folder for them.
+ * A single click (or a GtkFlowBox Home / End move) syncs
  * navigator.current to the highlighted cell through the select gate, so the
  * highlighted cell is always the target of per-image actions. */
 

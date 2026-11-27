@@ -167,6 +167,8 @@ static const ShortcutEntry SHORTCUTS[] = {
    {GDK_KEY_t, 0, "win.toggle-view", "Toggle large / grid", "View"},
    {GDK_KEY_Return, 0, "win.enter-large", "Open highlighted image (grid)",
     "View"},
+   {GDK_KEY_KP_Enter, 0, "win.enter-large", "Open highlighted image (grid)",
+    "View"},
    {GDK_KEY_f, 0, "win.fullscreen", "Fullscreen", "View"},
    {GDK_KEY_F11, 0, "win.fullscreen", "Fullscreen", "View"},
    {GDK_KEY_S, GDK_SHIFT_MASK, "win.slideshow", "Start / stop slideshow",
