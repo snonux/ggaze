@@ -9112,6 +9112,78 @@ test_failed_render_under_a_tool_keeps_the_applied_edit(void) {
    tool_fx_close(&fx);
 }
 
+/* --- 6o4: the gate's Save and a held Space ------------------------------- */
+
+/* `s`, then leaving the image before the export has landed: nothing is
+ * saved yet, so the gate asks. The export lands under the prompt and the
+ * preview IS saved; Save then has nothing left to write and the request
+ * goes ahead. It used to export again -- a second, identical copy,
+ * plain-enhanced-1.jpg. The load hook holds the first export until the
+ * prompt is up, so the order is the failing one every time; the gate only
+ * proceeds once its Save is done, so "rot6.jpg is showing" is "whatever
+ * Save wrote is on disk". */
+static void
+test_gate_save_after_the_export_landed_writes_no_copy(void) {
+   DirtyFixture fx = {0};
+   fixture_open(&fx, "ggaze-enhance-gatesaved-XXXXXX");
+   HoldFirst t_hold = {0, 0};
+   enhancer_test_set_load_hook(hold_first_load, &t_hold);
+   fire(fx.p_win, "win.enhance-save"); /* held in its decode */
+   activate_other_cell(&fx);           /* not saved yet: the prompt */
+   GGTEST_ASSERT_DIALOG_UP(GTK_WINDOW(fx.p_win), "Save");
+   g_atomic_int_set(&t_hold.i_release, 1); /* the export lands under it */
+   wait_for_status_prefix(fx.p_win, "Saved plain-enhanced.jpg");
+   enhancer_test_set_load_hook(NULL, NULL);
+   g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win));
+   answer_prompt(&fx, "Save");
+   for (guint u = 0;
+        u < 10000 && strstr(window_title(fx.p_win), "rot6.jpg") == NULL; u++) {
+      g_main_context_iteration(NULL, FALSE);
+      g_usleep(1000);
+   }
+   assert_showing(fx.p_win, "rot6.jpg"); /* the request went ahead */
+   g_assert_true(file_exists_in(fx.c_dir, "plain-enhanced.jpg"));
+   g_assert_false(file_exists_in(fx.c_dir, "plain-enhanced-1.jpg"));
+   fixture_teardown(&fx);
+}
+
+/* Space held while a render lands: the original stays on screen until the
+ * key is released, and the release shows the render that landed meanwhile.
+ * On an image small enough for a full-size preview source there is no
+ * compare original of the source's own, and the hold branch of the texture
+ * override handed back whatever it was given -- the just-rendered preview
+ * -- so the edit appeared under a held Space, with the hold still on. */
+static void
+test_held_space_keeps_the_original_when_a_render_lands(void) {
+   DirtyFixture fx = {0};
+   fixture_open(&fx, "ggaze-enhance-holdland-XXXXXX");
+   ggaze_window_set_hold_original(fx.p_win, TRUE);
+   g_assert_true(viewer_texture(fx.p_win) == fx.p_orig);
+   guint u_renders = ggaze_window_enhance_render_count(fx.p_win);
+   fire(fx.p_win, "win.enhance-2"); /* a render starts under the held Space */
+   wait_for_settled(fx.p_win);
+   ggtest_drain_main(100);
+   g_assert_cmpuint(ggaze_window_enhance_render_count(fx.p_win), ==,
+                    u_renders + 1);
+   g_assert_true(viewer_texture(fx.p_win) == fx.p_orig); /* still held */
+   ggaze_window_set_hold_original(fx.p_win, FALSE);
+   GdkTexture *p_now = viewer_texture(fx.p_win);
+   g_assert_true(p_now != fx.p_orig); /* the render that landed meanwhile */
+   g_assert_true(p_now != fx.p_mod);
+   g_assert_nonnull(strstr(window_title(fx.p_win), "Brightness"));
+   revert_edits(fx.p_win);
+   ggtest_drain_main(300);
+   fixture_teardown(&fx);
+}
+
+static void
+add_gate_and_hold_tests(void) {
+   g_test_add_func("/enhance_flow/gate_save_after_the_export_landed",
+                   test_gate_save_after_the_export_landed_writes_no_copy);
+   g_test_add_func("/enhance_flow/held_space_keeps_the_original",
+                   test_held_space_keeps_the_original_when_a_render_lands);
+}
+
 static void
 add_failed_edit_tests(void) {
    g_test_add_func(
@@ -9173,5 +9245,6 @@ main(int i_argc, char **c_argv) {
    add_icc_tests();
    add_scaled_preview_tests();
    add_failed_edit_tests();
+   add_gate_and_hold_tests();
    return (g_test_run());
 }

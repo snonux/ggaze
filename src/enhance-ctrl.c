@@ -704,23 +704,45 @@ _compare_original(EnhanceCtrl *p_ctrl) {
    return (enhancer_source_get_original(p_ctrl->p_source));
 }
 
+/* What a held Space shows, in enhance_ctrl_set_hold_original's order: the
+ * compare original of a scaled preview (_compare_original), else the
+ * managed original once fetched, else the original as the viewer last
+ * showed it (p_orig_tex); NULL only while that decode has not landed. */
+static GdkTexture *
+_held_original(EnhanceCtrl *p_ctrl) {
+   GdkTexture *p_cmp = _compare_original(p_ctrl);
+   if (p_cmp != NULL) {
+      return (p_cmp);
+   }
+   return (p_ctrl->p_managed_orig != NULL ? p_ctrl->p_managed_orig
+                                          : p_ctrl->p_orig_tex);
+}
+
 /* Under hold-Space the compare original (_compare_original, else the
- * managed original once fetched) stands for the original: it is what the
- * screen shows then, so the window's texture choke point keeps it up and
+ * managed original once fetched, else the original as last shown) stands
+ * for the original: it is what the screen shows then, so the window's
+ * texture choke point keeps it up and
  * the info card (window.c _info_texture_for) plots it as the current
  * file's -- without this the histogram went blank whenever Space showed a
- * managed original. */
+ * managed original.
+ *
+ * The texture handed in is the last resort only, for the moment no
+ * original is known (_held_original). It used to be the fallback right
+ * after the managed original, and what is handed in is not always a
+ * decode of the file: _apply_landed passes the render that just landed,
+ * so with a full-size source (no compare original) and an unmanaged file
+ * a preset toggled under a held Space put the NEW preview on screen while
+ * the hold was still on (6o4). A decode handed in is p_orig_tex already --
+ * the choke point teaches it (enhance_ctrl_texture_shown) before it asks
+ * here -- so nothing changes for it. */
 GdkTexture *
 enhance_ctrl_override_texture(EnhanceCtrl *p_ctrl, GdkTexture *p_tex) {
    if (p_ctrl == NULL || !_has_work(p_ctrl) || p_ctrl->p_enhance_tex == NULL) {
       return (p_tex);
    }
    if (p_ctrl->b_hold_original) {
-      GdkTexture *p_cmp = _compare_original(p_ctrl);
-      if (p_cmp != NULL) {
-         return (p_cmp);
-      }
-      return (p_ctrl->p_managed_orig != NULL ? p_ctrl->p_managed_orig : p_tex);
+      GdkTexture *p_held = _held_original(p_ctrl);
+      return (p_held != NULL ? p_held : p_tex);
    }
    return (p_ctrl->p_enhance_tex);
 }
@@ -839,18 +861,12 @@ enhance_ctrl_set_hold_original(EnhanceCtrl *p_ctrl, gboolean b_hold) {
        * not landed yet (a rewrite's rescan forgot it, the reload is in
        * flight): a silent no-op then rather than a synchronous re-decode
        * on the main thread. */
-      GdkTexture *p_cmp  = _compare_original(p_ctrl);
-      GdkTexture *p_orig = p_ctrl->p_managed_orig != NULL
-                              ? p_ctrl->p_managed_orig
-                              : p_ctrl->p_orig_tex;
-      if (p_cmp != NULL) {
-         p_orig = p_cmp; /* a scaled preview: its own source (8l2) */
-      }
+      GdkTexture *p_orig = _held_original(p_ctrl); /* that very order */
       if (p_orig != NULL) {
          _show_texture(p_ctrl, p_orig);
       }
-      if (p_cmp == NULL) {
-         _fetch_managed_original(p_ctrl);
+      if (_compare_original(p_ctrl) == NULL) {
+         _fetch_managed_original(p_ctrl); /* full size: the exact compare */
       }
    } else if (p_ctrl->p_enhance_tex != NULL) {
       _show_texture(p_ctrl, p_ctrl->p_enhance_tex);

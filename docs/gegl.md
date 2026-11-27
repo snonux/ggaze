@@ -73,7 +73,11 @@ editing remains a non-goal.
   works with or without the panel (the window binds it), and never touches
   the mask. A preview rendered from a scaled source compares against that
   source itself (the same resolution and the same decode), so only the
-  presets differ between the two.
+  presets differ between the two. The original stays up for as long as the
+  key is held, also when a render lands meanwhile (a preset toggled under
+  the hold): the release shows it (6o4 — on a small image, whose preview
+  source is full size, the landing render used to appear under the held
+  key).
 
 ### The live preview renders at display resolution (8l2, decision #53)
 
@@ -186,7 +190,10 @@ decodes the whole file through GEGL for its source — once per image.
   opening a different file/folder, or quitting (`q` **or** the window
   manager's close button / Alt+F4) with an **unsaved** preview prompts
   Save/Discard/Cancel; a Save whose export fails keeps the preview and does
-  not proceed (it is not silently downgraded to Discard). At most one prompt is
+  not proceed (it is not silently downgraded to Discard). A Save that finds
+  the preview saved meanwhile — `s` was pressed just before, its export
+  landed while the prompt was up — writes nothing and proceeds (6o4: it
+  used to export the same state again, to `X-enhanced-1.jpg`). At most one prompt is
   outstanding per window: a second request that the modal grab cannot swallow
   (Alt+F4, a single-instance D-Bus open, a drop) is queued in a single slot and
   retried through the same gate once the prompt is answered in favour of

@@ -362,9 +362,13 @@ gboolean enhance_ctrl_is_open(EnhanceCtrl *p_ctrl);
 
 /* The hot-path override: returns the texture the viewer should show given the
  * natural candidate p_tex. An active, non-hold-original preview wins; under
- * hold-Space a fetched managed original (a colour-managed file's original
- * through the render's own decode) stands for p_tex -- so the info card
- * plots it too; else p_tex is returned unchanged. Called from the window's
+ * hold-Space the original the hold shows does -- a scaled preview's own
+ * source, else a fetched managed original (a colour-managed file's original
+ * through the render's own decode), else the original as the viewer last
+ * showed it -- so the info card plots it too, and a render that lands while
+ * Space is held (it is handed in here as p_tex) does not replace the
+ * original on screen (6o4); p_tex itself only while no original is known.
+ * With no preview p_tex is returned unchanged. Called from the window's
  * single texture choke point (_show_texture). A pure query: it learns nothing.
  */
 GdkTexture *enhance_ctrl_override_texture(EnhanceCtrl *p_ctrl,
