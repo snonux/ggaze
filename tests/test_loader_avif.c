@@ -15,9 +15,11 @@
 
 #include "loader/loader.h"
 
+#include <avif/avif.h>
 #include <gdk/gdk.h>
 #include <gio/gio.h>
 #include <glib.h>
+#include <string.h>
 #include <unistd.h>
 
 static GdkTexture *
@@ -108,11 +110,179 @@ test_avif_cancelled(void) {
    g_free(c_path);
 }
 
+/* --- irot / imir (task tn4) ------------------------------------------------
+ *
+ * libavif hands the caller the coded pixels and leaves the container's
+ * transformative properties to it. The cases below encode a 64x32 picture
+ * with ONE bright 16x16 corner (top-left as coded) under an irot and/or
+ * imir, load it through the backend and ask which corner of the texture is
+ * bright: the marker's position pins the direction of the rotation, the
+ * axis of the mirror and the order of the two, which the size alone cannot
+ * (a 90 and a 270 degree turn give the same 32x64). The expected corners
+ * are what libheif 1.23, which applies the properties itself, shows for the
+ * same files -- the two backends must agree, since either may claim an
+ * AVIF. */
+
+enum {
+   MARK_W     = 64,
+   MARK_H     = 32,
+   MARK_BLOCK = 16
+};
+
+/* Which corner of a picture the bright block is in. */
+typedef enum {
+   CORNER_TOP_LEFT,
+   CORNER_TOP_RIGHT,
+   CORNER_BOTTOM_LEFT,
+   CORNER_BOTTOM_RIGHT,
+   CORNER_NONE /* no corner, or more than one: not a marked picture */
+} Corner;
+
+typedef struct {
+   const gchar *c_name;
+   guint32      u_flags;  /* avifTransformFlags to encode */
+   guint8       u_angle;  /* irot.angle: x 90 degrees anti-clockwise */
+   guint8       u_axis;   /* imir.axis: 0 top<->bottom, 1 left<->right */
+   gint         i_w;      /* expected texture width */
+   gint         i_h;      /* expected texture height */
+   Corner       e_corner; /* expected corner of the marker */
+} TransformCase;
+
+static const TransformCase g_a_transform_cases[] = {
+   /* The control: no transform, the marker stays where it was coded. */
+   {"none", AVIF_TRANSFORM_NONE, 0, 0, 64, 32, CORNER_TOP_LEFT},
+   {"irot_90", AVIF_TRANSFORM_IROT, 1, 0, 32, 64, CORNER_BOTTOM_LEFT},
+   {"irot_180", AVIF_TRANSFORM_IROT, 2, 0, 64, 32, CORNER_BOTTOM_RIGHT},
+   {"irot_270", AVIF_TRANSFORM_IROT, 3, 0, 32, 64, CORNER_TOP_RIGHT},
+   {"imir_axis0", AVIF_TRANSFORM_IMIR, 0, 0, 64, 32, CORNER_BOTTOM_LEFT},
+   {"imir_axis1", AVIF_TRANSFORM_IMIR, 0, 1, 64, 32, CORNER_TOP_RIGHT},
+   /* Rotation first, then the mirror (MIAF 7.3.6.7): 90 degrees puts the
+    * marker bottom-left, the left<->right mirror then bottom-right. The
+    * other order would end top-left. */
+   {"irot_90_then_imir_axis1", AVIF_TRANSFORM_IROT | AVIF_TRANSFORM_IMIR, 1, 1,
+    32, 64, CORNER_BOTTOM_RIGHT},
+   /* The same for the top<->bottom mirror, whose "bottom" is the rotated
+    * picture's (64 rows down, not 32): top-left; the other order would end
+    * bottom-right. */
+   {"irot_90_then_imir_axis0", AVIF_TRANSFORM_IROT | AVIF_TRANSFORM_IMIR, 1, 0,
+    32, 64, CORNER_TOP_LEFT},
+};
+
+/* A MARK_W x MARK_H 4:4:4 picture: dark grey, the top-left MARK_BLOCK
+ * square bright. (transfer full) */
+static avifImage *
+marked_image_new(void) {
+   avifImage *p_img =
+      avifImageCreate(MARK_W, MARK_H, 8, AVIF_PIXEL_FORMAT_YUV444);
+   g_assert_nonnull(p_img);
+   g_assert_cmpint(avifImageAllocatePlanes(p_img, AVIF_PLANES_YUV), ==,
+                   AVIF_RESULT_OK);
+   for (guint y = 0; y < MARK_H; y++) {
+      guint8 *p_y = p_img->yuvPlanes[AVIF_CHAN_Y] +
+                    (gsize)y * p_img->yuvRowBytes[AVIF_CHAN_Y];
+      memset(p_y, 30, MARK_W);
+      if (y < MARK_BLOCK) {
+         memset(p_y, 230, MARK_BLOCK);
+      }
+      memset(p_img->yuvPlanes[AVIF_CHAN_U] +
+                (gsize)y * p_img->yuvRowBytes[AVIF_CHAN_U],
+             128, MARK_W);
+      memset(p_img->yuvPlanes[AVIF_CHAN_V] +
+                (gsize)y * p_img->yuvRowBytes[AVIF_CHAN_V],
+             128, MARK_W);
+   }
+   return (p_img);
+}
+
+/* Encode the marked picture with p_case's transform into a new temp file.
+ * Returns its path (caller unlinks and frees), or NULL when this libavif
+ * was built without an AV1 encoder. */
+static gchar *
+write_marked_avif(const TransformCase *p_case) {
+   avifImage   *p_img  = marked_image_new();
+   avifEncoder *p_enc  = avifEncoderCreate();
+   avifRWData   st_out = AVIF_DATA_EMPTY;
+   gchar       *c_path = NULL;
+
+   p_img->transformFlags = p_case->u_flags;
+   p_img->irot.angle     = p_case->u_angle;
+   p_img->imir.axis      = p_case->u_axis;
+   p_enc->speed          = AVIF_SPEED_FASTEST;
+
+   avifResult e_r = avifEncoderWrite(p_enc, p_img, &st_out);
+   if (e_r != AVIF_RESULT_NO_CODEC_AVAILABLE) {
+      g_assert_cmpstr(avifResultToString(e_r), ==, "OK");
+      GError *p_err = NULL;
+      gint    i_fd = g_file_open_tmp("ggaze-avif-XXXXXX.avif", &c_path, &p_err);
+      g_assert_no_error(p_err);
+      close(i_fd);
+      g_file_set_contents(c_path, (const gchar *)st_out.data,
+                          (gssize)st_out.size, &p_err);
+      g_assert_no_error(p_err);
+   }
+   avifRWDataFree(&st_out);
+   avifEncoderDestroy(p_enc);
+   avifImageDestroy(p_img);
+   return (c_path);
+}
+
+/* The corner of p_tex whose MARK_BLOCK square is bright, sampled at the
+ * square's centre; CORNER_NONE unless exactly one is. */
+static Corner
+marked_corner(GdkTexture *p_tex) {
+   gint    i_w  = gdk_texture_get_width(p_tex);
+   gint    i_h  = gdk_texture_get_height(p_tex);
+   guchar *p_px = g_malloc0((gsize)i_w * (gsize)i_h * 4u);
+   gdk_texture_download(p_tex, p_px, (gsize)i_w * 4u);
+   const gint a_x[]   = {MARK_BLOCK / 2, i_w - MARK_BLOCK / 2};
+   const gint a_y[]   = {MARK_BLOCK / 2, i_h - MARK_BLOCK / 2};
+   Corner     e_found = CORNER_NONE;
+   guint      u_found = 0;
+   for (guint i = 0; i < 4; i++) {
+      gsize u_off = ((gsize)a_y[i / 2] * (gsize)i_w + (gsize)a_x[i % 2]) * 4u;
+      if (p_px[u_off] > 128) {
+         e_found = (Corner)i;
+         u_found++;
+      }
+   }
+   g_free(p_px);
+   return (u_found == 1 ? e_found : CORNER_NONE);
+}
+
+static void
+test_avif_transform(gconstpointer p_data) {
+   const TransformCase *p_case = p_data;
+   gchar               *c_path = write_marked_avif(p_case);
+   if (c_path == NULL) {
+      g_test_skip("this libavif has no AV1 encoder");
+      return;
+   }
+   GFile      *p_file = g_file_new_for_path(c_path);
+   GError     *p_err  = NULL;
+   GdkTexture *p_tex  = loader_load(p_file, NULL, &p_err);
+   g_assert_no_error(p_err);
+   g_assert_nonnull(p_tex);
+   g_assert_cmpint(gdk_texture_get_width(p_tex), ==, p_case->i_w);
+   g_assert_cmpint(gdk_texture_get_height(p_tex), ==, p_case->i_h);
+   g_assert_cmpint(marked_corner(p_tex), ==, p_case->e_corner);
+   g_object_unref(p_tex);
+   g_object_unref(p_file);
+   unlink(c_path);
+   g_free(c_path);
+}
+
 int
 main(int i_argc, char **c_argv) {
    g_test_init(&i_argc, &c_argv, NULL);
    g_test_add_func("/loader/avif/dims", test_avif_dims);
    g_test_add_func("/loader/avif/corrupt", test_avif_corrupt);
    g_test_add_func("/loader/avif/cancelled", test_avif_cancelled);
+   for (guint i = 0; i < G_N_ELEMENTS(g_a_transform_cases); i++) {
+      gchar *c_test = g_strdup_printf("/loader/avif/transform/%s",
+                                      g_a_transform_cases[i].c_name);
+      g_test_add_data_func(c_test, &g_a_transform_cases[i],
+                           test_avif_transform);
+      g_free(c_test);
+   }
    return (g_test_run());
 }
