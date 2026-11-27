@@ -308,7 +308,14 @@ decodes the whole file through GEGL for its source — once per image.
     token in the C locale, finite and inside the property's own range; a
     boolean is `true` or `false`. `exposure=1,5` ran as 1.0, `exposure=abc`
     as 0 and an int out of range as the op's default, all without a word;
-    each is `bad value '1,5' for property 'exposure'` now.
+    each is `bad value '1,5' for property 'exposure'` now;
+  - no property names a file: a `GeglParamFilePath` or URI property
+    (`gegl:layer src=…`, `gegl:convert-space path=…`) is refused before it
+    is set — `property 'src' names a file`. GEGL opens the file inside the
+    property setter, so merely *building* such a chain did blocking file
+    I/O on the main thread for every key typed into the Preferences entry
+    (a FIFO or a stalled mount hung the dialog), and the preset painted
+    another file into the picture.
 
   Preferences shows the message on the entry's hint line and does not
   store such a graph. A stored one (written by `gsettings`, or made wrong

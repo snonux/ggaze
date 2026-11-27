@@ -44,6 +44,12 @@
 #include "streamread.h"    /* bounded reads + CRC-32 for the PNG check */
 #include "transform.h"
 
+/* GEGL's own property kinds: which of a user graph's properties name a
+ * file (after ggaze-config.h, which says whether there is a GEGL). */
+#if GGAZE_HAVE_GEGL
+#include <gegl-paramspecs.h>
+#endif
+
 /* The export's JPEG encoder, where the `jpeg` feature gives a libjpeg to
  * link (as loader/intact.c: after ggaze-config.h, which says so). */
 #if GGAZE_HAVE_JPEG
@@ -579,6 +585,7 @@ _parse_int(const char *c_text, gint i_min, gint i_max, gint *pi_out) {
 typedef enum {
    _VALUE_OK = 0,
    _VALUE_BAD,        /* not a value of the property's type and range */
+   _VALUE_NAMES_FILE, /* a file path or URI: a preset reads no files */
    _VALUE_UNSUPPORTED /* a property type the graph text cannot carry */
 } _ValueResult;
 
@@ -588,6 +595,15 @@ typedef enum {
  * as it is. */
 static _ValueResult
 _value_from_text(GParamSpec *p_spec, const char *c_text, GValue *p_val) {
+   /* Before the string branch they would otherwise fall into: GEGL opens
+    * the file INSIDE the property setter (gegl:layer src=, gegl:
+    * convert-space path=, ...), so merely building the chain -- which
+    * Preferences does on the main thread for every key typed -- would do
+    * blocking file I/O (a FIFO or a stalled mount hung the dialog), and a
+    * preset would paint another file into the picture. */
+   if (GEGL_IS_PARAM_SPEC_FILE_PATH(p_spec) || GEGL_IS_PARAM_SPEC_URI(p_spec)) {
+      return (_VALUE_NAMES_FILE);
+   }
    if (G_IS_PARAM_SPEC_DOUBLE(p_spec)) {
       const GParamSpecDouble *p_d = G_PARAM_SPEC_DOUBLE(p_spec);
       gdouble                 d   = 0.0;
@@ -645,6 +661,11 @@ _set_prop(GeglNode *p_node, const char *c_pair, GError **p_err) {
    if (e_res == _VALUE_BAD) {
       g_set_error(p_err, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
                   "bad value '%s' for property '%s'", c_eq + 1, c_prop);
+   } else if (e_res == _VALUE_NAMES_FILE) {
+      g_set_error(p_err, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+                  "property '%s' names a file \u2014 a preset works on the "
+                  "image alone",
+                  c_prop);
    } else if (e_res == _VALUE_UNSUPPORTED) {
       g_set_error(p_err, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
                   "unknown or unsupported property '%s'", c_prop);

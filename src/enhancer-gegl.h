@@ -44,6 +44,10 @@ G_BEGIN_DECLS
  *    used to run as 1.0, "exposure=abc" as 0 and an int out of range as
  *    the op's default; they are "bad value '1,5' for property 'exposure'"
  *    now;
+ *  - no property names a file (a GeglParamFilePath or URI: gegl:layer
+ *    src=, gegl:convert-space path=): GEGL opens the file inside the
+ *    property setter, so such a property is refused before it is set --
+ *    "property 'src' names a file";
  *  - a strength placeholder, if any, is well formed (preset-strength.h).
  *
  * All but the first are G_IO_ERROR_INVALID_ARGUMENT. The chain puts the
@@ -53,8 +57,10 @@ G_BEGIN_DECLS
 
 /* TRUE iff c_graph would build (the rules above); else FALSE with p_err
  * saying which rule and where, without the preset's name. Builds the
- * chain on a 1x1 buffer and processes nothing, so it is cheap enough for
- * the Preferences entry to run on every change. Needs gegl_init(), like
+ * chain on a 1x1 buffer and processes nothing -- and sets no property that
+ * names a file, the one way building a chain could do I/O -- so it is
+ * cheap enough for the Preferences entry to run on every change, on the
+ * main thread. Needs gegl_init(), like
  * every function here. */
 gboolean enhancer_graph_check(const char *c_graph, GError **p_err);
 

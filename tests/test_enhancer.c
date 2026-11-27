@@ -8,6 +8,7 @@
 #include <signal.h>
 #include <string.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 /* Query the platform content type for p_path; return a non-NULL string
@@ -1934,6 +1935,25 @@ test_user_graph_must_be_filters(void) {
    _assert_graph_refused(c_graph, "'gegl:save' is not a filter");
    g_free(c_graph);
    g_assert_false(g_file_test(c_png, G_FILE_TEST_EXISTS));
+
+   /* 4o4 review: a FILTER can name a file too -- gegl:layer's src is a
+    * GeglParamFilePath, and GEGL opens the file inside the property
+    * setter. That put blocking file I/O on the main thread for every key
+    * typed into the Preferences entry (a FIFO or a dead network mount hung
+    * the dialog for good) and rendered another file into the picture. A
+    * property of that kind is refused before it is ever set: the FIFO
+    * below would never return from an open. */
+   c_graph = g_strdup_printf("gegl:layer src=%s", c_other);
+   _assert_graph_refused(c_graph, "property 'src' names a file");
+   g_free(c_graph);
+   char *c_fifo = g_build_filename(c_dir, "pipe.png", NULL);
+   g_assert_cmpint(mkfifo(c_fifo, 0600), ==, 0);
+   c_graph = g_strdup_printf("gegl:layer src=%s", c_fifo);
+   _assert_graph_refused(c_graph, "property 'src' names a file");
+   g_free(c_graph);
+   g_assert_cmpint(g_unlink(c_fifo), ==, 0);
+   g_free(c_fifo);
+
    g_assert_cmpint(g_rmdir(c_dir), ==, 0); /* nothing was written into it */
    g_free(c_other);
    g_free(c_png);
