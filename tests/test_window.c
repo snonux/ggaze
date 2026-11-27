@@ -51,9 +51,11 @@
 #include "window.h"
 
 #include "ggaze-config.h"
+#include "gtk_helpers.h"
 #include "histogram-view.h"
 #include "histogram.h"
 #include "loader/animation.h"
+#include "temp_dir.h"
 #include "viewer.h"
 
 #if GGAZE_HAVE_GEGL
@@ -557,6 +559,55 @@ test_status_clears_plot(void) {
    close_window_and_folder(p_win, c_dir);
 }
 
+/* TRUE iff the status line / info card currently reads c_part somewhere. */
+static gboolean
+status_has(GgazeWindow *p_win, const char *c_part) {
+   GtkWidget *p_lbl = ggaze_window_get_info_label(p_win);
+   return (gtk_widget_get_visible(p_lbl) &&
+           g_strstr_len(gtk_label_get_text(GTK_LABEL(p_lbl)), -1, c_part) !=
+              NULL);
+}
+
+/* jn4: `E` answered through its real confirm, with the folder it asked
+ * about still open -- the other half of test_delete_safety's
+ * empty_trash_refused_after_folder_replaced, so the guard added there cannot
+ * quietly turn Empty Trash into a no-op. "Cancel" keeps the binned file;
+ * "Empty Trash" deletes it for good, leaves the folder's own files alone,
+ * says how many went, and `u` has nothing left to bring back. */
+static void
+test_empty_trash_confirm_empties_and_clears_undo(void) {
+   char        *c_dir = NULL;
+   GgazeWindow *p_win = open_two_image_folder(&c_dir);
+   GFile       *p_binned =
+      g_file_new_build_filename(c_dir, ".Trash", "plain.jpg", NULL);
+   GFile *p_other = g_file_new_build_filename(c_dir, "rot6.jpg", NULL);
+
+   fire(p_win, "win.trash"); /* `d`: plain.jpg -> .Trash, undoable */
+   drain_main(200);
+   g_assert_true(g_file_query_exists(p_binned, NULL));
+
+   fire(p_win, "win.empty-trash");
+   g_assert_true(ggtest_click_dialog_button(GTK_WINDOW(p_win), "Cancel"));
+   drain_main(300);
+   g_assert_true(g_file_query_exists(p_binned, NULL)); /* Cancel keeps it */
+
+   fire(p_win, "win.empty-trash");
+   g_assert_true(ggtest_click_dialog_button(GTK_WINDOW(p_win), "Empty Trash"));
+   drain_main(300);
+   g_assert_false(g_file_query_exists(p_binned, NULL));
+   g_assert_true(g_file_query_exists(p_other, NULL)); /* not in the Trash */
+   g_assert_true(status_has(p_win, "Emptied Trash (1 file)"));
+
+   fire(p_win, "win.undo");
+   g_assert_true(status_has(p_win, "Nothing to undo"));
+
+   g_object_unref(p_binned);
+   g_object_unref(p_other);
+   gtk_window_destroy(GTK_WINDOW(p_win));
+   drain_main(300);
+   ggtest_cleanup_temp_dir(c_dir); /* recursive: the emptied .Trash is left */
+}
+
 /* Third review on 0c2: `t` with a file card up used to leave the large
  * view's plot on the card over the grid for the rest of its 5 s, though the
  * grid card has no plot (docs/ui-and-interactions.md). The view switch now
@@ -782,6 +833,8 @@ main(int i_argc, char **c_argv) {
    g_test_add_func("/window/info_no_plot_while_loading",
                    test_info_no_plot_while_loading);
    g_test_add_func("/window/status_clears_plot", test_status_clears_plot);
+   g_test_add_func("/window/empty_trash_confirm_empties_and_clears_undo",
+                   test_empty_trash_confirm_empties_and_clears_undo);
    g_test_add_func("/window/toggle_view_follows_card",
                    test_toggle_view_follows_card);
    g_test_add_func("/window/enhance_a_is_safe_with_and_without_gegl",

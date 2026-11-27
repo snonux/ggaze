@@ -271,12 +271,15 @@ test_undo = executable(
 )
 test('undo', test_undo, suite : 'unit', env : fixtures_env)
 
+# Links the helpers for temp_dir.c only (the archive pulls in just that
+# object, which needs gio): the Empty Trash cases build symlinked .Trash
+# folders, and its teardown unlinks a link instead of following it.
 test_trash = executable(
    'test_trash',
    ['test_trash.c', ggaze_conf_h],
-   include_directories : [inc, src_inc],
+   include_directories : [inc, src_inc, test_helpers_inc],
    dependencies : [glib_dep, gio_dep],
-   link_with : ggaze_lib,
+   link_with : [ggaze_lib, test_helpers_lib],
    install : false,
 )
 test('trash', test_trash, suite : 'unit', env : fixtures_env)
@@ -781,9 +784,9 @@ test('temp_dir', test_temp_dir, suite : 'unit')
 test_window = executable(
    'test_window',
    ['test_window.c', ggaze_conf_h],
-   include_directories : [inc, src_inc],
+   include_directories : [inc, src_inc, test_helpers_inc],
    dependencies : ggaze_deps + (gegl_dep.found() ? [gegl_dep] : []),
-   link_with : ggaze_lib,
+   link_with : [ggaze_lib, test_helpers_lib],
    install : false,
 )
 # is_parallel : false -- see "suites that need exclusive use of the
@@ -802,6 +805,10 @@ test_window = executable(
 # a second place, to save 2.3 s in two lanes. A wrong answer there is a
 # reintroduced flake in the GEGL lanes; the right answer is worth 2.3 s. Do
 # not "optimise" this without re-reading this paragraph.
+#
+# Links the helpers since jn4: its Empty Trash subtest answers the real
+# confirm dialog (gtk_helpers.c) and takes a folder with a .Trash down
+# (temp_dir.c).
 test('window', test_window, suite : 'integration', env : fixtures_env,
    is_parallel : false)
 

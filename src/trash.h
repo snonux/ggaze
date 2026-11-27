@@ -48,10 +48,14 @@ gboolean trash_can_undo(Trash *p_t);
 /* Permanently delete every file in the folder's .Trash (the "Empty Trash"
  * menu action). Stops at the first failure with p_err set; *p_deleted counts
  * the files removed either way. Clears the one-level undo. A missing .Trash
- * is an empty one (TRUE, 0 deleted). */
+ * is an empty one (TRUE, 0 deleted). A .Trash that is not a real directory
+ * -- a symlink above all, whose TARGET's files this would delete -- is
+ * refused like trash_bin refuses it: FALSE, G_IO_ERROR_NOT_DIRECTORY,
+ * nothing deleted and the undo left as it was. */
 gboolean trash_empty(Trash *p_t, guint *p_deleted, GError **p_err);
 
-/* Number of files currently in the folder's .Trash (0 when absent). */
+/* Number of files currently in the folder's .Trash: 0 when it is absent,
+ * and 0 when it is not a real directory (what trash_empty would refuse). */
 guint trash_count(Trash *p_t);
 
 G_END_DECLS

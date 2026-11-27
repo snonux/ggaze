@@ -31,6 +31,9 @@
  * what a dispose underneath it does, and what "the user got rid of the
  * question" means for a dialog that permanently deletes files.
  *
+ * Task jn4 added the same folder-replaced scenario for the OTHER permanent
+ * delete behind a prompt, `E` (Empty Trash), driven through its real dialog.
+ *
  * Needs a display (integration suite; CI uses xvfb).
  *
  * Copyright (c) 2026 ggaze contributors
@@ -38,6 +41,7 @@
  *:*/
 
 #include "gtk_helpers.h"
+#include "temp_dir.h"
 #include "viewer.h"
 #include "window.h"
 
@@ -522,6 +526,80 @@ test_confirming_deletes_the_marked_files(void) {
    fixture_confirm_teardown(&fx);
 }
 
+/* --- jn4: the Empty Trash confirm, on screen ------------------------------
+ *
+ * `E` asks "Permanently delete N files in this folder's Trash?" and the
+ * answer arrives asynchronously, like the `D` confirm above -- so the same
+ * single-instance open / drop can replace the folder underneath it. */
+
+/* Put a file into c_dir/.Trash, as an earlier session's `d` left it. */
+static void
+put_in_trash(const char *c_dir, const char *c_name) {
+   char *c_td = g_build_filename(c_dir, ".Trash", NULL);
+   g_assert_cmpint(g_mkdir_with_parents(c_td, 0700), ==, 0);
+   char *c_p = g_build_filename(c_td, c_name, NULL);
+   g_assert_true(g_file_set_contents(c_p, "x", 1, NULL));
+   g_free(c_p);
+   g_free(c_td);
+}
+
+static gboolean
+trash_has(const char *c_dir, const char *c_name) {
+   char    *c_p = g_build_filename(c_dir, ".Trash", c_name, NULL);
+   gboolean b   = path_exists(c_p);
+   g_free(c_p);
+   return (b);
+}
+
+/* The eu0 scenario for Empty Trash. The callback used to empty
+ * p_win->p_trash as it was when the ANSWER came: with folder B opened behind
+ * the prompt for folder A, "Empty Trash" permanently deleted B's binned
+ * files -- which the prompt never counted or named -- left A's alone and
+ * reported success. The confirm now remembers the folder it asked about and
+ * refuses when another one is open: nothing is deleted anywhere, and the
+ * status line says why. */
+static void
+test_empty_trash_refused_after_folder_replaced(void) {
+   GError *p_err  = NULL;
+   char   *c_dirA = g_dir_make_tmp("ggaze-delsafe-et-a-XXXXXX", &p_err);
+   g_assert_no_error(p_err);
+   char *c_dirB = g_dir_make_tmp("ggaze-delsafe-et-b-XXXXXX", &p_err);
+   g_assert_no_error(p_err);
+   copy_fixture(c_dirA, "plain.jpg");
+   copy_fixture(c_dirB, "rot6.jpg");
+   put_in_trash(c_dirA, "old-a.jpg");
+   put_in_trash(c_dirB, "keep-1.jpg");
+   put_in_trash(c_dirB, "keep-2.jpg");
+
+   GFile       *p_a0  = g_file_new_build_filename(c_dirA, "plain.jpg", NULL);
+   GFile       *p_b0  = g_file_new_build_filename(c_dirB, "rot6.jpg", NULL);
+   GgazeWindow *p_win = new_window();
+   ggaze_window_open(p_win, p_a0);
+   wait_for_load(p_win);
+
+   fire(p_win, "win.empty-trash"); /* the prompt counts A's one file */
+   GGTEST_ASSERT_DIALOG_UP(GTK_WINDOW(p_win), "Empty Trash");
+   ggaze_window_open(p_win, p_b0); /* single-instance open behind it */
+   drain_main(200);
+   g_assert_true(ggtest_click_dialog_button(GTK_WINDOW(p_win), "Empty Trash"));
+   drain_main(300);
+
+   g_assert_true(trash_has(c_dirB, "keep-1.jpg")); /* never asked about */
+   g_assert_true(trash_has(c_dirB, "keep-2.jpg"));
+   g_assert_true(trash_has(c_dirA, "old-a.jpg")); /* its folder is not open */
+   GtkWidget *p_lbl = ggaze_window_get_info_label(p_win);
+   g_assert_true(gtk_widget_get_visible(p_lbl));
+   g_assert_nonnull(g_strstr_len(gtk_label_get_text(GTK_LABEL(p_lbl)), -1,
+                                 "Trash not emptied"));
+
+   g_object_unref(p_a0);
+   g_object_unref(p_b0);
+   gtk_window_destroy(GTK_WINDOW(p_win));
+   drain_main(300);
+   ggtest_cleanup_temp_dir(c_dirA);
+   ggtest_cleanup_temp_dir(c_dirB);
+}
+
 /* Registration split so neither function runs past the ~30-line convention:
  * the original decision-function coverage, and aw0's real-dialog group. */
 static void
@@ -534,6 +612,8 @@ add_confirm_dialog_tests(void) {
                    test_dismissing_the_confirm_deletes_nothing);
    g_test_add_func("/delete_safety/confirming_deletes_the_marked_files",
                    test_confirming_deletes_the_marked_files);
+   g_test_add_func("/delete_safety/empty_trash_refused_after_folder_replaced",
+                   test_empty_trash_refused_after_folder_replaced);
 }
 
 int
