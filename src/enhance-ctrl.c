@@ -258,9 +258,12 @@ struct EnhanceCtrl {
                                     * current value is stale and dropped
                                     * (last-write-wins -- GEGL processing
                                     * cannot be aborted mid-flight once
-                                    * started); also what tells a finished
-                                    * export whether the mask it wrote is
-                                    * still the one on screen */
+                                    * started). Renders only: a finished
+                                    * EXPORT is never stale -- its file is
+                                    * on disk -- and what it means for the
+                                    * saved state is decided from the
+                                    * request itself (_SaveReq: the file,
+                                    * the state, u_list_gen, u_seq) */
    gboolean b_hold_original;       /* TRUE while Space is held (hold-compare) */
    GFile   *p_enhance_file;        /* file the current mask/preview applies to
                                     * (NULL = none); lets nav_changed tell an
@@ -888,14 +891,16 @@ enhance_ctrl_can_save(EnhanceCtrl *p_ctrl) {
            _has_work(p_ctrl) && p_ctrl->p_enhance_file != NULL);
 }
 
-/* Per-export context: the destination (for the report), the (mask,
- * strengths, transform) state the export writes (so the completion records
- * exactly what is on disk, whatever the state did meanwhile), the caller's
+/* Per-export context: the file exported and the destination (for the
+ * report), the (mask, strengths, transform) state the export writes (so
+ * the completion records exactly what is on disk, and for which image,
+ * whatever the state and the navigator did meanwhile), the caller's
  * continuation, and a ref on the host so the completion can run after a dispose
  * without dangling (it then only releases). */
 typedef struct {
    gpointer          p_host; /* ref'd window */
    EnhanceCtrl      *p_ctrl; /* borrowed, valid while p_host is alive */
+   GFile            *p_src;  /* owned: the image this is an export OF */
    GFile            *p_out;  /* owned */
    guint32           u_mask;
    gdouble           d_strength[GGAZE_ENHANCE_MAX_PRESETS];
@@ -907,13 +912,19 @@ typedef struct {
 } _SaveReq;
 
 /* Whether the export p_req, which wrote its file, is what "saved" now
- * means. Not when the preset rows moved under it (ai2: its mask is named
- * in the old rows), and not when a save asked for AFTER it has already
- * been recorded (0o4: two exports in flight land in either order, and the
- * later request is the newer edit). */
+ * means. Not when it was an export of ANOTHER file than the one the edit
+ * state now belongs to (1o4: the user moved on while it ran; nav_changed
+ * forgot the saved pair for the new image, and a late landing must not
+ * bring the old image's back -- the same preset on the new image then read
+ * as saved and was dropped without a prompt). Not when the preset rows
+ * moved under it (ai2: its mask is named in the old rows). And not when a
+ * save asked for AFTER it has already been recorded (0o4: two exports in
+ * flight land in either order, and the later request is the newer edit). */
 static gboolean
 _save_is_the_saved_state(const EnhanceCtrl *p_ctrl, const _SaveReq *p_req) {
-   return (p_req->u_list_gen == p_ctrl->u_list_gen &&
+   return (p_ctrl->p_enhance_file != NULL &&
+           g_file_equal(p_ctrl->p_enhance_file, p_req->p_src) &&
+           p_req->u_list_gen == p_ctrl->u_list_gen &&
            p_req->u_seq > p_ctrl->u_saved_seq);
 }
 
@@ -958,6 +969,7 @@ _save_done_cb(GObject *p_src, GAsyncResult *p_res, gpointer p_data) {
       p_req->fn_done(b_ok, p_req->p_done_data);
    }
    g_clear_error(&p_err);
+   g_object_unref(p_req->p_src);
    g_object_unref(p_req->p_out);
    g_object_unref(p_req->p_host);
    g_free(p_req);
@@ -970,6 +982,7 @@ _save_req_new(EnhanceCtrl *p_ctrl, GFile *p_out, EnhanceSaveDoneFn fn_done,
    _SaveReq *p_req = g_new0(_SaveReq, 1);
    p_req->p_host   = g_object_ref(p_ctrl->p_host);
    p_req->p_ctrl   = p_ctrl;
+   p_req->p_src    = (GFile *)g_object_ref(p_ctrl->p_enhance_file);
    p_req->p_out    = p_out;
    p_req->u_mask   = p_ctrl->u_enhance_mask;
    p_req->t_xf     = p_ctrl->t_xf;
@@ -998,9 +1011,9 @@ _save_launch(EnhanceCtrl *p_ctrl, _SaveReq *p_req) {
     * list, so it is released right away. */
    GPtrArray *p_resolved = enhancer_presets_resolve(
       enhancer_get_presets(p_ctrl->p_enhancer), p_ctrl->d_strength);
-   enhancer_export_chain_async(
-      p_ctrl->p_enhance_file, p_resolved, p_ctrl->u_enhance_mask, &p_ctrl->t_xf,
-      p_req->p_out, p_ctrl->p_save_cancel, _save_done_cb, p_req);
+   enhancer_export_chain_async(p_req->p_src, p_resolved, p_req->u_mask,
+                               &p_req->t_xf, p_req->p_out,
+                               p_ctrl->p_save_cancel, _save_done_cb, p_req);
    g_ptr_array_unref(p_resolved);
    _sync_save_target(p_ctrl); /* the next save gets the name after it */
 }

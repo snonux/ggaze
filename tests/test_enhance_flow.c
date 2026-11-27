@@ -1522,6 +1522,47 @@ test_older_export_landing_last_changes_nothing(void) {
    fixture_teardown(&fx);
 }
 
+/* 1o4: an export of image A that lands after the user moved on to image B
+ * says what is on disk for A, and nothing about B. It used to be recorded
+ * as "the saved state" of whatever was on screen: the same preset turned
+ * on for B then read "Saved as plain-enhanced.jpg", was not dirty, and
+ * leaving B dropped the edit without a prompt. The load hook holds A's
+ * export until B is up, so the order is the failing one every time. */
+static void
+test_export_landing_after_navigation_is_not_the_new_files(void) {
+   DirtyFixture fx = {0};
+   fixture_open(&fx, "ggaze-enhance-latesave-XXXXXX");
+   HoldFirst t_hold = {0, 0};
+   char     *c_out  = g_build_filename(fx.c_dir, "plain-enhanced.jpg", NULL);
+   enhancer_test_set_load_hook(hold_first_load, &t_hold);
+   fire(fx.p_win, "win.enhance-save"); /* plain.jpg's export: held */
+   fire(fx.p_win, "win.enhance-1");    /* preset off: nothing dirty ... */
+   g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win));
+   fire(fx.p_win, "win.last"); /* ... so on to rot6.jpg, no prompt */
+   wait_for_load(fx.p_win, 4, 8);
+   assert_showing(fx.p_win, "rot6.jpg");
+   g_atomic_int_set(&t_hold.i_release, 1); /* now plain.jpg's export lands */
+   wait_for_file(c_out);
+   wait_for_status_prefix(fx.p_win, "Saved plain-enhanced.jpg");
+   enhancer_test_set_load_hook(NULL, NULL);
+   g_free(c_out);
+
+   GdkTexture *p_other = ref_viewer_texture(fx.p_win);
+   fire(fx.p_win, "win.enhance-1"); /* the same preset, on the OTHER image */
+   wait_for_texture_change(fx.p_win, p_other);
+   g_object_unref(p_other);
+   g_assert_true(ggaze_window_enhance_is_dirty(fx.p_win)); /* never saved */
+   fire(fx.p_win, "win.enhance"); /* the panel says so too */
+   g_assert_null(find_label_prefix(find_panel(fx.p_win), "Saved as "));
+   fire(fx.p_win, "win.first"); /* leaving it asks */
+   answer_prompt(&fx, "Cancel");
+   assert_showing(fx.p_win, "rot6.jpg");
+   g_assert_true(ggaze_window_enhance_is_dirty(fx.p_win));
+   revert_edits(fx.p_win);
+   ggtest_drain_main(300);
+   fixture_teardown(&fx);
+}
+
 /* Requirement 7 (partial, see file header): the dirty gate's non-dialog
  * branch is what every OTHER navigation test in this suite already
  * exercises. This subtest instead asserts the flag itself is correctly FALSE
@@ -6414,6 +6455,9 @@ add_feature_tests(void) {
                    test_second_save_during_an_export_gets_its_own_file);
    g_test_add_func("/enhance_flow/older_export_landing_last_changes_nothing",
                    test_older_export_landing_last_changes_nothing);
+   g_test_add_func("/enhance_flow/export_landing_after_navigation_is_not_"
+                   "the_new_files",
+                   test_export_landing_after_navigation_is_not_the_new_files);
    g_test_add_func("/enhance_flow/navigate_when_not_dirty_is_immediate",
                    test_navigate_when_not_dirty_is_immediate);
    g_test_add_func("/enhance_flow/grid_select_gates_dirty_enhance",

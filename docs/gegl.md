@@ -239,6 +239,11 @@ decodes the whole file through GEGL for its source — once per image.
   cancel never stopped it, it only got a written file reported as failed.
   With two exports in flight the save asked for last decides what "saved"
   means, whichever lands last.
+- **An export belongs to the image it was made from (1o4).** One that
+  lands after the user moved on is reported (*Saved IMG_0001-enhanced.jpg*)
+  but is not the saved state of the image now on screen: the same preset
+  turned on there is an unsaved edit and leaving it prompts. Back on the
+  image the export was made from, it does count.
 - **A failed export leaves nothing behind (zn4).** Every format is written
   to a hidden temp file beside the destination (`.ggaze-save-XXXXXXXX.part`,
   which the navigator does not list), checked to be whole, and renamed into
