@@ -661,6 +661,43 @@ status_has(GgazeWindow *p_win, const char *c_part) {
               NULL);
 }
 
+/* 7p4: the window does not close under its own Empty Trash question. A
+ * close request used to go through with the dialog still up, leaving a
+ * question about a window that was gone; the permanent-delete confirm has
+ * always made the user answer first, and this one does the same now. */
+static void
+test_empty_trash_confirm_holds_the_window(void) {
+   char        *c_dir = NULL;
+   GgazeWindow *p_win = open_two_image_folder(&c_dir);
+   GFile       *p_binned =
+      g_file_new_build_filename(c_dir, ".Trash", "plain.jpg", NULL);
+   g_object_ref(p_win);
+   gtk_window_present(GTK_WINDOW(p_win)); /* an unrealized window ignores */
+   drain_main(200);                       /* close requests */
+   fire(p_win, "win.trash");
+   drain_main(200);
+   g_assert_true(g_file_query_exists(p_binned, NULL));
+
+   fire(p_win, "win.empty-trash");
+   GGTEST_ASSERT_DIALOG_UP(GTK_WINDOW(p_win), "Empty Trash");
+   gtk_window_close(GTK_WINDOW(p_win));
+   drain_main(200);
+   g_assert_true(ggtest_is_open_toplevel(GTK_WINDOW(p_win)));
+   g_assert_true(ggtest_click_dialog_button(GTK_WINDOW(p_win), "Cancel"));
+   drain_main(300);
+   g_assert_true(g_file_query_exists(p_binned, NULL));
+
+   /* Answered: the window closes as usual. */
+   gtk_window_close(GTK_WINDOW(p_win));
+   drain_main(200);
+   g_assert_false(ggtest_is_open_toplevel(GTK_WINDOW(p_win)));
+
+   g_object_unref(p_binned);
+   g_object_unref(p_win);
+   drain_main(300);
+   ggtest_cleanup_temp_dir(c_dir);
+}
+
 /* jn4: `E` answered through its real confirm, with the folder it asked
  * about still open -- the other half of test_delete_safety's
  * empty_trash_refused_after_folder_replaced, so the guard added there cannot
@@ -929,6 +966,8 @@ main(int i_argc, char **c_argv) {
    g_test_add_func("/window/info_no_plot_while_loading",
                    test_info_no_plot_while_loading);
    g_test_add_func("/window/status_clears_plot", test_status_clears_plot);
+   g_test_add_func("/window/empty_trash_confirm_holds_the_window",
+                   test_empty_trash_confirm_holds_the_window);
    g_test_add_func("/window/empty_trash_confirm_empties_and_clears_undo",
                    test_empty_trash_confirm_empties_and_clears_undo);
    g_test_add_func("/window/toggle_view_follows_card",

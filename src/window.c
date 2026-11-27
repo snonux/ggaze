@@ -108,12 +108,14 @@ struct _GgazeWindow {
                               * to it from its sub-folders, never above */
    GtkWidget *p_menu_btn;    /* header-bar main menu (F10) */
    gboolean   b_disposed;    /* set in dispose; async callbacks check it */
-   gboolean   b_soft_noted;  /* the viewer shows a scaled-down preview
-                              * magnified and the status line has said so
-                              * (_on_viewer_zoom_changed): said once per
-                              * crossing into magnification, not per step */
-   guint u_load_count;       /* _load_current runs with a navigator so
-                              * far (a test seam: an open is one load) */
+   guint      u_empty_trash_asking; /* Empty Trash questions on screen
+                                     * (normally 0 or 1) */
+   gboolean b_soft_noted;           /* the viewer shows a scaled-down preview
+                                     * magnified and the status line has said so
+                                     * (_on_viewer_zoom_changed): said once per
+                                     * crossing into magnification, not per step */
+   guint u_load_count;              /* _load_current runs with a navigator so
+                                     * far (a test seam: an open is one load) */
    DeleteConfirm *p_delete_confirm; /* bulk-delete confirm flow
                                      * (captured targets + outstanding
                                      * dialog + folder-identity re-check). */
@@ -415,7 +417,8 @@ _delete_confirm_outstanding(GgazeWindow *p_win) {
 static gboolean
 _modal_dialog_outstanding(GgazeWindow *p_win) {
    return (save_gate_outstanding(p_win->p_save_gate) ||
-           _delete_confirm_outstanding(p_win));
+           _delete_confirm_outstanding(p_win) ||
+           p_win->u_empty_trash_asking > 0);
 }
 
 /* Select gate installed on every grid (ggaze_grid_set_select_func, wired in
@@ -944,8 +947,11 @@ _on_close_request(GtkWindow *p_gtk_win, gpointer p_data) {
        !ggaze_window_enhance_is_dirty(p_win)) {
       return (GDK_EVENT_PROPAGATE); /* nothing to protect: allow the close */
    }
-   if (_delete_confirm_outstanding(p_win)) {
-      return (GDK_EVENT_STOP); /* answer the confirm first (no queue here) */
+   if (_delete_confirm_outstanding(p_win) || p_win->u_empty_trash_asking > 0) {
+      /* Answer the confirm first (no queue here). The Empty Trash question
+       * counts too: the window used to close under it and leave a dialog
+       * about a window that was gone. */
+      return (GDK_EVENT_STOP);
    }
    save_gate_maybe_save_then(p_win->p_save_gate, _proceed_quit, p_win, NULL);
    return (GDK_EVENT_STOP); /* block until the prompt resolves */
@@ -3572,6 +3578,9 @@ _empty_trash_cb(GObject *p_src, GAsyncResult *p_res, gpointer p_data) {
       gtk_alert_dialog_choose_finish(GTK_ALERT_DIALOG(p_src), p_res, &p_err);
    gboolean b_yes = (p_err == NULL && i_btn == 1);
    g_clear_error(&p_err);
+   if (p_win->u_empty_trash_asking > 0) {
+      p_win->u_empty_trash_asking--; /* answered: the window may close */
+   }
    if (b_yes && !p_win->b_disposed) {
       if (_empty_trash_still_current(p_win, p_ctx->p_dir)) {
          _empty_trash_now(p_win);
@@ -3631,6 +3640,8 @@ _action_empty_trash(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    _EmptyTrashCtx *p_ctx = g_new0(_EmptyTrashCtx, 1);
    p_ctx->p_win          = g_object_ref(p_win);
    p_ctx->p_dir          = g_object_ref(navigator_get_dir(p_win->p_nav));
+   p_win->u_empty_trash_asking++; /* holds the window open, see the close
+                                   * request */
    gtk_alert_dialog_choose(p_dlg, GTK_WINDOW(p_win), NULL, _empty_trash_cb,
                            p_ctx);
    g_object_unref(p_dlg);
