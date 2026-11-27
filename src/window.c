@@ -3374,33 +3374,75 @@ _action_menu(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    }
 }
 
-/* Empty Trash confirm answered. p_data is a ref on the window. */
+/* What an Empty Trash confirm was raised about, captured when `E` was
+ * pressed: the answer arrives asynchronously, and by then the window may
+ * show another folder (see _empty_trash_cb). */
+typedef struct {
+   GgazeWindow *p_win; /* owned ref: outlives the async dialog */
+   GFile       *p_dir; /* owned: the folder whose .Trash the prompt counted */
+} _EmptyTrashCtx;
+
+static void
+_empty_trash_ctx_free(_EmptyTrashCtx *p_ctx) {
+   g_clear_object(&p_ctx->p_dir);
+   g_object_unref(p_ctx->p_win);
+   g_free(p_ctx);
+}
+
+/* TRUE iff the window still shows p_dir, the folder an Empty Trash confirm
+ * asked about -- the same question delete_confirm_targets_still_current
+ * answers for `D`. p_win->p_trash is always the OPEN folder's bin, so
+ * without this an open / drop behind the prompt had "Empty Trash" delete
+ * the new folder's binned files, which the prompt never counted. */
+static gboolean
+_empty_trash_still_current(GgazeWindow *p_win, GFile *p_dir) {
+   return (p_win->p_nav != NULL && p_win->p_trash != NULL &&
+           g_file_equal(navigator_get_dir(p_win->p_nav), p_dir));
+}
+
+/* Empty the open folder's .Trash and say how it went. */
+static void
+_empty_trash_now(GgazeWindow *p_win) {
+   GError *p_err  = NULL;
+   guint   u_done = 0;
+   char   *c_msg  = NULL;
+   fileops_flush(p_win->p_fileops); /* the worker borrows the Trash */
+   if (trash_empty(p_win->p_trash, &u_done, &p_err)) {
+      c_msg = g_strdup_printf("Emptied Trash (%u file%s)", u_done,
+                              u_done == 1 ? "" : "s");
+   } else {
+      c_msg = g_strdup_printf("Empty Trash failed after %u: %s", u_done,
+                              p_err != NULL ? p_err->message : "?");
+      g_clear_error(&p_err);
+   }
+   _show_status(p_win, c_msg);
+   g_free(c_msg);
+   undo_reset(p_win->p_undo); /* the restorable file is gone */
+}
+
+/* Empty Trash confirm answered. p_data is the _EmptyTrashCtx (owned here).
+ * Only the "Empty Trash" button itself is a yes -- a dismissal or a cancel
+ * comes back as an error or another index -- and only for the folder the
+ * prompt was about: with another one open by now, nothing is deleted
+ * anywhere and the status line says why. */
 static void
 _empty_trash_cb(GObject *p_src, GAsyncResult *p_res, gpointer p_data) {
-   GgazeWindow *p_win = GGAZE_WINDOW(p_data);
-   GError      *p_err = NULL;
-   int          i_btn =
+   _EmptyTrashCtx *p_ctx = (_EmptyTrashCtx *)p_data;
+   GgazeWindow    *p_win = p_ctx->p_win;
+   GError         *p_err = NULL;
+   int             i_btn =
       gtk_alert_dialog_choose_finish(GTK_ALERT_DIALOG(p_src), p_res, &p_err);
+   gboolean b_yes = (p_err == NULL && i_btn == 1);
    g_clear_error(&p_err);
-   if (i_btn == 1 && !p_win->b_disposed && p_win->p_trash != NULL) {
-      fileops_flush(p_win->p_fileops); /* the worker borrows the Trash */
-      guint u_done = 0;
-      if (trash_empty(p_win->p_trash, &u_done, &p_err)) {
-         char *c_msg = g_strdup_printf("Emptied Trash (%u file%s)", u_done,
-                                       u_done == 1 ? "" : "s");
-         _show_status(p_win, c_msg);
-         g_free(c_msg);
+   if (b_yes && !p_win->b_disposed) {
+      if (_empty_trash_still_current(p_win, p_ctx->p_dir)) {
+         _empty_trash_now(p_win);
       } else {
-         char *c_msg =
-            g_strdup_printf("Empty Trash failed after %u: %s", u_done,
-                            p_err != NULL ? p_err->message : "?");
-         _show_status(p_win, c_msg);
-         g_free(c_msg);
-         g_clear_error(&p_err);
+         _show_status(p_win, "Trash not emptied — the folder changed "
+                             "while the prompt was open");
       }
-      undo_reset(p_win->p_undo); /* the restorable file is gone */
    }
-   g_object_unref(p_win);
+   _empty_trash_ctx_free(p_ctx);
 }
 
 /* Ctrl+r: re-read the folder and forget the removed entries, so the grid's
@@ -3423,7 +3465,10 @@ _action_refresh(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
 }
 
 /* `E` / main menu "Empty Trash": permanently delete the folder's .Trash
- * contents after a confirm (no undo past this point). */
+ * contents after a confirm (no undo past this point). The folder the prompt
+ * counts is captured here and re-checked when the answer comes
+ * (_empty_trash_cb): the dialog is not an application window, so a
+ * single-instance open can replace the folder behind it. */
 static void
 _action_empty_trash(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    (void)p_a;
@@ -3445,8 +3490,11 @@ _action_empty_trash(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    gtk_alert_dialog_set_buttons(
       p_dlg, (const char *[]){"Cancel", "Empty Trash", NULL});
    gtk_alert_dialog_set_cancel_button(p_dlg, 0);
+   _EmptyTrashCtx *p_ctx = g_new0(_EmptyTrashCtx, 1);
+   p_ctx->p_win          = g_object_ref(p_win);
+   p_ctx->p_dir          = g_object_ref(navigator_get_dir(p_win->p_nav));
    gtk_alert_dialog_choose(p_dlg, GTK_WINDOW(p_win), NULL, _empty_trash_cb,
-                           g_object_ref(p_win));
+                           p_ctx);
    g_object_unref(p_dlg);
 }
 

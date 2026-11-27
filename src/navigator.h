@@ -68,10 +68,13 @@ GFile *navigator_get_dir(Navigator *p_nav); /* (transfer none) */
 guint  navigator_get_count(Navigator *p_nav);
 /* navigator_get_file: (transfer none) */
 GFile *navigator_get_file(Navigator *p_nav, guint u_index);
-gint   navigator_get_current_index(Navigator *p_nav); /* -1 if empty */
-GFile *navigator_get_current(Navigator *p_nav);       /* (transfer none) */
-guint
-navigator_get_remaining(Navigator *p_nav); /* remaining = count - removed */
+/* TRUE iff p_file is an entry of the listing, live or removed (NULL: no). */
+gboolean navigator_is_listed(Navigator *p_nav, GFile *p_file);
+gint     navigator_get_current_index(Navigator *p_nav); /* -1 if empty */
+GFile   *navigator_get_current(Navigator *p_nav);       /* (transfer none) */
+/* How many listed entries are live (not removed); never more than the count.
+ */
+guint    navigator_get_remaining(Navigator *p_nav);
 gboolean navigator_set_current(Navigator *p_nav, guint u_index);
 gboolean navigator_set_current_file(Navigator *p_nav,
                                     GFile     *p_file); /* by path */
@@ -84,7 +87,11 @@ guint navigator_get_subdir_count(Navigator *p_nav);
 /* navigator_get_subdir: (transfer none), NULL past the end */
 GFile *navigator_get_subdir(Navigator *p_nav, guint u_index);
 
-/* --- navigation (honour wrap) ------------------------------------------- */
+/* --- navigation (honour wrap) -------------------------------------------
+ * All four skip removed (dimmed) entries. prev/next from a removed entry
+ * with nothing live in their direction (the listing edge, wrap off) fall
+ * back to the nearest live entry on the other side; the cursor is parked
+ * (-1, nothing current) only when no live entry is left at all. */
 gboolean navigator_prev(Navigator *p_nav);
 gboolean navigator_next(Navigator *p_nav);
 gboolean navigator_first(Navigator *p_nav);
@@ -165,6 +172,16 @@ void navigator_set_debounce_ms(Navigator *p_nav, guint u_ms);
 gboolean navigator_is_removed(Navigator *p_nav, GFile *p_file);
 void     navigator_mark_removed(Navigator *p_nav, GFile *p_file);
 guint    navigator_get_removed_count(Navigator *p_nav);
+
+/* Announce (TRUE) that p_file is being removed right now -- handed to a
+ * worker that will rename or unlink it -- and take that back (FALSE) once
+ * the outcome was applied, whichever way it went. Between the two the file
+ * can be off the disk before navigator_mark_removed dims it; a re-read in
+ * that gap (the folder monitor's) then keeps the file listed, as a removed
+ * placeholder where it was, instead of dropping its cell. A pending file
+ * that is still on disk is listed like any other. Emits nothing. */
+void navigator_set_removal_pending(Navigator *p_nav, GFile *p_file,
+                                   gboolean b_pending);
 
 /* "changed" signal: void changed(Navigator *, guint u_flags, gpointer), where
  * u_flags is a GgazeNavChange mask saying what changed. Emitted on every

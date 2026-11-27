@@ -825,6 +825,47 @@ test_nav_nowrap_stops_at_edge(void) {
    cleanup_temp_dir(c_dir);
 }
 
+/* mn4: with wrap off, stepping off a REMOVED current entry at the listing
+ * edge must not park the cursor while live images remain. next only scans
+ * forward and found nothing behind the last entry, saw that current was
+ * removed and parked at -1 -- the large view blanked and the title read
+ * "0/3" with two images left (`m` on the last image did this). It now
+ * falls back to the nearest live entry, in either direction. */
+static void
+test_nav_nowrap_removed_edge_falls_back(void) {
+   char *c_dir = make_temp_dir();
+   write_file(c_dir, "a.jpg", "x", 1);
+   write_file(c_dir, "b.jpg", "x", 1);
+   write_file(c_dir, "c.jpg", "x", 1);
+   GFile     *p_a    = file_ref(c_dir, "a.jpg");
+   GFile     *p_c    = file_ref(c_dir, "c.jpg");
+   GFile     *p_dirf = g_file_new_for_path(c_dir);
+   Navigator *p_nav  = navigator_new(p_dirf, GGAZE_SORT_NAME, FALSE, TRUE);
+
+   navigator_set_current_file(p_nav, p_c); /* the last entry */
+   navigator_mark_removed(p_nav, p_c);
+   g_assert_true(navigator_next(p_nav)); /* nothing behind it: back to b */
+   g_assert_cmpint(navigator_get_current_index(p_nav), ==, 1);
+   assert_name(navigator_get_current(p_nav), "b.jpg");
+   g_assert_cmpuint(navigator_get_live_position(p_nav), ==, 2);
+
+   /* The mirror image at the front: prev from a removed first entry. */
+   navigator_set_current_file(p_nav, p_a);
+   navigator_mark_removed(p_nav, p_a);
+   g_assert_true(navigator_prev(p_nav));
+   assert_name(navigator_get_current(p_nav), "b.jpg");
+   /* On the only live entry now: nowhere to go, and it stays put. */
+   g_assert_false(navigator_next(p_nav));
+   g_assert_false(navigator_prev(p_nav));
+   assert_name(navigator_get_current(p_nav), "b.jpg");
+
+   navigator_delete(p_nav);
+   g_object_unref(p_a);
+   g_object_unref(p_c);
+   g_object_unref(p_dirf);
+   cleanup_temp_dir(c_dir);
+}
+
 /* When every entry is removed, next/prev park the cursor at -1 (no live
  * target) so the viewer clears; the entries stay listed for grid dimming. */
 static void
@@ -938,6 +979,119 @@ test_bulk_remove_then_next(void) {
    cleanup_temp_dir(c_dir);
 }
 
+/* ln4: "remaining" is the number of LIVE LISTED entries. It used to be
+ * count - removed, and navigator_mark_removed accepts a file that is not in
+ * the listing (dropped by a rescan before its removal was applied), so the
+ * difference came out one too low -- and wrapped to 4294967295 for a folder
+ * with nothing listed, which kept the "All images trashed" page away. */
+static void
+test_remaining_ignores_unlisted_removed(void) {
+   char *c_dir = make_temp_dir();
+   touch_file(c_dir, "a.jpg");
+   touch_file(c_dir, "b.jpg");
+   GFile     *p_a    = file_ref(c_dir, "a.jpg");
+   GFile     *p_gone = file_ref(c_dir, "never-listed.jpg");
+   GFile     *p_dirf = g_file_new_for_path(c_dir);
+   Navigator *p_nav  = navigator_new(p_dirf, GGAZE_SORT_NAME, TRUE, TRUE);
+
+   navigator_mark_removed(p_nav, p_gone);
+   g_assert_cmpuint(navigator_get_count(p_nav), ==, 2);
+   g_assert_cmpuint(navigator_get_remaining(p_nav), ==, 2);
+   navigator_mark_removed(p_nav, p_a); /* a listed one does count */
+   g_assert_cmpuint(navigator_get_remaining(p_nav), ==, 1);
+   navigator_delete(p_nav);
+
+   /* Nothing listed at all: 0, not UINT_MAX. */
+   char      *c_empty = make_temp_dir();
+   GFile     *p_edir  = g_file_new_for_path(c_empty);
+   Navigator *p_enav  = navigator_new(p_edir, GGAZE_SORT_NAME, TRUE, TRUE);
+   navigator_mark_removed(p_enav, p_gone);
+   g_assert_cmpuint(navigator_get_remaining(p_enav), ==, 0);
+   navigator_delete(p_enav);
+
+   g_object_unref(p_edir);
+   g_object_unref(p_a);
+   g_object_unref(p_gone);
+   g_object_unref(p_dirf);
+   cleanup_temp_dir(c_empty);
+   cleanup_temp_dir(c_dir);
+}
+
+/* ln4: a file announced as "removal pending" that is gone at the next
+ * re-read stays listed, as a removed placeholder where it was -- the worker
+ * took it off the disk and the main thread has not dimmed it yet. Pending
+ * alone changes nothing while the file is still there. */
+static void
+test_pending_removal_keeps_placeholder(void) {
+   char *c_dir = make_temp_dir();
+   touch_file(c_dir, "a.jpg");
+   touch_file(c_dir, "b.jpg");
+   touch_file(c_dir, "c.jpg");
+   GFile     *p_b    = file_ref(c_dir, "b.jpg");
+   GFile     *p_dirf = g_file_new_for_path(c_dir);
+   Navigator *p_nav  = navigator_new(p_dirf, GGAZE_SORT_NAME, TRUE, TRUE);
+   navigator_set_current_file(p_nav, p_b);
+
+   navigator_set_removal_pending(p_nav, p_b, TRUE);
+   navigator_rescan(p_nav); /* still on disk: listed like any other */
+   g_assert_false(navigator_is_removed(p_nav, p_b));
+   g_assert_cmpuint(navigator_get_remaining(p_nav), ==, 3);
+
+   g_assert_true(g_file_delete(p_b, NULL, NULL)); /* the worker got to it */
+   navigator_rescan(p_nav);                       /* ... and a re-read first */
+   g_assert_cmpuint(navigator_get_count(p_nav), ==, 3);
+   assert_name(navigator_get_file(p_nav, 1), "b.jpg"); /* where it was */
+   g_assert_true(navigator_is_removed(p_nav, p_b));
+   g_assert_cmpuint(navigator_get_remaining(p_nav), ==, 2);
+   /* The cursor is left for whoever applies the removal to move. */
+   g_assert_cmpint(navigator_get_current_index(p_nav), ==, 1);
+
+   navigator_set_removal_pending(p_nav, p_b, FALSE); /* applied */
+   navigator_mark_removed(p_nav, p_b);
+   navigator_rescan(p_nav);
+   g_assert_cmpuint(navigator_get_count(p_nav), ==, 3);
+   assert_name(navigator_get_file(p_nav, 1), "b.jpg");
+
+   navigator_delete(p_nav);
+   g_object_unref(p_b);
+   g_object_unref(p_dirf);
+   cleanup_temp_dir(c_dir);
+}
+
+/* The negatives of the above: a file that is NOT pending and vanishes is an
+ * external delete as before -- its cell goes -- and so is one whose
+ * announcement was taken back before it left. */
+static void
+test_not_pending_removal_drops_the_cell(void) {
+   char *c_dir = make_temp_dir();
+   touch_file(c_dir, "a.jpg");
+   touch_file(c_dir, "b.jpg");
+   touch_file(c_dir, "c.jpg");
+   GFile     *p_a    = file_ref(c_dir, "a.jpg");
+   GFile     *p_c    = file_ref(c_dir, "c.jpg");
+   GFile     *p_dirf = g_file_new_for_path(c_dir);
+   Navigator *p_nav  = navigator_new(p_dirf, GGAZE_SORT_NAME, TRUE, TRUE);
+
+   g_assert_true(g_file_delete(p_c, NULL, NULL)); /* never announced */
+   navigator_rescan(p_nav);
+   g_assert_cmpuint(navigator_get_count(p_nav), ==, 2);
+   g_assert_false(navigator_is_removed(p_nav, p_c));
+
+   navigator_set_removal_pending(p_nav, p_a, TRUE);
+   navigator_set_removal_pending(p_nav, p_a, FALSE); /* taken back */
+   g_assert_true(g_file_delete(p_a, NULL, NULL));
+   navigator_rescan(p_nav);
+   g_assert_cmpuint(navigator_get_count(p_nav), ==, 1); /* b.jpg only */
+   g_assert_cmpuint(navigator_get_removed_count(p_nav), ==, 0);
+   g_assert_cmpuint(navigator_get_remaining(p_nav), ==, 1);
+
+   navigator_delete(p_nav);
+   g_object_unref(p_a);
+   g_object_unref(p_c);
+   g_object_unref(p_dirf);
+   cleanup_temp_dir(c_dir);
+}
+
 /* Regression: a Latin-1 (non-UTF-8) file name used to crash the name sort
  * (g_utf8_collate on raw bytes). The listing must sort without crashing and
  * still address the file by its raw name. */
@@ -978,6 +1132,30 @@ test_sort_name_natural(void) {
    cleanup_temp_dir(c_dir);
 }
 
+/* The removed/dimmed-set group, registered apart so main() stays short. */
+static void
+add_removed_tests(void) {
+   g_test_add_func("/navigator/nav_skips_removed", test_nav_skips_removed);
+   g_test_add_func("/navigator/nav_wrap_skips_removed",
+                   test_nav_wrap_skips_removed);
+   g_test_add_func("/navigator/nav_nowrap_stops_at_edge",
+                   test_nav_nowrap_stops_at_edge);
+   g_test_add_func("/navigator/nav_nowrap_removed_edge_falls_back",
+                   test_nav_nowrap_removed_edge_falls_back);
+   g_test_add_func("/navigator/nav_all_removed_parks",
+                   test_nav_all_removed_parks);
+   g_test_add_func("/navigator/first_last_skip_removed",
+                   test_first_last_skip_removed);
+   g_test_add_func("/navigator/bulk_remove_then_next",
+                   test_bulk_remove_then_next);
+   g_test_add_func("/navigator/remaining_ignores_unlisted_removed",
+                   test_remaining_ignores_unlisted_removed);
+   g_test_add_func("/navigator/pending_removal_keeps_placeholder",
+                   test_pending_removal_keeps_placeholder);
+   g_test_add_func("/navigator/not_pending_removal_drops_the_cell",
+                   test_not_pending_removal_drops_the_cell);
+}
+
 int
 main(int i_argc, char **c_argv) {
    g_test_init(&i_argc, &c_argv, NULL);
@@ -1006,16 +1184,6 @@ main(int i_argc, char **c_argv) {
                    test_monitor_reports_exact_changes);
    g_test_add_func("/navigator/changed_signal", test_changed_signal);
    g_test_add_func("/navigator/empty_dir", test_empty_dir);
-   g_test_add_func("/navigator/nav_skips_removed", test_nav_skips_removed);
-   g_test_add_func("/navigator/nav_wrap_skips_removed",
-                   test_nav_wrap_skips_removed);
-   g_test_add_func("/navigator/nav_nowrap_stops_at_edge",
-                   test_nav_nowrap_stops_at_edge);
-   g_test_add_func("/navigator/nav_all_removed_parks",
-                   test_nav_all_removed_parks);
-   g_test_add_func("/navigator/first_last_skip_removed",
-                   test_first_last_skip_removed);
-   g_test_add_func("/navigator/bulk_remove_then_next",
-                   test_bulk_remove_then_next);
+   add_removed_tests();
    return (g_test_run());
 }

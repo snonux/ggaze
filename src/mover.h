@@ -26,10 +26,17 @@ void   mover_delete(Mover *p_m);
 void             mover_set_dests(Mover *p_m, const GPtrArray *p_dests);
 const GPtrArray *mover_get_dests(Mover *p_m);
 
-/* Move p_files into p_dest->c_value (creating it if needed). Records the move
- * for mover_undo_last(). */
+/* Move p_files into p_dest->c_value (creating it if needed), stopping at the
+ * first file that will not move. Records the move for mover_undo_last(). */
 gboolean mover_move(Mover *p_m, GList *p_files, const SettingsPair *p_dest,
                     GError **p_err);
+
+/* How many files the most recent mover_move() call actually moved: all of
+ * them on success, those before the failing one otherwise, 0 before any
+ * call. The one source for "what moved" -- a source file that is no longer
+ * at its path proves nothing (it may have been gone before the call). */
+guint mover_get_moved_count(Mover *p_m);
+
 gboolean mover_undo_last(Mover *p_m, GError **p_err);
 gboolean mover_can_undo(Mover *p_m);
 

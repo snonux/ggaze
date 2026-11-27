@@ -143,7 +143,10 @@ together.
   change, Empty Trash) waits for the worker before the main thread uses it.
   Removed entries keep their **position** in the navigator's listing across
   rescans (`_reconcile_removed`) until `navigator_refresh` (`Ctrl+r`)
-  forgets them.
+  forgets them. That holds for a rescan landing between the worker's rename
+  and the main loop's apply too: every queued file is announced with
+  `navigator_set_removal_pending`, and a pending file that is gone at a
+  re-read is kept as a removed placeholder instead of being dropped.
 - **trash** — moves a file to `<dir>/.Trash/` (creating it lazily), preserving
   relative path uniqueness (suffix `-1`, `-2`… on collision). `D` calls
   `g_file_delete` instead. Tracks the last trashed item for `u` undo/restore.

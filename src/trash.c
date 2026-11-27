@@ -122,13 +122,40 @@ trash_restore_last(Trash *p_t, GError **p_err) {
    return (TRUE);
 }
 
+/* The children of the .Trash directory p_td, for trash_count and
+ * trash_empty. NULL without an error when there is no .Trash (a folder that
+ * never binned anything: an empty Trash); NULL with p_err set when the path
+ * is not a real directory or cannot be read.
+ *
+ * The pathutil_dir_is_safe check is the one _bin makes through
+ * pathutil_ensure_dir, and it matters more here: enumerating follows a
+ * symlink, so with .Trash a link to another folder the count was that
+ * folder's and "Empty Trash" permanently deleted ITS files -- files the
+ * prompt never named and ggaze never binned. */
+static GFileEnumerator *
+_enumerate_trash(GFile *p_td, GError **p_err) {
+   GError *p_local = NULL;
+   if (!pathutil_dir_is_safe(p_td, &p_local)) {
+      if (g_error_matches(p_local, G_IO_ERROR, G_IO_ERROR_NOT_FOUND)) {
+         g_clear_error(&p_local);
+      } else {
+         g_propagate_error(p_err, p_local);
+      }
+      return (NULL);
+   }
+   return (g_file_enumerate_children(p_td, "standard::name",
+                                     G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, NULL,
+                                     p_err));
+}
+
+/* 0 for a .Trash that is not a real directory, so the window never raises
+ * the Empty Trash confirm for one (trash_empty refuses it all the same). */
 guint
 trash_count(Trash *p_t) {
    g_return_val_if_fail(p_t != NULL, 0);
    GFile           *p_td = _trash_dir(p_t);
-   GFileEnumerator *p_e  = g_file_enumerate_children(
-      p_td, "standard::name", G_FILE_QUERY_INFO_NONE, NULL, NULL);
-   guint u_n = 0;
+   GFileEnumerator *p_e  = _enumerate_trash(p_td, NULL);
+   guint            u_n  = 0;
    if (p_e != NULL) {
       GFileInfo *p_info;
       while ((p_info = g_file_enumerator_next_file(p_e, NULL, NULL)) != NULL) {
@@ -144,23 +171,31 @@ trash_count(Trash *p_t) {
 gboolean
 trash_empty(Trash *p_t, guint *p_deleted, GError **p_err) {
    g_return_val_if_fail(p_t != NULL, FALSE);
-   guint            u_done = 0;
-   gboolean         b_ok   = TRUE;
-   GFile           *p_td   = _trash_dir(p_t);
-   GFileEnumerator *p_e    = g_file_enumerate_children(
-      p_td, "standard::name", G_FILE_QUERY_INFO_NONE, NULL, NULL);
-   if (p_e != NULL) {
-      GFileInfo *p_info;
-      while (b_ok &&
-             (p_info = g_file_enumerator_next_file(p_e, NULL, NULL)) != NULL) {
-         GFile *p_f = g_file_get_child(p_td, g_file_info_get_name(p_info));
-         b_ok       = g_file_delete(p_f, NULL, p_err);
-         u_done += b_ok ? 1 : 0;
-         g_object_unref(p_f);
-         g_object_unref(p_info);
-      }
-      g_object_unref(p_e);
+   if (p_deleted != NULL) {
+      *p_deleted = 0;
    }
+   GError          *p_local = NULL;
+   GFile           *p_td    = _trash_dir(p_t);
+   GFileEnumerator *p_e     = _enumerate_trash(p_td, &p_local);
+   if (p_local != NULL) {
+      /* Refused (a symlink, a plain file, unreadable): nothing was deleted,
+       * so nothing about the undo changed either. */
+      g_propagate_error(p_err, p_local);
+      g_object_unref(p_td);
+      return (FALSE);
+   }
+   guint      u_done = 0;
+   gboolean   b_ok   = TRUE;
+   GFileInfo *p_info;
+   while (p_e != NULL && b_ok &&
+          (p_info = g_file_enumerator_next_file(p_e, NULL, NULL)) != NULL) {
+      GFile *p_f = g_file_get_child(p_td, g_file_info_get_name(p_info));
+      b_ok       = g_file_delete(p_f, NULL, p_err);
+      u_done += b_ok ? 1 : 0;
+      g_object_unref(p_f);
+      g_object_unref(p_info);
+   }
+   g_clear_object(&p_e);
    g_object_unref(p_td);
    /* Whatever was restorable is gone now. */
    g_ptr_array_set_size(p_t->p_last, 0);

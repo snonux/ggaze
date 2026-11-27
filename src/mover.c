@@ -21,6 +21,7 @@ struct Mover {
    GPtrArray *p_dests;    /* SettingsPair* (owned) */
    GPtrArray *p_last_src; /* GFile* (owned, for undo) */
    GPtrArray *p_last_dst; /* GFile* (owned, for undo) */
+   guint      u_moved;    /* files the most recent mover_move call moved */
 };
 
 Mover *
@@ -76,6 +77,10 @@ mover_move(Mover *p_m, GList *p_files, const SettingsPair *p_dest,
            GError **p_err) {
    g_return_val_if_fail(p_m != NULL, FALSE);
    g_return_val_if_fail(p_dest != NULL, FALSE);
+   /* Per call, and reset before anything can fail: a move that never gets
+    * as far as its destination folder keeps the PREVIOUS move's undo
+    * record (below), which must not be read as this call's count. */
+   p_m->u_moved  = 0;
    GFile *p_ddir = g_file_new_for_path(p_dest->c_value);
    if (!pathutil_ensure_dir(p_ddir, p_err)) {
       g_object_unref(p_ddir);
@@ -99,10 +104,17 @@ mover_move(Mover *p_m, GList *p_files, const SettingsPair *p_dest,
       } else {
          g_ptr_array_add(p_m->p_last_src, g_object_ref(p_src));
          g_ptr_array_add(p_m->p_last_dst, p_dst);
+         p_m->u_moved++;
       }
    }
    g_object_unref(p_ddir);
    return (b_ok);
+}
+
+guint
+mover_get_moved_count(Mover *p_m) {
+   g_return_val_if_fail(p_m != NULL, 0);
+   return (p_m->u_moved);
 }
 
 gboolean

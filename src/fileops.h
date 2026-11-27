@@ -54,31 +54,31 @@ gboolean fileops_target_still_in_folder(FileOps *p_fo, GFile *p_file);
 /* TRUE iff navigator.current is one of p_files. */
 gboolean fileops_files_include_current(FileOps *p_fo, GList *p_files);
 
-/* `d`: bin one captured file, advance past it if it was current, report. */
-void fileops_trash(FileOps *p_fo, GFile *p_target);
-
-/* `D` (after any confirm): permanently delete the captured set, advance if
- * one was current, report successes and failures. */
-void fileops_delete_files(FileOps *p_fo, GList *p_files);
-
-/* The same two without making the caller wait for the disk: the files are
- * removed on a worker thread, in key-press order, and each is dimmed,
- * advanced past and reported from the main loop as it lands (what the
- * window's `d` and `D` use). A file already queued is not queued again.
- * The trash takes the whole captured set (the marks, else the current
- * file) as ONE undo batch: `u` brings all of it back. */
+/* `d`: bin the captured set. `D` (after any confirm): permanently delete
+ * it. The one implementation of each, and neither makes the caller wait
+ * for the disk: the files are removed on a worker thread, in key-press
+ * order, and each is dimmed and stepped off (if it was current) from the
+ * main loop as it lands; the outcome -- successes and failures -- is
+ * reported once the set is through. A file already queued is not queued
+ * again. A `d` target that is no longer in the folder is refused at once
+ * ("Nothing trashed — the file is gone"). The trash takes the whole
+ * captured set (the marks, else the current file) as ONE undo batch: `u`
+ * brings all of it back. */
 void fileops_trash_async(FileOps *p_fo, GList *p_files);
 void fileops_delete_files_async(FileOps *p_fo, GList *p_files);
 
 /* Wait for the background removals started so far and apply their results
  * now. Before anything else touches the Trash engine (the worker borrows
  * it): fileops_undo and fileops_set_folder do it themselves; the window's
- * Empty Trash must. Returns at once when nothing is pending. */
+ * Empty Trash must. Also how a caller that needs the outcome at once (a
+ * test) gets it. Returns at once when nothing is pending. */
 void fileops_flush(FileOps *p_fo);
 
-/* `m`: move the captured set to destination u_dest_idx, dim what moved,
- * advance if one was current, record for undo, report. TRUE iff the mover
- * reported overall success. */
+/* `m`: move the captured set to destination u_dest_idx, dim every listed
+ * target that is no longer at its path, step off the current file if it is
+ * one of those, record for undo and report -- the last two by what the
+ * mover says it moved, so a target that was already gone is a failure, not
+ * a move. TRUE iff the mover reported overall success. */
 gboolean fileops_move(FileOps *p_fo, guint u_dest_idx, GList *p_files);
 
 /* `u`: undo the most recent of trash / move (unified), reporting the

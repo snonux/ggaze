@@ -8,6 +8,13 @@
  * dims what moved, records the undo and reports partial failures; undo
  * picks the most recent engine and says "Nothing to undo" otherwise.
  *
+ * `d` and `D` are driven the way the window drives them -- the background
+ * jobs (fileops_trash_async / fileops_delete_files_async), applied by
+ * fileops_flush or, in one case, by the main loop's drain tick -- including
+ * their failure branches: a batch with a file that cannot be binned, the
+ * undo batch after a first failure, a failed undo, a folder change and a
+ * teardown with a job in flight.
+ *
  * Copyright (c) 2026 ggaze contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
  *:*/
@@ -20,8 +27,10 @@
 
 #include "mover.h"
 #include "navigator.h"
+#include "temp_dir.h"
 #include "trash.h"
 #include "undo.h"
+#include "wait_until.h"
 
 /* --- fixture ------------------------------------------------------------- */
 
@@ -59,26 +68,10 @@ exists(const char *c_dir, const char *c_name) {
    return (b);
 }
 
-static void
-rm_rf(const char *c_dir) {
-   GDir *p_d = g_dir_open(c_dir, 0, NULL);
-   if (p_d != NULL) {
-      const char *c_n;
-      while ((c_n = g_dir_read_name(p_d)) != NULL) {
-         char *c_p = g_build_filename(c_dir, c_n, NULL);
-         if (g_file_test(c_p, G_FILE_TEST_IS_DIR)) {
-            rm_rf(c_p);
-         } else {
-            g_unlink(c_p);
-         }
-         g_free(c_p);
-      }
-      g_dir_close(p_d);
-   }
-   g_rmdir(c_dir);
-}
-
-/* a.jpg b.jpg c.jpg; current = a.jpg; one move destination. */
+/* a.jpg b.jpg c.jpg; current = a.jpg; one move destination. Both folders
+ * are g_dir_make_tmp() ones and go through the asserting
+ * ggtest_cleanup_temp_dir in fx_teardown: a subtest that leaves something
+ * it cannot delete behind (a permission it forgot to restore) fails. */
 static void
 fx_setup(Fx *p_fx) {
    p_fx->c_dir  = g_dir_make_tmp("ggaze-fileops-XXXXXX", NULL);
@@ -99,6 +92,7 @@ fx_setup(Fx *p_fx) {
    fileops_set_folder(p_fx->p_fo, p_fx->p_nav, p_fx->p_trash);
 }
 
+/* p_fo may be NULL already: a subtest that deletes the FileOps itself. */
 static void
 fx_teardown(Fx *p_fx) {
    fileops_delete(p_fx->p_fo);
@@ -107,10 +101,8 @@ fx_teardown(Fx *p_fx) {
    trash_delete(p_fx->p_trash);
    navigator_delete(p_fx->p_nav);
    g_object_unref(p_fx->p_dir);
-   rm_rf(p_fx->c_dir);
-   rm_rf(p_fx->c_dest);
-   g_free(p_fx->c_dir);
-   g_free(p_fx->c_dest);
+   ggtest_cleanup_temp_dir(p_fx->c_dir); /* frees the path too */
+   ggtest_cleanup_temp_dir(p_fx->c_dest);
    g_free(p_fx->c_last);
 }
 
@@ -119,11 +111,26 @@ nav_file(Fx *p_fx, guint u_idx) {
    return (navigator_get_file(p_fx->p_nav, u_idx));
 }
 
+/* `d` on one file, as the window issues it, with its result applied. */
+static void
+trash_now(Fx *p_fx, GFile *p_file) {
+   GList t_one = {p_file, NULL, NULL};
+   fileops_trash_async(p_fx->p_fo, &t_one);
+   fileops_flush(p_fx->p_fo);
+}
+
+/* `D` on a captured set, with its results applied. */
+static void
+delete_now(Fx *p_fx, GList *p_files) {
+   fileops_delete_files_async(p_fx->p_fo, p_files);
+   fileops_flush(p_fx->p_fo);
+}
+
 /* --- tests --------------------------------------------------------------- */
 
 /* The window's `d` / `D`: the disk work runs on a worker and is applied
- * from the main loop -- here by the flush -- file by file, with the same
- * outcome as the synchronous calls: dimmed, advanced past, reported. A
+ * from the main loop -- here by the flush -- file by file: dimmed, stepped
+ * off, and reported once the set is through. A
  * file already queued is not queued twice, `u` waits for a trash still in
  * flight, and a removed entry keeps its place in the listing across a
  * rescan until a refresh forgets it. */
@@ -191,6 +198,141 @@ test_async_trash_and_delete(void) {
    fx_teardown(&fx);
 }
 
+/* How many single-file jobs the drain-tick stress queues (kn4). */
+#define STRESS_JOBS 2000
+
+static gboolean
+nothing_remains(gpointer p_data) {
+   Fx *p_fx = (Fx *)p_data;
+   return (navigator_get_remaining(p_fx->p_nav) == 0);
+}
+
+/* kn4: what the running app does and no other case here did -- results
+ * applied by the 10 ms drain tick from the main loop, never by
+ * fileops_flush. The flush waits for the worker to leave its loop before it
+ * frees anything; the tick does not, so it is the only path on which a job
+ * is freed while the worker may still be inside _job_run. That used to be a
+ * use-after-free: after pushing a job's LAST result the worker stepped its
+ * loop with p_it->next, a node the main thread had by then freed. Every job
+ * here has one file, so every push is a last one.
+ *
+ * The window is a few instructions wide, so this is a probabilistic guard
+ * for the sanitizer lane rather than a deterministic one: what it pins on
+ * every lane is that 2000 jobs applied by the tick all land -- each file in
+ * the bin, each cell dimmed, nothing left running. */
+static void
+test_async_jobs_applied_by_the_drain_tick(void) {
+   Fx fx = {0};
+   fx_setup(&fx);
+   for (guint u = 0; u < STRESS_JOBS; u++) {
+      char *c_name = g_strdup_printf("s%04u.jpg", u);
+      touch(fx.c_dir, c_name);
+      g_free(c_name);
+   }
+   navigator_rescan(fx.p_nav);
+   guint u_n = navigator_get_count(fx.p_nav);
+   g_assert_cmpuint(u_n, ==, STRESS_JOBS + 3);
+
+   for (guint u = 0; u < u_n; u++) {
+      GList t_one = {nav_file(&fx, u), NULL, NULL};
+      fileops_trash_async(fx.p_fo, &t_one); /* one job per file */
+   }
+   gboolean b_done =
+      ggtest_wait_until(nothing_remains, &fx, 60 * G_USEC_PER_SEC);
+   g_assert_cmpuint(navigator_get_remaining(fx.p_nav), ==, 0);
+   g_assert_true(b_done);
+
+   g_assert_cmpuint(navigator_get_removed_count(fx.p_nav), ==, u_n);
+   g_assert_cmpuint(trash_count(fx.p_trash), ==, u_n);
+   g_assert_false(exists(fx.c_dir, "a.jpg"));
+   g_assert_false(exists(fx.c_dir, "s1999.jpg"));
+   g_assert_cmpint(navigator_get_current_index(fx.p_nav), ==, -1);
+   g_assert_cmpstr(fx.c_last, ==, "Trashed s1999.jpg — u to undo");
+   fx_teardown(&fx);
+}
+
+/* Block until the worker has taken c_name off the disk, WITHOUT iterating
+ * the main context: the drain tick must not get to apply the result, which
+ * is the gap ln4 is about. */
+static void
+wait_gone_unapplied(const char *c_dir, const char *c_name) {
+   gint64 i_deadline = g_get_monotonic_time() +
+                       (gint64)(30 * G_USEC_PER_SEC * ggtest_wait_scale());
+   while (exists(c_dir, c_name) && g_get_monotonic_time() < i_deadline) {
+      g_usleep(200);
+   }
+   g_assert_false(exists(c_dir, c_name));
+}
+
+/* ln4: the folder is re-read (the monitor's debounced rescan, a script
+ * finishing) in the gap after the worker renamed a file into the bin and
+ * before the main thread applied that result. The file was then neither on
+ * disk nor in the removed set, so the rescan dropped its cell -- the grid
+ * reflowed, against "trash / delete keep the grid in place" -- and the
+ * apply added a file that was no longer listed to the removed set: 3 files
+ * read "count 2, removed 1, remaining 1", with a.jpg back at the END of the
+ * listing after the next rescan. The navigator now knows which files are on
+ * their way out and keeps such a one as a placeholder where it was. */
+static void
+test_rescan_before_apply_keeps_placeholder(void) {
+   Fx fx = {0};
+   fx_setup(&fx);
+   GFile *p_a = g_object_ref(nav_file(&fx, 0));
+   GList  t_a = {p_a, NULL, NULL};
+   fileops_trash_async(fx.p_fo, &t_a);
+   wait_gone_unapplied(fx.c_dir, "a.jpg");
+   navigator_rescan(fx.p_nav); /* in the gap */
+   g_assert_cmpuint(navigator_get_count(fx.p_nav), ==, 3);
+   g_assert_true(g_file_equal(nav_file(&fx, 0), p_a));
+   g_assert_true(navigator_is_removed(fx.p_nav, p_a));
+   g_assert_cmpuint(navigator_get_remaining(fx.p_nav), ==, 2);
+
+   fileops_flush(fx.p_fo); /* the apply: same outcome as without a rescan */
+   g_assert_cmpuint(navigator_get_count(fx.p_nav), ==, 3);
+   g_assert_true(g_file_equal(nav_file(&fx, 0), p_a));
+   g_assert_cmpuint(navigator_get_remaining(fx.p_nav), ==, 2);
+   g_assert_cmpint(navigator_get_current_index(fx.p_nav), ==, 1);
+   g_assert_cmpstr(fx.c_last, ==, "Trashed a.jpg — u to undo");
+   navigator_rescan(fx.p_nav); /* and it stays put from here on */
+   g_assert_true(g_file_equal(nav_file(&fx, 0), p_a));
+
+   fileops_undo(fx.p_fo);
+   g_assert_true(exists(fx.c_dir, "a.jpg"));
+   g_assert_false(navigator_is_removed(fx.p_nav, p_a));
+   g_assert_cmpuint(navigator_get_remaining(fx.p_nav), ==, 3);
+   g_object_unref(p_a);
+   fx_teardown(&fx);
+}
+
+/* The one-image folder of the same race: "count 0, removed 1" made the
+ * remaining count 4294967295, so the window never showed its "All images
+ * trashed" page. */
+static void
+test_rescan_before_apply_last_image(void) {
+   Fx fx = {0};
+   fx_setup(&fx);
+   char *c_b = g_build_filename(fx.c_dir, "b.jpg", NULL);
+   char *c_c = g_build_filename(fx.c_dir, "c.jpg", NULL);
+   g_assert_cmpint(g_unlink(c_b), ==, 0);
+   g_assert_cmpint(g_unlink(c_c), ==, 0);
+   g_free(c_b);
+   g_free(c_c);
+   navigator_rescan(fx.p_nav); /* a.jpg is the folder's only image */
+   g_assert_cmpuint(navigator_get_count(fx.p_nav), ==, 1);
+
+   GFile *p_a = g_object_ref(nav_file(&fx, 0));
+   GList  t_a = {p_a, NULL, NULL};
+   fileops_trash_async(fx.p_fo, &t_a);
+   wait_gone_unapplied(fx.c_dir, "a.jpg");
+   navigator_rescan(fx.p_nav); /* in the gap */
+   fileops_flush(fx.p_fo);
+   g_assert_cmpuint(navigator_get_remaining(fx.p_nav), ==, 0);
+   g_assert_cmpuint(navigator_get_count(fx.p_nav), ==, 1); /* placeholder */
+   g_assert_cmpint(navigator_get_current_index(fx.p_nav), ==, -1);
+   g_object_unref(p_a);
+   fx_teardown(&fx);
+}
+
 static void
 test_capture_targets(void) {
    Fx fx = {0};
@@ -213,7 +355,7 @@ test_trash_advances_and_reports(void) {
    Fx fx = {0};
    fx_setup(&fx);
    GFile *p_a = g_object_ref(nav_file(&fx, 0));
-   fileops_trash(fx.p_fo, p_a);
+   trash_now(&fx, p_a);
    g_assert_false(exists(fx.c_dir, "a.jpg"));
    g_assert_true(navigator_is_removed(fx.p_nav, p_a));
    g_assert_cmpint(navigator_get_current_index(fx.p_nav), ==, 1);
@@ -221,15 +363,19 @@ test_trash_advances_and_reports(void) {
 
    /* Trashing a non-current file does not move the cursor. */
    GFile *p_c = g_object_ref(nav_file(&fx, 2));
-   fileops_trash(fx.p_fo, p_c);
+   trash_now(&fx, p_c);
+   g_assert_false(exists(fx.c_dir, "c.jpg"));
    g_assert_cmpint(navigator_get_current_index(fx.p_nav), ==, 1);
 
-   /* A target that vanished behind a prompt is refused out loud. */
-   fileops_trash(fx.p_fo, p_a);
+   /* A target that vanished behind a prompt is refused out loud, at once:
+    * nothing is queued for it. */
+   GList t_a = {p_a, NULL, NULL};
+   fileops_trash_async(fx.p_fo, &t_a);
    g_assert_cmpstr(fx.c_last, ==, "Nothing trashed — the file is gone");
 
    fileops_undo(fx.p_fo); /* restores c.jpg (most recent) */
    g_assert_true(exists(fx.c_dir, "c.jpg"));
+   g_assert_false(exists(fx.c_dir, "a.jpg")); /* an older batch: stays */
    g_assert_cmpstr(fx.c_last, ==, "Restored from Trash");
    g_object_unref(p_a);
    g_object_unref(p_c);
@@ -241,13 +387,14 @@ test_delete_reports(void) {
    Fx fx = {0};
    fx_setup(&fx);
    GList *p_t = fileops_capture_targets(fx.p_fo); /* a.jpg (current) */
-   fileops_delete_files(fx.p_fo, p_t);
+   delete_now(&fx, p_t);
    g_assert_false(exists(fx.c_dir, "a.jpg"));
    g_assert_cmpstr(fx.c_last, ==, "Deleted a.jpg permanently (no undo)");
    g_assert_cmpint(navigator_get_current_index(fx.p_nav), ==, 1);
-   /* Deleting it again fails and says so. */
-   fileops_delete_files(fx.p_fo, p_t);
+   /* Deleting it again fails and says so; the cursor is left alone. */
+   delete_now(&fx, p_t);
    g_assert_cmpstr(fx.c_last, ==, "Delete failed for 1 file");
+   g_assert_cmpint(navigator_get_current_index(fx.p_nav), ==, 1);
    g_list_free_full(p_t, g_object_unref);
    fileops_undo(fx.p_fo);
    g_assert_cmpstr(fx.c_last, ==, "Nothing to undo");
@@ -275,6 +422,132 @@ test_move_and_undo(void) {
    fx_teardown(&fx);
 }
 
+/* mn4: `m` on the LAST image with wrap off (the fixture's setting, and the
+ * preference's off position). The move dims c.jpg and steps to "next";
+ * there is nothing behind it, and the cursor used to park at -1 with a.jpg
+ * and b.jpg still there -- a blank large view titled "0/3". It lands on
+ * the nearest image that is left. */
+static void
+test_move_last_image_keeps_a_cursor(void) {
+   Fx fx = {0};
+   fx_setup(&fx);
+   g_assert_false(navigator_get_wrap(fx.p_nav));
+   g_assert_true(navigator_set_current(fx.p_nav, 2)); /* c.jpg */
+   GList *p_t = fileops_capture_targets(fx.p_fo);
+   g_assert_true(fileops_move(fx.p_fo, 0, p_t));
+   g_list_free_full(p_t, g_object_unref);
+   g_assert_true(exists(fx.c_dest, "c.jpg"));
+   g_assert_cmpuint(navigator_get_remaining(fx.p_nav), ==, 2);
+   g_assert_cmpint(navigator_get_current_index(fx.p_nav), ==, 1); /* b.jpg */
+   fx_teardown(&fx);
+}
+
+static void
+unlink_in(const char *c_dir, const char *c_name) {
+   char *c_path = g_build_filename(c_dir, c_name, NULL);
+   g_assert_cmpint(g_unlink(c_path), ==, 0);
+   g_free(c_path);
+}
+
+/* pn4: a captured `m` target that was gone before the move ran (deleted
+ * externally behind the destination popup, and already dropped from the
+ * listing by the rescan). "No longer at its source" was taken for "moved":
+ * the status read "Moved 1 of 1 files to keep; then failed: ...", a move
+ * undo was recorded with nothing to undo, and the unlisted file entered the
+ * removed set. What moved is what the MOVER says moved. */
+static void
+test_move_of_a_vanished_file_is_a_failure(void) {
+   Fx fx = {0};
+   fx_setup(&fx);
+   GList *p_t = fileops_capture_targets(fx.p_fo); /* a.jpg (current) */
+   unlink_in(fx.c_dir, "a.jpg");
+   navigator_rescan(fx.p_nav); /* the monitor: a.jpg is no longer listed */
+   g_assert_cmpuint(navigator_get_count(fx.p_nav), ==, 2);
+
+   g_assert_false(fileops_move(fx.p_fo, 0, p_t));
+   g_assert_nonnull(fx.c_last);
+   g_assert_true(g_str_has_prefix(fx.c_last, "Move to keep failed: "));
+   g_assert_false(mover_can_undo(fx.p_mover));
+   g_assert_cmpuint(navigator_get_removed_count(fx.p_nav), ==, 0);
+   g_assert_cmpuint(navigator_get_remaining(fx.p_nav), ==, 2);
+   g_assert_cmpint(navigator_get_current_index(fx.p_nav), ==, 0); /* b.jpg */
+   fileops_undo(fx.p_fo);
+   g_assert_cmpstr(fx.c_last, ==, "Nothing to undo");
+   g_list_free_full(p_t, g_object_unref);
+   fx_teardown(&fx);
+}
+
+/* The same before any rescan, in a two-file move: a.jpg goes, b.jpg (the
+ * current one) is gone already but still LISTED. One file moved, and the
+ * status says one; b.jpg's cell is dimmed all the same -- the file is not
+ * where the grid shows it -- and the cursor leaves it; `u` brings back
+ * exactly the one file that was moved. */
+static void
+test_move_counts_what_the_mover_moved(void) {
+   Fx fx = {0};
+   fx_setup(&fx);
+   GFile *p_a = g_object_ref(nav_file(&fx, 0));
+   GFile *p_b = g_object_ref(nav_file(&fx, 1));
+   g_assert_true(navigator_set_current(fx.p_nav, 1)); /* b.jpg */
+   GList *p_t = g_list_prepend(NULL, g_object_ref(p_b));
+   p_t        = g_list_prepend(p_t, g_object_ref(p_a));
+   unlink_in(fx.c_dir, "b.jpg");
+
+   g_assert_false(fileops_move(fx.p_fo, 0, p_t));
+   g_assert_true(exists(fx.c_dest, "a.jpg"));
+   g_assert_nonnull(fx.c_last);
+   g_assert_true(
+      g_str_has_prefix(fx.c_last, "Moved 1 of 2 files to keep; then failed: "));
+   g_assert_true(navigator_is_removed(fx.p_nav, p_a));
+   g_assert_true(navigator_is_removed(fx.p_nav, p_b));
+   g_assert_cmpint(navigator_get_current_index(fx.p_nav), ==, 2); /* c.jpg */
+
+   fileops_undo(fx.p_fo);
+   g_assert_cmpstr(fx.c_last, ==, "Move undone");
+   g_assert_true(exists(fx.c_dir, "a.jpg"));
+   g_assert_false(exists(fx.c_dir, "b.jpg"));
+   g_list_free_full(p_t, g_object_unref);
+   g_object_unref(p_a);
+   g_object_unref(p_b);
+   fx_teardown(&fx);
+}
+
+/* A failed move of a file that is still THERE moves nothing: no dimming,
+ * and the cursor stays on it. The second destination is a plain file, so
+ * the mover fails before it touches anything -- and keeps the record of
+ * the EARLIER move, which must neither be counted as this one's ("Moved 1
+ * of 1 ...") nor be lost: `u` still undoes it. */
+static void
+test_failed_move_leaves_the_file_and_cursor(void) {
+   Fx fx = {0};
+   fx_setup(&fx);
+   GPtrArray *p_dests = settings_pair_array_new();
+   char      *c_file  = g_build_filename(fx.c_dest, "not-a-folder", NULL);
+   g_assert_true(g_file_set_contents(c_file, "x", 1, NULL));
+   g_ptr_array_add(p_dests, settings_pair_new("keep", fx.c_dest));
+   g_ptr_array_add(p_dests, settings_pair_new("blocked", c_file));
+   mover_set_dests(fx.p_mover, p_dests);
+   g_ptr_array_unref(p_dests);
+   g_free(c_file);
+
+   GList t_c = {nav_file(&fx, 2), NULL, NULL};
+   g_assert_true(fileops_move(fx.p_fo, 0, &t_c)); /* c.jpg -> keep */
+   g_assert_cmpstr(fx.c_last, ==, "Moved 1 file to keep");
+
+   GList *p_t = fileops_capture_targets(fx.p_fo); /* a.jpg (current) */
+   g_assert_false(fileops_move(fx.p_fo, 1, p_t));
+   g_assert_true(g_str_has_prefix(fx.c_last, "Move to blocked failed: "));
+   g_assert_true(exists(fx.c_dir, "a.jpg"));
+   g_assert_false(navigator_is_removed(fx.p_nav, nav_file(&fx, 0)));
+   g_assert_cmpint(navigator_get_current_index(fx.p_nav), ==, 0);
+   g_list_free_full(p_t, g_object_unref);
+
+   fileops_undo(fx.p_fo); /* the earlier move, untouched by the failure */
+   g_assert_cmpstr(fx.c_last, ==, "Move undone");
+   g_assert_true(exists(fx.c_dir, "c.jpg"));
+   fx_teardown(&fx);
+}
+
 static void
 test_no_folder_is_noop(void) {
    Fx fx = {0};
@@ -282,11 +555,225 @@ test_no_folder_is_noop(void) {
    fileops_set_folder(fx.p_fo, NULL, NULL);
    g_assert_null(fileops_capture_targets(fx.p_fo));
    g_assert_false(fileops_target_still_in_folder(fx.p_fo, nav_file(&fx, 0)));
-   fileops_trash(fx.p_fo, nav_file(&fx, 0));
+   GList t_a = {nav_file(&fx, 0), NULL, NULL};
+   fileops_trash_async(fx.p_fo, &t_a);
+   fileops_delete_files_async(fx.p_fo, &t_a);
+   fileops_flush(fx.p_fo);
+   g_assert_false(fileops_move(fx.p_fo, 0, &t_a));
    g_assert_true(exists(fx.c_dir, "a.jpg"));
    fileops_undo(fx.p_fo);
    g_assert_null(fx.c_last);
    fx_teardown(&fx);
+}
+
+/* --- the shipped path's failure branches (yo4) -----------------------------
+ *
+ * A target the worker cannot bin, deterministically and without racing it:
+ * the folder's own .Trash directory. It exists in the open folder, so it
+ * passes the "still there" check at key-press time, and renaming a
+ * directory into itself fails on every filesystem and for every user (root
+ * included, unlike a permission bit). */
+static GFile *
+unbinnable_target(Fx *p_fx) {
+   GFile *p_td = g_file_get_child(p_fx->p_dir, ".Trash");
+   g_assert_true(g_file_make_directory(p_td, NULL, NULL));
+   return (p_td);
+}
+
+/* One file of a multi-selection fails: the status counts it and carries
+ * the worker's error, the files that DID reach the bin are dimmed, the
+ * failed one is not, and `u` restores exactly the binned ones. */
+static void
+test_trash_batch_partial_failure(void) {
+   Fx fx = {0};
+   fx_setup(&fx);
+   GFile *p_a   = g_object_ref(nav_file(&fx, 0));
+   GFile *p_c   = g_object_ref(nav_file(&fx, 2));
+   GFile *p_bad = unbinnable_target(&fx);
+   GList *p_t   = g_list_prepend(NULL, g_object_ref(p_c));
+   p_t          = g_list_prepend(p_t, g_object_ref(p_bad));
+   p_t          = g_list_prepend(p_t, g_object_ref(p_a));
+   fileops_trash_async(fx.p_fo, p_t);
+   fileops_flush(fx.p_fo);
+   g_assert_nonnull(fx.c_last);
+   g_assert_true(
+      g_str_has_prefix(fx.c_last, "Trash failed for 1 of 3 files: "));
+   g_assert_false(exists(fx.c_dir, "a.jpg"));
+   g_assert_false(exists(fx.c_dir, "c.jpg"));
+   g_assert_true(navigator_is_removed(fx.p_nav, p_a));
+   g_assert_true(navigator_is_removed(fx.p_nav, p_c));
+   g_assert_false(navigator_is_removed(fx.p_nav, p_bad));
+   g_assert_cmpuint(navigator_get_removed_count(fx.p_nav), ==, 2);
+   g_assert_cmpint(navigator_get_current_index(fx.p_nav), ==, 1); /* b.jpg */
+
+   fileops_undo(fx.p_fo);
+   g_assert_cmpstr(fx.c_last, ==, "Restored from Trash");
+   g_assert_true(exists(fx.c_dir, "a.jpg"));
+   g_assert_true(exists(fx.c_dir, "c.jpg"));
+   g_assert_cmpuint(navigator_get_removed_count(fx.p_nav), ==, 0);
+   g_assert_cmpuint(trash_count(fx.p_trash), ==, 0);
+   g_list_free_full(p_t, g_object_unref);
+   g_object_unref(p_a);
+   g_object_unref(p_c);
+   g_object_unref(p_bad);
+   fx_teardown(&fx);
+}
+
+/* The job's FIRST file fails: the undo batch must then start with the first
+ * file that does reach the bin -- a fresh batch, not an extension of the
+ * previous `d`'s -- so `u` restores this selection's files and leaves the
+ * earlier one in the Trash. A lone failing file reports by name. */
+static void
+test_trash_batch_starts_after_a_first_failure(void) {
+   Fx fx = {0};
+   fx_setup(&fx);
+   GFile *p_a   = g_object_ref(nav_file(&fx, 0));
+   GFile *p_c   = g_object_ref(nav_file(&fx, 2));
+   GFile *p_bad = unbinnable_target(&fx);
+   trash_now(&fx, nav_file(&fx, 1)); /* an earlier `d`: b.jpg */
+   g_assert_cmpstr(fx.c_last, ==, "Trashed b.jpg — u to undo");
+
+   trash_now(&fx, p_bad);
+   g_assert_true(g_str_has_prefix(fx.c_last, "Trash failed for .Trash: "));
+
+   GList *p_t = g_list_prepend(NULL, g_object_ref(p_c));
+   p_t        = g_list_prepend(p_t, g_object_ref(p_a));
+   p_t        = g_list_prepend(p_t, g_object_ref(p_bad));
+   fileops_trash_async(fx.p_fo, p_t);
+   fileops_flush(fx.p_fo);
+   g_assert_true(
+      g_str_has_prefix(fx.c_last, "Trash failed for 1 of 3 files: "));
+   g_assert_cmpuint(trash_count(fx.p_trash), ==, 3);
+
+   fileops_undo(fx.p_fo);
+   g_assert_cmpstr(fx.c_last, ==, "Restored from Trash");
+   g_assert_true(exists(fx.c_dir, "a.jpg"));
+   g_assert_true(exists(fx.c_dir, "c.jpg"));
+   g_assert_false(exists(fx.c_dir, "b.jpg")); /* the earlier batch is spent */
+   fileops_undo(fx.p_fo);
+   g_assert_cmpstr(fx.c_last, ==, "Nothing to undo");
+   g_list_free_full(p_t, g_object_unref);
+   g_object_unref(p_a);
+   g_object_unref(p_c);
+   g_object_unref(p_bad);
+   fx_teardown(&fx);
+}
+
+/* `D` over a set with one file that is not there (it has no "still there"
+ * check of its own): the failure is counted, the others are deleted and
+ * dimmed, and the cursor leaves the deleted current file. */
+static void
+test_delete_partial_failure(void) {
+   Fx fx = {0};
+   fx_setup(&fx);
+   GFile *p_a     = g_object_ref(nav_file(&fx, 0));
+   GFile *p_ghost = g_file_get_child(fx.p_dir, "ghost.jpg");
+   GList *p_t     = g_list_prepend(NULL, g_object_ref(nav_file(&fx, 2)));
+   p_t            = g_list_prepend(p_t, g_object_ref(p_ghost));
+   p_t            = g_list_prepend(p_t, g_object_ref(p_a));
+   delete_now(&fx, p_t);
+   g_assert_cmpstr(fx.c_last, ==, "Delete failed for 1 file");
+   g_assert_false(exists(fx.c_dir, "a.jpg"));
+   g_assert_false(exists(fx.c_dir, "c.jpg"));
+   g_assert_true(navigator_is_removed(fx.p_nav, p_a));
+   g_assert_false(navigator_is_removed(fx.p_nav, p_ghost));
+   g_assert_cmpuint(navigator_get_remaining(fx.p_nav), ==, 1);
+   g_assert_cmpint(navigator_get_current_index(fx.p_nav), ==, 1); /* b.jpg */
+   g_list_free_full(p_t, g_object_unref);
+   g_object_unref(p_a);
+   g_object_unref(p_ghost);
+   fx_teardown(&fx);
+}
+
+/* "Undo failed", for both engines: the original path is taken again, so the
+ * file cannot go back. The status carries the reason and the undo stays
+ * available -- once the path is free, the same `u` succeeds. */
+static void
+test_undo_failure_is_reported_and_retried(void) {
+   Fx fx = {0};
+   fx_setup(&fx);
+   trash_now(&fx, nav_file(&fx, 0));
+   touch(fx.c_dir, "a.jpg"); /* something else took the name */
+   fileops_undo(fx.p_fo);
+   g_assert_true(g_str_has_prefix(fx.c_last, "Undo failed: "));
+   g_assert_cmpuint(trash_count(fx.p_trash), ==, 1); /* still binned */
+   unlink_in(fx.c_dir, "a.jpg");
+   fileops_undo(fx.p_fo);
+   g_assert_cmpstr(fx.c_last, ==, "Restored from Trash");
+   g_assert_true(exists(fx.c_dir, "a.jpg"));
+
+   GList t_c = {nav_file(&fx, 2), NULL, NULL};
+   g_assert_true(fileops_move(fx.p_fo, 0, &t_c));
+   touch(fx.c_dir, "c.jpg");
+   fileops_undo(fx.p_fo);
+   g_assert_true(g_str_has_prefix(fx.c_last, "Undo failed: "));
+   g_assert_true(exists(fx.c_dest, "c.jpg")); /* still moved */
+   unlink_in(fx.c_dir, "c.jpg");
+   fileops_undo(fx.p_fo);
+   g_assert_cmpstr(fx.c_last, ==, "Move undone");
+   g_assert_false(exists(fx.c_dest, "c.jpg"));
+   fx_teardown(&fx);
+}
+
+/* Leaving the folder with a `d` still in flight: fileops_set_folder waits
+ * for it and applies it to the folder being LEFT, before it switches -- the
+ * file is binned, its cell dimmed, the status given. */
+static void
+test_folder_change_applies_the_job_first(void) {
+   Fx fx = {0};
+   fx_setup(&fx);
+   GFile *p_a = g_object_ref(nav_file(&fx, 0));
+   GList  t_a = {p_a, NULL, NULL};
+   fileops_trash_async(fx.p_fo, &t_a);
+   fileops_set_folder(fx.p_fo, NULL, NULL);
+   g_assert_false(exists(fx.c_dir, "a.jpg"));
+   g_assert_cmpstr(fx.c_last, ==, "Trashed a.jpg — u to undo");
+   g_assert_true(navigator_is_removed(fx.p_nav, p_a));
+   g_assert_cmpint(navigator_get_current_index(fx.p_nav), ==, 1);
+   g_object_unref(p_a);
+   fx_teardown(&fx);
+}
+
+/* The FileOps itself going away with a `d` in flight (the window closing):
+ * the file is removed on disk all the same, but there is no folder left to
+ * update and nobody to tell -- the results are dropped, the job freed. The
+ * navigator is told the removal is no longer pending, so a later re-read
+ * treats the file like any other that is gone. */
+static void
+test_delete_mid_job_drops_the_results(void) {
+   Fx fx = {0};
+   fx_setup(&fx);
+   GFile *p_a = g_object_ref(nav_file(&fx, 0));
+   GList  t_a = {p_a, NULL, NULL};
+   fileops_trash_async(fx.p_fo, &t_a);
+   fileops_delete(fx.p_fo);
+   fx.p_fo = NULL;
+   g_assert_false(exists(fx.c_dir, "a.jpg"));
+   g_assert_cmpuint(trash_count(fx.p_trash), ==, 1);
+   g_assert_null(fx.c_last);
+   g_assert_false(navigator_is_removed(fx.p_nav, p_a));
+   g_assert_cmpint(navigator_get_current_index(fx.p_nav), ==, 0);
+   navigator_rescan(fx.p_nav);
+   g_assert_cmpuint(navigator_get_count(fx.p_nav), ==, 2); /* no placeholder */
+   g_object_unref(p_a);
+   fx_teardown(&fx);
+}
+
+/* Registered apart so main() stays short. */
+static void
+add_failure_branch_tests(void) {
+   g_test_add_func("/fileops/trash_batch_partial_failure",
+                   test_trash_batch_partial_failure);
+   g_test_add_func("/fileops/trash_batch_starts_after_a_first_failure",
+                   test_trash_batch_starts_after_a_first_failure);
+   g_test_add_func("/fileops/delete_partial_failure",
+                   test_delete_partial_failure);
+   g_test_add_func("/fileops/undo_failure_is_reported_and_retried",
+                   test_undo_failure_is_reported_and_retried);
+   g_test_add_func("/fileops/folder_change_applies_the_job_first",
+                   test_folder_change_applies_the_job_first);
+   g_test_add_func("/fileops/delete_mid_job_drops_the_results",
+                   test_delete_mid_job_drops_the_results);
 }
 
 int
@@ -298,7 +785,22 @@ main(int i_argc, char **c_argv) {
    g_test_add_func("/fileops/delete_reports", test_delete_reports);
    g_test_add_func("/fileops/async_trash_and_delete",
                    test_async_trash_and_delete);
+   g_test_add_func("/fileops/async_jobs_applied_by_the_drain_tick",
+                   test_async_jobs_applied_by_the_drain_tick);
+   g_test_add_func("/fileops/rescan_before_apply_keeps_placeholder",
+                   test_rescan_before_apply_keeps_placeholder);
+   g_test_add_func("/fileops/rescan_before_apply_last_image",
+                   test_rescan_before_apply_last_image);
    g_test_add_func("/fileops/move_and_undo", test_move_and_undo);
+   g_test_add_func("/fileops/move_last_image_keeps_a_cursor",
+                   test_move_last_image_keeps_a_cursor);
+   g_test_add_func("/fileops/move_of_a_vanished_file_is_a_failure",
+                   test_move_of_a_vanished_file_is_a_failure);
+   g_test_add_func("/fileops/move_counts_what_the_mover_moved",
+                   test_move_counts_what_the_mover_moved);
+   g_test_add_func("/fileops/failed_move_leaves_the_file_and_cursor",
+                   test_failed_move_leaves_the_file_and_cursor);
    g_test_add_func("/fileops/no_folder_is_noop", test_no_folder_is_noop);
+   add_failure_branch_tests();
    return (g_test_run());
 }

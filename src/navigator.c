@@ -47,6 +47,8 @@ struct _Navigator {
    gboolean    b_hide_raw;
    GHashTable *p_marks;   /* GFile* (owned refs) -> presence */
    GHashTable *p_removed; /* GFile* (owned refs): trashed/deleted, dimmed */
+   GHashTable *p_pending; /* GFile* (owned refs): being removed right now
+                           * (navigator_set_removal_pending) */
    GFile *p_last_mark;    /* anchor for `V` range-mark (owned ref, NULL=none) */
    GFileMonitor *p_monitor;
    guint         u_debounce_ms;
@@ -410,22 +412,42 @@ _emit_removed_after(GHashTable *p_after, GFile *p_key, GPtrArray *p_out,
    }
 }
 
+/* A file whose removal is pending (navigator_set_removal_pending) and that
+ * was in the old listing p_old but is not in the new one has left the disk
+ * already: the worker removed it, the result just has not been applied yet.
+ * It is counted as removed HERE, so _reconcile_removed keeps its cell where
+ * it was. A rescan landing in that gap used to drop the cell (the grid
+ * reflowed) and left the later navigator_mark_removed with a file that was
+ * no longer listed. */
+static void
+_remove_vanished_pending(Navigator *p_nav, GPtrArray *p_old,
+                         GHashTable *p_listed) {
+   if (g_hash_table_size(p_nav->p_pending) == 0) {
+      return;
+   }
+   for (guint u_i = 0; u_i < p_old->len; u_i++) {
+      GFile *p_o = (GFile *)g_ptr_array_index(p_old, u_i);
+      if (g_hash_table_contains(p_nav->p_pending, p_o) &&
+          !g_hash_table_contains(p_listed, p_o) &&
+          !g_hash_table_contains(p_nav->p_removed, p_o)) {
+         g_hash_table_add(p_nav->p_removed, g_object_ref(p_o));
+      }
+   }
+}
+
 /* Keep removed (dimmed) items listed even though they left the disk
  * (trashed/deleted this session), each WHERE IT WAS: right after the old
  * neighbour before it that is still listed. They used to be appended to
  * the end of the listing, so the first rescan after a `d` (the folder
  * monitor's, moments later) moved the dimmed cell to the bottom of the grid
  * and shifted every cell behind it up by one. Removed files that are
- * listed again are un-removed. p_old is the listing being replaced. */
+ * listed again are un-removed. p_old is the listing being replaced,
+ * p_listed the new one as a set (keys borrowed from p_nav->p_files, which
+ * this replaces: the caller must not look anything up in it afterwards). */
 static void
-_reconcile_removed(Navigator *p_nav, GPtrArray *p_old) {
+_reconcile_removed(Navigator *p_nav, GPtrArray *p_old, GHashTable *p_listed) {
    if (g_hash_table_size(p_nav->p_removed) == 0) {
       return;
-   }
-   GHashTable *p_listed =
-      g_hash_table_new((GHashFunc)g_file_hash, (GEqualFunc)g_file_equal);
-   for (guint u_i = 0; u_i < p_nav->p_files->len; u_i++) {
-      g_hash_table_add(p_listed, g_ptr_array_index(p_nav->p_files, u_i));
    }
    _unremove_reappeared(p_nav, p_listed);
    GHashTable *p_after = _removed_by_predecessor(p_nav, p_old, p_listed);
@@ -452,9 +474,28 @@ _reconcile_removed(Navigator *p_nav, GPtrArray *p_old) {
    }
    g_hash_table_unref(p_left);
    g_hash_table_unref(p_after);
-   g_hash_table_unref(p_listed);
    g_ptr_array_unref(p_nav->p_files);
    p_nav->p_files = p_out;
+}
+
+/* After a re-read: put the placeholders of the files removed this session
+ * (and of those whose removal is on its way) back into the new listing.
+ * p_old is the listing being replaced. Nothing to do -- and no set to
+ * build -- for a folder nothing was removed from. */
+static void
+_keep_removed_listed(Navigator *p_nav, GPtrArray *p_old) {
+   if (g_hash_table_size(p_nav->p_removed) == 0 &&
+       g_hash_table_size(p_nav->p_pending) == 0) {
+      return;
+   }
+   GHashTable *p_listed =
+      g_hash_table_new((GHashFunc)g_file_hash, (GEqualFunc)g_file_equal);
+   for (guint u_i = 0; u_i < p_nav->p_files->len; u_i++) {
+      g_hash_table_add(p_listed, g_ptr_array_index(p_nav->p_files, u_i));
+   }
+   _remove_vanished_pending(p_nav, p_old, p_listed);
+   _reconcile_removed(p_nav, p_old, p_listed);
+   g_hash_table_unref(p_listed);
 }
 
 /* Re-read the directory, filter, hide-raw, sort, and commit; keep the current
@@ -486,7 +527,7 @@ _relist(Navigator *p_nav) {
       g_ptr_array_new_with_free_func((GDestroyNotify)g_object_unref);
    _commit_entries(p_nav, p_entries);
    _prune_marks(p_nav);
-   _reconcile_removed(p_nav, p_old);
+   _keep_removed_listed(p_nav, p_old);
    _restore_cursor(p_nav, p_keep, i_old);
    g_clear_object(&p_keep);
    g_ptr_array_unref(p_old);
@@ -700,6 +741,7 @@ navigator_dispose(GObject *p_obj) {
    }
    g_clear_pointer(&p_nav->p_marks, g_hash_table_unref);
    g_clear_pointer(&p_nav->p_removed, g_hash_table_unref);
+   g_clear_pointer(&p_nav->p_pending, g_hash_table_unref);
    g_clear_pointer(&p_nav->p_touched, g_hash_table_unref);
    g_clear_pointer(&p_nav->p_modified, g_hash_table_unref);
    g_clear_pointer(&p_nav->p_files, g_ptr_array_unref);
@@ -729,6 +771,9 @@ navigator_init(Navigator *p_nav) {
       g_hash_table_new_full((GHashFunc)g_file_hash, (GEqualFunc)g_file_equal,
                             (GDestroyNotify)g_object_unref, NULL);
    p_nav->p_removed =
+      g_hash_table_new_full((GHashFunc)g_file_hash, (GEqualFunc)g_file_equal,
+                            (GDestroyNotify)g_object_unref, NULL);
+   p_nav->p_pending =
       g_hash_table_new_full((GHashFunc)g_file_hash, (GEqualFunc)g_file_equal,
                             (GDestroyNotify)g_object_unref, NULL);
    p_nav->p_touched =
@@ -802,6 +847,12 @@ navigator_get_file(Navigator *p_nav, guint u_index) {
    return ((GFile *)g_ptr_array_index(p_nav->p_files, u_index));
 }
 
+gboolean
+navigator_is_listed(Navigator *p_nav, GFile *p_file) {
+   g_return_val_if_fail(GGAZE_IS_NAVIGATOR(p_nav), FALSE);
+   return (_find_index_by_file(p_nav, p_file) >= 0);
+}
+
 gint
 navigator_get_current_index(Navigator *p_nav) {
    g_return_val_if_fail(GGAZE_IS_NAVIGATOR(p_nav), -1);
@@ -845,10 +896,23 @@ navigator_get_live_position(Navigator *p_nav) {
    return (u_pos);
 }
 
+/* Counted, not "count - removed": the removed set can hold a file that is
+ * not listed (navigator_mark_removed takes any file), and the unsigned
+ * difference then came out too low -- 4294967295 for an empty listing, so
+ * "nothing left" never read as 0. */
 guint
 navigator_get_remaining(Navigator *p_nav) {
    g_return_val_if_fail(GGAZE_IS_NAVIGATOR(p_nav), 0);
-   return (navigator_get_count(p_nav) - g_hash_table_size(p_nav->p_removed));
+   if (g_hash_table_size(p_nav->p_removed) == 0) {
+      return (p_nav->p_files->len); /* the common case, without the walk */
+   }
+   guint u_live = 0;
+   for (guint u_i = 0; u_i < p_nav->p_files->len; u_i++) {
+      if (_is_live_index(p_nav, u_i)) {
+         u_live++;
+      }
+   }
+   return (u_live);
 }
 
 gboolean
@@ -889,6 +953,21 @@ navigator_get_removed_count(Navigator *p_nav) {
    return (g_hash_table_size(p_nav->p_removed));
 }
 
+/* Emits nothing: by itself this changes no listing, cursor or dimming --
+ * only what the next re-read makes of the file if it is gone by then
+ * (_remove_vanished_pending). */
+void
+navigator_set_removal_pending(Navigator *p_nav, GFile *p_file,
+                              gboolean b_pending) {
+   g_return_if_fail(GGAZE_IS_NAVIGATOR(p_nav));
+   g_return_if_fail(G_IS_FILE(p_file));
+   if (b_pending) {
+      g_hash_table_add(p_nav->p_pending, g_object_ref(p_file));
+   } else {
+      g_hash_table_remove(p_nav->p_pending, p_file);
+   }
+}
+
 gboolean
 navigator_set_current(Navigator *p_nav, guint u_index) {
    g_return_val_if_fail(GGAZE_IS_NAVIGATOR(p_nav), FALSE);
@@ -918,11 +997,29 @@ navigator_set_current_file(Navigator *p_nav, GFile *p_file) {
    return (TRUE);
 }
 
+/* _advance found no live entry in its direction. A cursor on a live entry
+ * (or already parked) stays: FALSE. One on a REMOVED entry must not stay --
+ * current is never a removed path (last-write-wins) -- so it goes to the
+ * nearest live entry on EITHER side, and parks at -1, clearing the viewer,
+ * only when nothing is live at all. Without wrap "nothing in this
+ * direction" is not "nothing": next from a removed last entry (what `m` on
+ * the last image does) used to park here with live images in front of it. */
+static gboolean
+_leave_removed_cursor(Navigator *p_nav) {
+   if (p_nav->i_current < 0 || _is_live_index(p_nav, (guint)p_nav->i_current)) {
+      return (FALSE);
+   }
+   p_nav->i_current = _nearest_live_index(p_nav, p_nav->i_current);
+   _emit_changed(p_nav, GGAZE_NAV_CURSOR);
+   return (TRUE);
+}
+
 /* Advance the cursor by i_delta (+1 next / -1 prev), skipping removed
  * (dimmed) entries so the cursor always lands on a live file when one
  * exists. Wraps when b_wrap is set. With no live entry other than the
- * current, the cursor stays put; with no live entry at all, it parks at -1
- * so the viewer clears (last-write-wins: current is never a removed path). */
+ * current, the cursor stays put; from a removed entry with nothing live in
+ * the step direction it falls back to the nearest live one, and parks at
+ * -1 only with no live entry at all (_leave_removed_cursor). */
 static gboolean
 _advance(Navigator *p_nav, gint i_delta) {
    if (p_nav->p_files->len == 0) {
@@ -954,15 +1051,7 @@ _advance(Navigator *p_nav, gint i_delta) {
          return (TRUE);
       }
    }
-   /* No live neighbour found. If the cursor sits on a removed entry, park it
-    * at -1 so the viewer clears instead of showing a nonexistent file. */
-   if (p_nav->i_current >= 0 &&
-       !_is_live_index(p_nav, (guint)p_nav->i_current)) {
-      p_nav->i_current = -1;
-      _emit_changed(p_nav, GGAZE_NAV_CURSOR);
-      return (TRUE);
-   }
-   return (FALSE);
+   return (_leave_removed_cursor(p_nav));
 }
 
 gboolean

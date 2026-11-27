@@ -143,40 +143,16 @@ fileops_files_include_current(FileOps *p_fo, GList *p_files) {
 }
 
 /* --- trash / delete --------------------------------------------------------
- */
+ *
+ * There is ONE implementation of `d` and `D`: the background jobs below.
+ * A synchronous fileops_trash / fileops_delete_files pair used to sit here
+ * as well; the window stopped calling it when the jobs arrived, and it had
+ * since drifted (another cursor rule, its own copy of the wording) while
+ * holding most of the tests. A caller that needs the result at once queues
+ * the job and calls fileops_flush(). */
 
-void
-fileops_trash(FileOps *p_fo, GFile *p_target) {
-   g_return_if_fail(p_fo != NULL);
-   if (p_fo->p_nav == NULL || p_fo->p_trash == NULL || p_target == NULL) {
-      return;
-   }
-   if (!fileops_target_still_in_folder(p_fo, p_target)) {
-      _report(p_fo, "Nothing trashed — the file is gone");
-      return;
-   }
-   GFile   *p_cur         = navigator_get_current(p_fo->p_nav);
-   gboolean b_was_current = (p_cur != NULL && g_file_equal(p_cur, p_target));
-   GError  *p_err         = NULL;
-   char    *c_name        = g_file_get_basename(p_target);
-   if (trash_bin(p_fo->p_trash, p_target, &p_err)) {
-      navigator_mark_removed(p_fo->p_nav, p_target); /* dim; emits changed */
-      if (b_was_current) {
-         navigator_next(p_fo->p_nav); /* advance; emits changed */
-      }
-      undo_record_trash(p_fo->p_undo);
-      _reportf(p_fo, "Trashed %s — u to undo", c_name);
-   } else {
-      g_message("ggaze: trash failed for %s: %s", c_name,
-                p_err != NULL ? p_err->message : "?");
-      _reportf(p_fo, "Trash failed for %s: %s", c_name,
-               p_err != NULL ? p_err->message : "?");
-      g_clear_error(&p_err);
-   }
-   g_free(c_name);
-}
-
-/* Report the outcome of a delete over u_n targets. */
+/* Report the outcome of a permanent delete over p_files, u_failed of which
+ * could not be removed. */
 static void
 _report_delete(FileOps *p_fo, GList *p_files, guint u_failed) {
    guint u_done = g_list_length(p_files) - u_failed;
@@ -192,31 +168,6 @@ _report_delete(FileOps *p_fo, GList *p_files, guint u_failed) {
    }
 }
 
-void
-fileops_delete_files(FileOps *p_fo, GList *p_files) {
-   g_return_if_fail(p_fo != NULL);
-   if (p_fo->p_nav == NULL || p_files == NULL) {
-      return;
-   }
-   gboolean b_was_current = fileops_files_include_current(p_fo, p_files);
-   guint    u_failed      = 0;
-   for (GList *p_it = p_files; p_it != NULL; p_it = p_it->next) {
-      GFile  *p_f   = G_FILE(p_it->data);
-      GError *p_err = NULL;
-      if (trash_permanently_delete(p_f, &p_err)) {
-         navigator_mark_removed(p_fo->p_nav, p_f);
-      } else {
-         g_message("ggaze: delete failed: %s", p_err->message);
-         g_clear_error(&p_err);
-         u_failed++;
-      }
-   }
-   _report_delete(p_fo, p_files, u_failed);
-   if (b_was_current) {
-      navigator_next(p_fo->p_nav); /* skip removed -> next live, or park */
-   }
-}
-
 /* --- background jobs --------------------------------------------------------
  *
  * `d` and `D` from the window: the disk work (a rename into .Trash, an
@@ -224,12 +175,16 @@ fileops_delete_files(FileOps *p_fo, GList *p_files) {
  * files) runs on ONE worker thread, in key-press order, so the UI never
  * waits for it. Everything else stays on the main thread: the worker hands
  * each finished file back through p_done, and a short poll that only runs
- * while jobs are pending applies it -- dim the cell, advance past it if it
- * was current, record the undo, say what happened -- exactly as the
- * synchronous functions above do, file by file. A file is dimmed within
- * milliseconds of leaving the disk, well inside the folder monitor's
- * debounce, so its cell is already "removed" (and keeps its place) when
- * the rescan for it comes.
+ * while jobs are pending applies it, file by file -- dim the cell, step off
+ * it if it was current (_leave_removed_current), record the undo -- and
+ * says how the whole job went after its last one. A file is dimmed within
+ * milliseconds of leaving the disk, usually before the rescan for it comes.
+ * Usually is not always -- a debounced rescan for some EARLIER change can
+ * fire in the gap between the worker's rename and the poll -- so every
+ * queued file is announced to the navigator as "removal pending" until its
+ * result is applied: a rescan in that gap then keeps the cell as a removed
+ * placeholder where it was, instead of dropping it and leaving the apply
+ * with a file that is no longer listed.
  *
  * The Trash engine is not thread-safe and the worker borrows it, so the
  * main thread touches it only after fileops_flush(): undo, a folder
@@ -264,32 +219,47 @@ _job_free(Job *p_job) {
    g_free(p_job);
 }
 
+/* Worker thread: remove one file of p_job -- unlink it, or move it into the
+ * job's Trash as part of the job's one undo batch. */
+static gboolean
+_job_remove_file(Job *p_job, GFile *p_f, GError **p_err) {
+   if (p_job->p_trash == NULL) {
+      return (trash_permanently_delete(p_f, p_err));
+   }
+   if (p_job->b_binned) {
+      return (trash_bin_more(p_job->p_trash, p_f, p_err));
+   }
+   /* The job's first file to reach the bin starts the undo batch. */
+   p_job->b_binned = trash_bin(p_job->p_trash, p_f, p_err);
+   return (p_job->b_binned);
+}
+
 /* Worker thread: remove the job's files one by one, handing each result to
  * the main thread as it happens. Touches nothing of the FileOps but the
- * queue and the running count. */
+ * queue and the running count.
+ *
+ * The job belongs to the main thread from the moment its LAST result is
+ * pushed: _job_apply frees it (list nodes included) as soon as the drain
+ * tick pops that result, which can be before this thread runs again. So the
+ * next node is read BEFORE the push, and nothing of the job is touched
+ * after it -- the loop used to step with p_it->next afterwards, a read of a
+ * freed node whenever the worker was descheduled right there. */
 static void
 _job_run(gpointer p_data, gpointer p_user) {
-   Job     *p_job = (Job *)p_data;
-   FileOps *p_fo  = (FileOps *)p_user;
-   for (GList *p_it = p_job->p_files; p_it != NULL; p_it = p_it->next) {
-      GFile   *p_f   = G_FILE(p_it->data);
+   Job     *p_job  = (Job *)p_data;
+   FileOps *p_fo   = (FileOps *)p_user;
+   GList   *p_next = NULL;
+   for (GList *p_it = p_job->p_files; p_it != NULL; p_it = p_next) {
       GError  *p_err = NULL;
       JobDone *p_d   = g_new0(JobDone, 1);
       p_d->p_job     = p_job;
-      p_d->p_file    = p_f;
-      if (p_job->p_trash == NULL) {
-         p_d->b_ok = trash_permanently_delete(p_f, &p_err);
-      } else if (p_job->b_binned) {
-         p_d->b_ok = trash_bin_more(p_job->p_trash, p_f, &p_err);
-      } else {
-         /* The job's first file to reach the bin starts the undo batch. */
-         p_d->b_ok       = trash_bin(p_job->p_trash, p_f, &p_err);
-         p_job->b_binned = p_d->b_ok;
-      }
-      p_d->c_error = (p_err != NULL) ? g_strdup(p_err->message) : NULL;
-      p_d->b_last  = (p_it->next == NULL);
+      p_d->p_file    = G_FILE(p_it->data);
+      p_d->b_ok      = _job_remove_file(p_job, p_d->p_file, &p_err);
+      p_d->c_error   = (p_err != NULL) ? g_strdup(p_err->message) : NULL;
       g_clear_error(&p_err);
-      g_async_queue_push(p_fo->p_done, p_d);
+      p_next      = p_it->next;
+      p_d->b_last = (p_next == NULL);
+      g_async_queue_push(p_fo->p_done, p_d); /* p_job may be gone now */
    }
    g_atomic_int_dec_and_test(&p_fo->i_running);
 }
@@ -363,6 +333,9 @@ _job_apply(FileOps *p_fo, JobDone *p_d) {
    Job     *p_job  = p_d->p_job;
    gboolean b_here = (p_fo->p_nav != NULL && p_fo->p_nav == p_job->p_nav);
    g_hash_table_remove(p_fo->p_busy, p_d->p_file);
+   /* Decided either way now. On the job's own navigator (it holds a ref),
+    * whether or not that folder is still the open one. */
+   navigator_set_removal_pending(p_job->p_nav, p_d->p_file, FALSE);
    if (!p_d->b_ok) {
       g_message("ggaze: remove failed: %s",
                 p_d->c_error != NULL ? p_d->c_error : "?");
@@ -422,7 +395,8 @@ _drain_tick(gpointer p_data) {
 #define GGAZE_FILEOPS_POLL_MS 10
 
 /* Queue p_files (transfer full) for removal on the worker: into p_trash,
- * or permanently for NULL. */
+ * or permanently for NULL. Each is announced to the navigator as pending
+ * until _job_apply has dealt with it (see "background jobs" above). */
 static void
 _job_start(FileOps *p_fo, Trash *p_trash, GList *p_files) {
    if (p_fo->p_pool == NULL) {
@@ -437,6 +411,7 @@ _job_start(FileOps *p_fo, Trash *p_trash, GList *p_files) {
       g_hash_table_new((GHashFunc)g_file_hash, (GEqualFunc)g_file_equal);
    for (GList *p_it = p_files; p_it != NULL; p_it = p_it->next) {
       g_hash_table_add(p_job->p_set, p_it->data);
+      navigator_set_removal_pending(p_job->p_nav, G_FILE(p_it->data), TRUE);
    }
    g_atomic_int_inc(&p_fo->i_running);
    g_thread_pool_push(p_fo->p_pool, p_job, NULL);
@@ -529,20 +504,39 @@ fileops_delete_files_async(FileOps *p_fo, GList *p_files) {
 /* --- move -------------------------------------------------------------------
  */
 
-/* After mover_move() (success or partial failure), dim every target that
- * actually left its original path, so the grid never shows a file that is
- * no longer where it thinks it is. Returns the count. */
-static guint
-_mark_moved(FileOps *p_fo, GList *p_files) {
-   guint u_removed = 0;
+/* After mover_move() (success or partial failure), dim every LISTED target
+ * that is no longer at its original path, so the grid never shows a file
+ * that is not where it thinks it is. That is a statement about the grid,
+ * not about the move: a target can be gone because it was moved, or because
+ * it had vanished before the move ran -- how many files MOVED is the
+ * mover's to say (mover_get_moved_count), and counting here reported a
+ * vanished file as "Moved 1 of 1" and recorded an undo for it. A target the
+ * listing has dropped already has no cell to dim, and marking it would put
+ * a file that is not listed into the removed set. */
+static void
+_dim_gone_targets(FileOps *p_fo, GList *p_files) {
    for (GList *p_it = p_files; p_it != NULL; p_it = p_it->next) {
       GFile *p_f = G_FILE(p_it->data);
-      if (!g_file_query_exists(p_f, NULL)) {
+      if (navigator_is_listed(p_fo->p_nav, p_f) &&
+          !g_file_query_exists(p_f, NULL)) {
          navigator_mark_removed(p_fo->p_nav, p_f);
-         u_removed++;
       }
    }
-   return (u_removed);
+}
+
+/* The file that was current when a move began (p_was, NULL if none of the
+ * targets) is dimmed now and still current: step off it. Decided by the
+ * cell, not by the move's count, for both ways a move can end badly -- a
+ * current target that failed to move and is still there keeps the cursor,
+ * and one that had vanished (dimmed, although nothing moved) loses it:
+ * current is never a removed entry. */
+static void
+_leave_moved_current(FileOps *p_fo, GFile *p_was) {
+   GFile *p_cur = navigator_get_current(p_fo->p_nav);
+   if (p_was != NULL && p_cur != NULL && g_file_equal(p_cur, p_was) &&
+       navigator_is_removed(p_fo->p_nav, p_cur)) {
+      navigator_next(p_fo->p_nav);
+   }
 }
 
 static void
@@ -576,23 +570,26 @@ fileops_move(FileOps *p_fo, guint u_dest_idx, GList *p_files) {
    const SettingsPair *p_dest =
       g_ptr_array_index((GPtrArray *)p_dests, u_dest_idx);
    guint u_n = g_list_length(p_files);
-   /* Before mover_move/_mark_moved: navigator_mark_removed emits "changed"
-    * and can move current as a side effect. */
-   gboolean b_was_current = fileops_files_include_current(p_fo, p_files);
-   GError  *p_err         = NULL;
-   gboolean b_ok          = mover_move(p_fo->p_mover, p_files, p_dest, &p_err);
-   guint    u_moved       = _mark_moved(p_fo, p_files);
+   /* Before mover_move/_dim_gone_targets: navigator_mark_removed emits
+    * "changed" and can move current as a side effect. The targets were
+    * captured at key-press time, so by the time a prompt is answered
+    * current may have moved on by itself: only a current file that is one
+    * of them is stepped off afterwards. */
+   GFile *p_was = NULL;
+   if (fileops_files_include_current(p_fo, p_files)) {
+      p_was = g_object_ref(navigator_get_current(p_fo->p_nav));
+   }
+   GError  *p_err   = NULL;
+   gboolean b_ok    = mover_move(p_fo->p_mover, p_files, p_dest, &p_err);
+   guint    u_moved = mover_get_moved_count(p_fo->p_mover);
+   _dim_gone_targets(p_fo, p_files);
    if (u_moved > 0) {
-      undo_record_move(p_fo->p_undo);
+      undo_record_move(p_fo->p_undo); /* the mover recorded these */
    }
-   /* Advance only when one of the moved files really was the current one:
-    * the targets were captured at key-press time, so by the time a prompt
-    * is answered current may have moved on by itself. */
-   if (u_moved > 0 && b_was_current) {
-      navigator_next(p_fo->p_nav);
-   }
+   _leave_moved_current(p_fo, p_was);
    _report_move(p_fo, p_dest, b_ok, u_moved, u_n, p_err);
    g_clear_error(&p_err);
+   g_clear_object(&p_was);
    return (b_ok);
 }
 

@@ -2,7 +2,8 @@
  * ggaze — trash unit test
  *
  * Exercises the ./Trash bin: bin (lazy create + collision suffix), restore
- * (undo), permanent delete, and can_undo. Uses temp dirs; no display.
+ * (undo), permanent delete, can_undo, and count / empty (only a real .Trash
+ * directory's own children). Uses temp dirs; no display.
  *
  * Copyright (c) 2026 ggaze contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -13,6 +14,8 @@
 #include <gio/gio.h>
 #include <glib.h>
 #include <glib/gstdio.h>
+
+#include "temp_dir.h"
 
 static char *
 make_temp_dir(void) {
@@ -310,6 +313,166 @@ test_bin_accepts_preexisting_real_dir(void) {
    cleanup_temp_dir(c_dir);
 }
 
+/* --- trash_count / trash_empty (jn4) ---------------------------------------
+ *
+ * "Empty Trash" permanently deletes, so what these pin is the boundary: the
+ * children of a REAL <dir>/.Trash and nothing else. Every folder here is a
+ * g_dir_make_tmp() one, taken down by the asserting ggtest_cleanup_temp_dir
+ * (which unlinks a symlink and never follows it). */
+
+/* TRUE iff c_dir/c_name is still a symbolic link (not followed). */
+static gboolean
+is_symlink(const char *c_dir, const char *c_name) {
+   GFile    *p_f = g_file_new_build_filename(c_dir, c_name, NULL);
+   GFileType e_type =
+      g_file_query_file_type(p_f, G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, NULL);
+   g_object_unref(p_f);
+   return (e_type == G_FILE_TYPE_SYMBOLIC_LINK);
+}
+
+/* The happy path: exactly the binned files go, the folder's own files and
+ * the .Trash directory stay, and nothing is left to undo. */
+static void
+test_empty_deletes_only_trash_children(void) {
+   char   *c_dir  = make_temp_dir();
+   GFile  *p_a    = write_file(c_dir, "a.jpg");
+   GFile  *p_b    = write_file(c_dir, "b.jpg");
+   GFile  *p_c    = write_file(c_dir, "c.jpg");
+   GFile  *p_dirf = g_file_new_for_path(c_dir);
+   Trash  *p_t    = trash_new(p_dirf);
+   GError *p_err  = NULL;
+
+   g_assert_true(trash_bin(p_t, p_a, &p_err));
+   g_assert_true(trash_bin_more(p_t, p_b, &p_err));
+   g_assert_no_error(p_err);
+   g_assert_cmpuint(trash_count(p_t), ==, 2);
+   g_assert_true(trash_can_undo(p_t));
+
+   guint u_done = 99;
+   g_assert_true(trash_empty(p_t, &u_done, &p_err));
+   g_assert_no_error(p_err);
+   g_assert_cmpuint(u_done, ==, 2);
+   g_assert_cmpuint(trash_count(p_t), ==, 0);
+   g_assert_true(g_file_query_exists(p_c, NULL)); /* a sibling of .Trash */
+   g_assert_false(g_file_query_exists(p_a, NULL));
+   GFile *p_td = g_file_get_child(p_dirf, ".Trash");
+   g_assert_cmpint(g_file_query_file_type(p_td, G_FILE_QUERY_INFO_NONE, NULL),
+                   ==, G_FILE_TYPE_DIRECTORY); /* emptied, not removed */
+   g_object_unref(p_td);
+
+   /* The batch that was restorable is gone with its files. */
+   g_assert_false(trash_can_undo(p_t));
+   g_assert_false(trash_restore_last(p_t, &p_err));
+   g_assert_no_error(p_err);
+
+   trash_delete(p_t);
+   g_object_unref(p_a);
+   g_object_unref(p_b);
+   g_object_unref(p_c);
+   g_object_unref(p_dirf);
+   ggtest_cleanup_temp_dir(c_dir);
+}
+
+/* A folder that never binned anything has no .Trash: that is an empty one
+ * (TRUE, 0 deleted, no error), and asking does not create it. */
+static void
+test_empty_missing_trash_is_empty(void) {
+   char   *c_dir  = make_temp_dir();
+   GFile  *p_a    = write_file(c_dir, "a.jpg");
+   GFile  *p_dirf = g_file_new_for_path(c_dir);
+   Trash  *p_t    = trash_new(p_dirf);
+   GError *p_err  = NULL;
+
+   g_assert_cmpuint(trash_count(p_t), ==, 0);
+   guint u_done = 99;
+   g_assert_true(trash_empty(p_t, &u_done, &p_err));
+   g_assert_no_error(p_err);
+   g_assert_cmpuint(u_done, ==, 0);
+   g_assert_true(trash_empty(p_t, NULL, NULL)); /* both out-params optional */
+   g_assert_true(g_file_query_exists(p_a, NULL));
+   GFile *p_td = g_file_get_child(p_dirf, ".Trash");
+   g_assert_false(g_file_query_exists(p_td, NULL));
+   g_object_unref(p_td);
+
+   trash_delete(p_t);
+   g_object_unref(p_a);
+   g_object_unref(p_dirf);
+   ggtest_cleanup_temp_dir(c_dir);
+}
+
+/* jn4, failure path 2: with .Trash a symlink, trash_count counted and
+ * trash_empty permanently deleted the regular files of the link's TARGET --
+ * a folder the prompt never named -- although trash_bin already refuses such
+ * a .Trash (test_bin_rejects_symlink_trash). Both must refuse it the same
+ * way: nothing counted, nothing deleted, the link left alone. */
+static void
+test_empty_refuses_symlink_trash(void) {
+   char   *c_dir     = make_temp_dir();
+   char   *c_outside = make_temp_dir();
+   GFile  *p_keep1   = write_file(c_outside, "keep-1.jpg");
+   GFile  *p_keep2   = write_file(c_outside, "keep-2.jpg");
+   GFile  *p_dirf    = g_file_new_for_path(c_dir);
+   GFile  *p_link    = g_file_get_child(p_dirf, ".Trash");
+   GError *p_err     = NULL;
+   g_assert_true(g_file_make_symbolic_link(p_link, c_outside, NULL, &p_err));
+   g_assert_no_error(p_err);
+   Trash *p_t = trash_new(p_dirf);
+
+   g_assert_cmpuint(trash_count(p_t), ==, 0); /* no prompt for a link */
+   guint u_done = 99;
+   g_assert_false(trash_empty(p_t, &u_done, &p_err));
+   g_assert_error(p_err, G_IO_ERROR, G_IO_ERROR_NOT_DIRECTORY);
+   g_clear_error(&p_err);
+   g_assert_cmpuint(u_done, ==, 0);
+   g_assert_true(g_file_query_exists(p_keep1, NULL));
+   g_assert_true(g_file_query_exists(p_keep2, NULL));
+   g_assert_true(is_symlink(c_dir, ".Trash"));
+
+   trash_delete(p_t);
+   g_object_unref(p_link);
+   g_object_unref(p_keep1);
+   g_object_unref(p_keep2);
+   g_object_unref(p_dirf);
+   ggtest_cleanup_temp_dir(c_dir); /* unlinks the link, never follows it */
+   ggtest_cleanup_temp_dir(c_outside);
+}
+
+/* A .Trash that is a plain file is no bin either: refused out loud, where it
+ * used to read as an empty Trash that was "emptied" successfully. */
+static void
+test_empty_refuses_regular_file_trash(void) {
+   char   *c_dir     = make_temp_dir();
+   GFile  *p_dirf    = g_file_new_for_path(c_dir);
+   GFile  *p_trash_f = write_file(c_dir, ".Trash");
+   Trash  *p_t       = trash_new(p_dirf);
+   GError *p_err     = NULL;
+
+   g_assert_cmpuint(trash_count(p_t), ==, 0);
+   guint u_done = 99;
+   g_assert_false(trash_empty(p_t, &u_done, &p_err));
+   g_assert_error(p_err, G_IO_ERROR, G_IO_ERROR_NOT_DIRECTORY);
+   g_clear_error(&p_err);
+   g_assert_cmpuint(u_done, ==, 0);
+   g_assert_true(g_file_query_exists(p_trash_f, NULL));
+
+   trash_delete(p_t);
+   g_object_unref(p_trash_f);
+   g_object_unref(p_dirf);
+   ggtest_cleanup_temp_dir(c_dir);
+}
+
+static void
+add_empty_tests(void) {
+   g_test_add_func("/trash/empty_deletes_only_trash_children",
+                   test_empty_deletes_only_trash_children);
+   g_test_add_func("/trash/empty_missing_trash_is_empty",
+                   test_empty_missing_trash_is_empty);
+   g_test_add_func("/trash/empty_refuses_symlink_trash",
+                   test_empty_refuses_symlink_trash);
+   g_test_add_func("/trash/empty_refuses_regular_file_trash",
+                   test_empty_refuses_regular_file_trash);
+}
+
 int
 main(int i_argc, char **c_argv) {
    g_test_init(&i_argc, &c_argv, NULL);
@@ -324,5 +487,6 @@ main(int i_argc, char **c_argv) {
                    test_bin_rejects_regular_file_trash);
    g_test_add_func("/trash/bin_accepts_preexisting_real_dir",
                    test_bin_accepts_preexisting_real_dir);
+   add_empty_tests();
    return (g_test_run());
 }

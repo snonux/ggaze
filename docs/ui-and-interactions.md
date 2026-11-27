@@ -454,7 +454,11 @@ image's histogram.
   a move, moved files stay listed but **dimmed** (`navigator_mark_removed`),
   mirroring trash — the navigator does not drop them and the grid does not
   remove their cells; the large view just advances past them and the counter
-  updates.
+  updates. A move stops at the first file that will not move, and "moved"
+  is what the mover moved: a target that had already vanished is reported as
+  a failure ("Move to X failed: …", or "Moved 1 of 2 files to X; then
+  failed: …"), records no undo of its own, and only has its cell dimmed if
+  it still had one.
 - **Undo**: `u` undoes the last `d` (restore from `.Trash`) **or** the last
   `m` (move the set back to their original paths), whichever happened more
   recently. One level of undo per engine to start. Reopening a folder gives
