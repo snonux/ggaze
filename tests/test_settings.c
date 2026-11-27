@@ -26,7 +26,7 @@ new_settings(void) {
    g_settings_reset(settings_get_gsettings(p_s), "editors");
    g_settings_reset(settings_get_gsettings(p_s), "scripts");
    g_settings_reset(settings_get_gsettings(p_s), "enhance-presets");
-   return p_s;
+   return (p_s);
 }
 
 /* TRUE iff the schema's range for c_key admits p_value (floating; sunk
@@ -135,7 +135,7 @@ make_pairs(const char *const *c_specs, guint u_n) {
       pr->c_value      = g_strdup(c_specs[i * 2 + 1]);
       g_ptr_array_add(p, pr);
    }
-   return p;
+   return (p);
 }
 
 static void
@@ -282,5 +282,5 @@ main(int argc, char **argv) {
    g_test_add_func("/settings/editors_scripts_presets",
                    test_editors_scripts_presets);
    g_test_add_func("/settings/get_gsettings", test_get_gsettings_nonnull);
-   return g_test_run();
+   return (g_test_run());
 }

@@ -10,7 +10,7 @@ make_tmp_dir(void) {
    GError *e = NULL;
    char   *d = g_dir_make_tmp("ggaze-mover-XXXXXX", &e);
    g_assert_no_error(e);
-   return d;
+   return (d);
 }
 static GFile *
 write_file(const char *d, const char *n) {
@@ -19,7 +19,7 @@ write_file(const char *d, const char *n) {
    g_file_replace_contents(f, "x", 1, NULL, FALSE,
                            G_FILE_CREATE_REPLACE_DESTINATION, NULL, NULL, NULL);
    g_free(p);
-   return f;
+   return (f);
 }
 static void
 cleanup_dir(char *d) {
@@ -499,5 +499,5 @@ main(int argc, char **argv) {
                    test_move_rejects_regular_file_dest);
    g_test_add_func("/mover/accepts_preexisting_real_dir",
                    test_move_accepts_preexisting_real_dir);
-   return g_test_run();
+   return (g_test_run());
 }

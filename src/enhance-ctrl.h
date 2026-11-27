@@ -247,10 +247,6 @@ void enhance_ctrl_set_preview_transform(EnhanceCtrl     *p_ctrl,
  * re-apply. An active crop turns with the image. */
 void enhance_ctrl_rotate_quarter(EnhanceCtrl *p_ctrl, gint i_dir);
 
-/* TRUE while an apply is in flight, i.e. the texture on screen predates the
- * current mask/transform. */
-gboolean enhance_ctrl_is_pending(EnhanceCtrl *p_ctrl);
-
 /* TRUE iff p_tex -- what the viewer shows -- is exactly the texture the
  * current state renders to: the last landed apply for the current mask and
  * render transform (a tool's override, else the committed one), with none
@@ -422,9 +418,9 @@ void enhance_ctrl_toggle_preset(EnhanceCtrl *p_ctrl, gint i_idx);
  * past the digits' eight included, ai2): j / k move it, Enter toggles
  * it, h / l tune it; a digit or a card click selects its row too, and the
  * list scrolls it into view. UI state, not an edit: navigation keeps it
- * and undo never moves it; a Preferences edit keeps it on its preset. */
-gint enhance_ctrl_get_selected(EnhanceCtrl *p_ctrl);
-/* j (i_dir > 0) / k (i_dir < 0): move the selection, stopping at the
+ * and undo never moves it; a Preferences edit keeps it on its preset.
+ *
+ * j (i_dir > 0) / k (i_dir < 0): move the selection, stopping at the
  * first and last preset. */
 void enhance_ctrl_select_step(EnhanceCtrl *p_ctrl, gint i_dir);
 /* Enter: toggle the selected preset, exactly as its digit does. */
@@ -439,12 +435,10 @@ void enhance_ctrl_toggle_selected(EnhanceCtrl *p_ctrl);
  * that the range ends there. A preset without a tunable number changes
  * nothing and says so (and how to change image instead) -- then FALSE. */
 gboolean enhance_ctrl_nudge_strength(EnhanceCtrl *p_ctrl, gint i_steps);
-/* Preset i_idx's strength now (canonical; 0 for a preset without a
- * tunable number or out of range), and all of them
- * (GGAZE_ENHANCE_MAX_PRESETS, borrowed): the title names them
- * (enhancer_describe_state). Each is its preset's default on a new image
- * and after a discard. */
-gdouble        enhance_ctrl_get_strength(EnhanceCtrl *p_ctrl, gint i_idx);
+/* Every preset's strength now (GGAZE_ENHANCE_MAX_PRESETS of them,
+ * borrowed; canonical, 0 for a preset without a tunable number): the
+ * title names them (enhancer_describe_state). Each is its preset's
+ * default on a new image and after a discard. */
 const gdouble *enhance_ctrl_get_strengths(EnhanceCtrl *p_ctrl);
 
 /* `s` / Ctrl+S: export the previewed image with the enabled-preset chain to
@@ -506,9 +500,6 @@ gboolean enhance_ctrl_revert_all(EnhanceCtrl *p_ctrl);
  * is none -- then FALSE). */
 gboolean enhance_ctrl_undo(EnhanceCtrl *p_ctrl);
 gboolean enhance_ctrl_redo(EnhanceCtrl *p_ctrl);
-/* TRUE iff undo / redo would do something (the panel's buttons). */
-gboolean enhance_ctrl_can_undo(EnhanceCtrl *p_ctrl);
-gboolean enhance_ctrl_can_redo(EnhanceCtrl *p_ctrl);
 
 /* A tool session (tool-ctrl.c): while p_base is set, an edit step taken
  * meanwhile (a preset toggled under the tool) records p_base as the

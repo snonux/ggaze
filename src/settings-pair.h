@@ -24,9 +24,8 @@ typedef struct {
    char *c_value;
 } SettingsPair;
 
-/* Construct / deep-copy a pair. Caller frees with settings_pair_free. */
+/* Construct a pair. Caller frees with settings_pair_free. */
 SettingsPair *settings_pair_new(const char *c_name, const char *c_value);
-SettingsPair *settings_pair_copy(const SettingsPair *p_src);
 
 /* Free a SettingsPair (g_free-safe: NULL is a no-op). Suitable as a
  * GPtrArray free func. */

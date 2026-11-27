@@ -11,10 +11,9 @@
  * hotkeys), where a row click or hotkey fires a per-site action and Esc /
  * outside-click tear it down. This module is that shared scaffolding so the
  * three sites shrink to a constructor call plus a small activate callback.
- * The hotkey helpers (popup_list_hotkey_char / popup_list_key_to_index /
- * popup_list_row_label) are also reused by the enhance (`a`) side panel's
- * cards, which toggle presets rather than pick one item and so keep their
- * own build logic (enhance-ui.c).
+ * The row label helper (popup_list_row_label) is also used by the edit
+ * (`a`) side panel's cards, which toggle presets rather than pick one item
+ * and so keep their own build logic (enhance-ui.c).
  *
  * Copyright (c) 2026 ggaze contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -81,15 +80,6 @@ void popup_list_popup(PopupList *p_list);
  * this is safe to reach from inside gtk_popover_popdown() ("closed") -- see
  * popup_list.c, _detach(). Idempotent: a no-op when *pp_storage is NULL. */
 void popup_list_delete(PopupList **pp_storage);
-
-/* Auto-assigned hotkey character for row index u_idx, in list order: 1..9,
- * then 0, then a..z. Returns 0 past the 36-hotkey range (such rows are shown
- * without a hotkey and are click-only). */
-char popup_list_hotkey_char(guint u_idx);
-
-/* Map a keyval to a popup row index (1-9 -> 0-8, 0 -> 9, a-z -> 10-35), or -1
- * for any other key. */
-gint popup_list_key_to_index(guint u_keyval);
 
 /* Newly-allocated "<hotkey>  <name>" label for row u_idx (two spaces), or
  * " <name>" (leading space) when u_idx is past the hotkey range. c_name may be

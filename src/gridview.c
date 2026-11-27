@@ -1091,8 +1091,9 @@ _refresh_badge_step(GgazeGrid *p_grid, GtkWidget *p_child, gpointer p_data) {
    }
 }
 
-void
-ggaze_grid_refresh_mark_badges(GgazeGrid *p_grid) {
+/* Update each cell's mark badge in place from the navigator (no rebuild). */
+static void
+_refresh_mark_badges(GgazeGrid *p_grid) {
    g_return_if_fail(GGAZE_IS_GRID(p_grid));
    if (p_grid->p_nav == NULL) {
       return;
@@ -1103,7 +1104,7 @@ ggaze_grid_refresh_mark_badges(GgazeGrid *p_grid) {
 /* Walk every cell and sync its dimmed/removed appearance to the
  * navigator's removed set in place (no rebuild), so a `d`/`D` trash or `u`
  * undo that changes only the removed set — not the listing count — still
- * dims or un-dims the right cell. Mirrors ggaze_grid_refresh_mark_badges for
+ * dims or un-dims the right cell. Mirrors _refresh_mark_badges for
  * the "ggaze-removed" class + opacity instead of the mark badge. */
 static void
 _refresh_removed_step(GgazeGrid *p_grid, GtkWidget *p_child, gpointer p_data) {
@@ -1166,7 +1167,7 @@ _on_nav_changed(Navigator *p_nav, guint u_flags, gpointer p_data) {
       ggaze_grid_refresh(p_grid);
    } else {
       if ((u_flags & GGAZE_NAV_MARKS) != 0) {
-         ggaze_grid_refresh_mark_badges(p_grid);
+         _refresh_mark_badges(p_grid);
       }
       if ((u_flags & GGAZE_NAV_REMOVED) != 0) {
          _refresh_removed_state(p_grid);

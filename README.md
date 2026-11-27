@@ -146,14 +146,23 @@ ninja -C build-cov coverage     # needs lcov + genhtml
 
 ## Dependencies (Fedora)
 
+This is the one list; the other documents and the packaging refer to it.
+
 ```
+# build tools
 meson ninja-build gcc pkgconf-pkg-config desktop-file-utils
-gtk4-devel glib2-devel libadwaita-devel libexif-devel
-# optional:
-gegl04-devel babl-devel   libjpeg-turbo-devel
+# required
+gtk4-devel glib2-devel libadwaita-devel gdk-pixbuf2-devel libexif-devel
+# optional (each a meson feature, `auto`: used when installed)
+libjpeg-turbo-devel                      # jpeg: fast JPEG decode, JPEG export
 libjxl-devel   libavif-devel   libheif-devel
+gegl04-devel babl-devel lcms2-devel      # gegl: the edit panel (lcms2 comes
+                                         # with babl-devel; named for clarity)
 # checks (CI): clang-tools-extra (clang-format) xorg-x11-server-Xvfb
 ```
+
+`gegl04-devel` is the GEGL 0.4 package on Fedora (there is no `gegl-devel`
+on Fedora 40).
 
 ## Documentation
 

@@ -24,7 +24,7 @@ make_tmp_file(void) {
                            G_FILE_CREATE_REPLACE_DESTINATION, NULL, NULL, NULL);
    g_free(p);
    g_free(d);
-   return f;
+   return (f);
 }
 
 /* Build a temp dir containing a file whose name has spaces, $, and backticks
@@ -40,7 +40,7 @@ make_weird_file(void) {
                            G_FILE_CREATE_REPLACE_DESTINATION, NULL, NULL, NULL);
    g_free(p);
    g_free(d);
-   return f;
+   return (f);
 }
 
 /* Delete p_file and its temp parent directory (recursing any leftover
@@ -284,5 +284,5 @@ main(int argc, char **argv) {
    g_test_add_func("/opener/expand_appends_the_image_when_no_pctf",
                    test_expand_appends_the_image_when_no_pctf);
    g_test_add_func("/opener/expand_no_local_path", test_expand_no_local_path);
-   return g_test_run();
+   return (g_test_run());
 }

@@ -74,7 +74,6 @@
 #include "gesture-math.h"
 #include "loader/animation.h"
 #include "logical-size.h"
-#include "settings.h"
 
 /* One wheel notch / key press. The limits (GGAZE_ZOOM_MIN/MAX) live in
  * gesture-math.h with the clamp that applies them. */

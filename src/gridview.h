@@ -67,9 +67,6 @@ void ggaze_grid_set_hide_trashed(GgazeGrid *p_grid, gboolean b_hide);
  * included. */
 void ggaze_grid_refresh(GgazeGrid *p_grid);
 
-/* Update each cell's mark badge in place from the navigator (no rebuild). */
-void ggaze_grid_refresh_mark_badges(GgazeGrid *p_grid);
-
 /* Sync navigator.current to the flowbox's currently-selected cell, so leaving
  * the grid (Enter / toggle-to-large) opens the highlighted image. */
 gboolean ggaze_grid_sync_current(GgazeGrid *p_grid);

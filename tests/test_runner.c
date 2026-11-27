@@ -428,5 +428,5 @@ main(int argc, char **argv) {
                    test_substitution_in_any_quotes);
    g_test_add_func("/runner/awkward_name_is_one_argument",
                    test_awkward_name_is_one_argument);
-   return g_test_run();
+   return (g_test_run());
 }

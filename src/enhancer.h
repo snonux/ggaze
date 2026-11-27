@@ -174,9 +174,6 @@ GFile *enhancer_export_reserve_dest(GFile *p_src);
  * reserved). Thread-safe. */
 void enhancer_export_release_dest(GFile *p_out);
 
-/* TRUE iff the saver can write files with this extension (".jpg", ...). */
-gboolean enhancer_ext_supported(const char *c_ext);
-
 G_END_DECLS
 
 #endif /* GGAZE_ENHANCER_H */

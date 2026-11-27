@@ -28,10 +28,13 @@ struct PopupList {
                                       * the list opened, restored on close */
 };
 
-/* --- hotkey helpers (shared with the enhance popover) -------------------- */
+/* --- hotkey helpers ------------------------------------------------------- */
 
-char
-popup_list_hotkey_char(guint u_idx) {
+/* Auto-assigned hotkey character for row index u_idx, in list order: 1..9,
+ * then 0, then a..z. Returns 0 past the 36-hotkey range (such rows are shown
+ * without a hotkey and are click-only). */
+static char
+_hotkey_char(guint u_idx) {
    if (u_idx < 9) {
       return ((char)('1' + u_idx));
    }
@@ -44,8 +47,10 @@ popup_list_hotkey_char(guint u_idx) {
    return (0);
 }
 
-gint
-popup_list_key_to_index(guint u_keyval) {
+/* Map a keyval to a popup row index (1-9 -> 0-8, 0 -> 9, a-z -> 10-35), or -1
+ * for any other key. */
+static gint
+_key_to_index(guint u_keyval) {
    if (u_keyval >= GDK_KEY_1 && u_keyval <= GDK_KEY_9) {
       return ((gint)(u_keyval - GDK_KEY_1));
    }
@@ -66,7 +71,7 @@ popup_list_settings_pair_name(const GPtrArray *p_items, guint u_idx) {
 
 char *
 popup_list_row_label(guint u_idx, const char *c_name) {
-   char c_hk = popup_list_hotkey_char(u_idx);
+   char c_hk = _hotkey_char(u_idx);
    return (g_strdup_printf("%c  %s", c_hk != 0 ? c_hk : ' ',
                            c_name != NULL ? c_name : "(unnamed)"));
 }
@@ -171,7 +176,7 @@ _on_key_pressed(GtkEventControllerKey *p_c, guint u_keyval, guint u_kc,
       return (GDK_EVENT_PROPAGATE); /* a chord: not ours */
    }
    guint u_key = gdk_keyval_to_lower(u_keyval);
-   gint  i_idx = popup_list_key_to_index(u_key);
+   gint  i_idx = _key_to_index(u_key);
    if (i_idx >= 0 && (guint)i_idx < p_list->u_count) {
       p_list->fn_activate(p_list->p_user_data, (guint)i_idx);
    } else {

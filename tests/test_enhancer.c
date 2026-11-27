@@ -2346,5 +2346,5 @@ main(int argc, char **argv) {
    g_test_add_func("/enhancer/wide_mask_rows", test_wide_mask_rows);
    g_test_add_func("/enhancer/presets_map", test_presets_map);
    g_test_add_func("/enhancer/state_remap", test_state_remap);
-   return g_test_run();
+   return (g_test_run());
 }

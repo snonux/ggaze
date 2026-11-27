@@ -89,14 +89,11 @@ gdouble preset_strength_nudge(const PresetStrength *p_s, gdouble d_value,
  * dragged slider lands. */
 gdouble preset_strength_snap(const PresetStrength *p_s, gdouble d_value);
 
-/* The graph text of d_value: C locale, the range's decimals, no trailing
- * zeros, never "-0" ("0.5", "-0.3", "4"). Caller frees. */
-char *preset_strength_format(const PresetStrength *p_s, gdouble d_value);
-
-/* How the panel card and the title show d_value: preset_strength_format,
- * with an explicit "+" on a positive value when the range reaches below
- * zero, so an offset reads as one ("+0.6", "-0.3", "0"; "1.3" for a scale
- * that cannot go negative). Caller frees. */
+/* How the panel card and the title show d_value: its graph text (C
+ * locale, the range's decimals, no trailing zeros, never "-0"), with an
+ * explicit "+" on a positive value when the range reaches below zero, so an
+ * offset reads as one ("+0.6", "-0.3", "0"; "1.3" for a scale that cannot go
+ * negative). Caller frees. */
 char *preset_strength_label(const PresetStrength *p_s, gdouble d_value);
 
 /* c_graph with its placeholder replaced by d_value (clamped; NaN: the

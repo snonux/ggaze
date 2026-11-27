@@ -87,18 +87,19 @@ _set_pairs(Settings *p_s, const char *c_key, const GPtrArray *p_pairs,
    return (u_ok);
 }
 
-Settings *
-settings_new(void) {
-   GSettings *p_gs = g_settings_new(GGAZE_SETTINGS_SCHEMA_ID);
-   return (settings_new_for_gsettings(p_gs));
-}
-
-Settings *
-settings_new_for_gsettings(GSettings *p_gs) {
+/* A wrapper adopting the GSettings p_gs. */
+static Settings *
+_new_for_gsettings(GSettings *p_gs) {
    g_return_val_if_fail(G_IS_SETTINGS(p_gs), NULL);
    Settings *p_s = g_new0(Settings, 1);
    p_s->p_gs     = p_gs; /* adopt the caller's ref */
    return (p_s);
+}
+
+Settings *
+settings_new(void) {
+   GSettings *p_gs = g_settings_new(GGAZE_SETTINGS_SCHEMA_ID);
+   return (_new_for_gsettings(p_gs));
 }
 
 void

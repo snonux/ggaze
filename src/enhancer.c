@@ -441,8 +441,9 @@ enhancer_state_remap(const GPtrArray *p_old, const GPtrArray *p_new,
 
 /* --- export destination --------------------------------------------------- */
 
-gboolean
-enhancer_ext_supported(const char *c_ext) {
+/* TRUE iff the saver can write files with this extension (".jpg", ...). */
+static gboolean
+_ext_supported(const char *c_ext) {
    return (c_ext != NULL && (g_ascii_strcasecmp(c_ext, ".jpg") == 0 ||
                              g_ascii_strcasecmp(c_ext, ".jpeg") == 0 ||
                              g_ascii_strcasecmp(c_ext, ".png") == 0 ||
@@ -513,7 +514,7 @@ _dest_for(GFile *p_src, gboolean b_reserve) {
    char       *c_stem = NULL;
    const char *c_ext  = NULL;
    pathutil_split_ext(c_base, &c_stem, &c_ext);
-   if (!enhancer_ext_supported(c_ext)) {
+   if (!_ext_supported(c_ext)) {
       /* An unsupported source extension is part of the stem ("a.tiff" ->
        * "a.tiff-enhanced.jpg"), so nothing about the original name is lost. */
       g_free(c_stem);
@@ -1117,7 +1118,7 @@ _saver_for_ext(GFile *p_out) {
    char       *c_base = g_file_get_basename(p_out);
    const char *c_dot  = strrchr(c_base, '.');
    const char *c_op   = NULL;
-   if (enhancer_ext_supported(c_dot)) {
+   if (_ext_supported(c_dot)) {
       if (g_ascii_strcasecmp(c_dot, ".png") == 0) {
          c_op = "gegl:png-save";
       } else if (g_ascii_strcasecmp(c_dot, ".webp") == 0) {

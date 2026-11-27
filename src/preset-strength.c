@@ -24,7 +24,7 @@
 
 /* The largest magnitude a range may reach: its values are then written in
  * at most 16 integer digits plus _MAX_DECIMALS, well inside the
- * G_ASCII_DTOSTR_BUF_SIZE buffer of preset_strength_format. The magnitude
+ * G_ASCII_DTOSTR_BUF_SIZE buffer of _strength_format. The magnitude
  * alone does not keep a step representable, though: 1e12 + 0.000001 is
  * 1e12 again in a double, so a nudge would stall mid-range. Hence also: */
 #define _MAX_MAGNITUDE 1e15
@@ -230,8 +230,10 @@ preset_strength_parse(const char *c_graph, gboolean *pb_tunable,
    return (TRUE);
 }
 
-char *
-preset_strength_format(const PresetStrength *p_s, gdouble d_value) {
+/* The graph text of d_value: C locale, the range's decimals, no trailing
+ * zeros, never "-0" ("0.5", "-0.3", "4"). Caller frees. */
+static char *
+_strength_format(const PresetStrength *p_s, gdouble d_value) {
    g_return_val_if_fail(p_s != NULL, NULL);
    char c_fmt[8];
    char c_buf[G_ASCII_DTOSTR_BUF_SIZE];
@@ -261,7 +263,7 @@ preset_strength_clamp(const PresetStrength *p_s, gdouble d_value) {
    d_value = CLAMP(d_value, p_s->d_min, p_s->d_max);
    /* Canonical: the value its own text parses back to. The range's ends
     * are written exactly at u_decimals, so rounding cannot leave it. */
-   char   *c_text = preset_strength_format(p_s, d_value);
+   char   *c_text = _strength_format(p_s, d_value);
    gdouble d_out  = g_ascii_strtod(c_text, NULL);
    g_free(c_text);
    return (d_out);
@@ -301,7 +303,7 @@ preset_strength_snap(const PresetStrength *p_s, gdouble d_value) {
 char *
 preset_strength_label(const PresetStrength *p_s, gdouble d_value) {
    g_return_val_if_fail(p_s != NULL, NULL);
-   char *c_text = preset_strength_format(p_s, d_value);
+   char *c_text = _strength_format(p_s, d_value);
    if (p_s->d_min < 0.0 && c_text[0] != '-' && !g_str_equal(c_text, "0")) {
       char *c_signed = g_strconcat("+", c_text, NULL);
       g_free(c_text);
@@ -323,10 +325,9 @@ preset_strength_substitute(const char *c_graph, gdouble d_value,
    if (c_open == NULL) {
       return (g_strdup(c_graph));
    }
-   char *c_value =
-      preset_strength_format(&t_s, preset_strength_clamp(&t_s, d_value));
-   char *c_head = g_strndup(c_graph, (gsize)(c_open - c_graph));
-   char *c_out  = g_strconcat(c_head, c_value, c_close + 1, NULL);
+   char *c_value = _strength_format(&t_s, preset_strength_clamp(&t_s, d_value));
+   char *c_head  = g_strndup(c_graph, (gsize)(c_open - c_graph));
+   char *c_out   = g_strconcat(c_head, c_value, c_close + 1, NULL);
    g_free(c_head);
    g_free(c_value);
    return (c_out);

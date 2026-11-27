@@ -5,7 +5,8 @@ Summary: Fast native image viewer for culling camera shoots
 
 License: GPL-3.0-or-later
 URL:     https://codeberg.org/snonux/ggaze
-Source0: %{url}/archive/%{version}.tar.gz
+# The release tags are v-prefixed (v0.2.1).
+Source0: %{url}/archive/v%{version}.tar.gz
 
 BuildRequires: meson ninja-build gcc
 # update-desktop-database, which data/meson.build's gnome.post_install()
@@ -14,7 +15,7 @@ BuildRequires: desktop-file-utils
 BuildRequires: gtk4-devel glib2-devel libadwaita-devel gdk-pixbuf2-devel
 BuildRequires: libexif-devel libjpeg-turbo-devel
 # Optional (built if available):
-BuildRequires: gegl04-devel babl-devel
+BuildRequires: gegl04-devel babl-devel lcms2-devel
 BuildRequires: libjxl-devel libheif-devel
 # BuildRequires: libavif-devel  # uncomment when available
 

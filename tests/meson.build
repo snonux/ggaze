@@ -6,8 +6,8 @@
 #               display. Nothing here is offscreen and GTK4 offers no headless
 #               backend: each main() returns 77 (meson SKIP) when
 #               gtk_init_check() fails. Both tracks' sources live directly in
-#               tests/ -- the split is the suite tag below, not a directory
-#               (tests/integration/ contains only a meson.build). See the
+#               tests/ -- the split is the suite tag below, not a
+#               directory. See the
 #               integration-track note further down for the X11/xvfb lane CI
 #               actually runs, and why five suites are is_parallel : false.
 #
@@ -135,6 +135,13 @@ test('bootstrap', test_bootstrap, suite : 'unit')
 # missing from it for two months.
 test('module_map',
    find_program('../build-aux/check-module-map.sh'),
+   args : [meson.project_source_root()],
+   suite : 'unit')
+
+# `return (x);` is a project rule clang-format cannot check (3p4): twenty
+# sites had survived a style sweep meant to fix them.
+test('return_parens',
+   find_program('../build-aux/check-return-parens.sh'),
    args : [meson.project_source_root()],
    suite : 'unit')
 
@@ -1172,5 +1179,3 @@ if gegl_dep.found()
       suite : 'integration', env : fixtures_env, depends : ggaze_gschemas,
       timeout : 360, is_parallel : false)
 endif
-
-subdir('integration')

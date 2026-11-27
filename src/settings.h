@@ -36,8 +36,6 @@ typedef struct Settings Settings;
 
 /* Create a wrapper over the default GSettings instance for the schema. */
 Settings *settings_new(void);
-/* Create a wrapper adopting an existing GSettings (for tests; takes a ref). */
-Settings *settings_new_for_gsettings(GSettings *p_gs);
 void      settings_delete(Settings *p_s);
 
 /* Borrowed underlying GSettings, for g_settings_bind in the Preferences UI. */

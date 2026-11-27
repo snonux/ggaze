@@ -39,9 +39,8 @@ ggaze has **two complementary test tracks**. Both run under `meson test`.
   real temp directory and real files (no mocks of `GFile`/`GFileMonitor`). They
   verify the *contracts* between modules the unit tests can't reach.
 - They live **directly in `tests/`**, next to the unit tests, and are told
-  apart by `suite : 'integration'` in `tests/meson.build` — not by directory.
-  `tests/integration/` holds only a `meson.build`; no suite has ever lived
-  there and none should be added there (5w0).
+  apart by `suite : 'integration'` in `tests/meson.build` — not by directory
+  (the empty `tests/integration/` placeholder is gone, 3p4).
 - There is **no offscreen or headless harness** and GTK4 has none to offer:
   each suite's `main()` calls `gtk_init_check()` and returns 77 (meson SKIP)
   when there is no display, and everything else runs against a **real GTK
@@ -156,7 +155,7 @@ One commit. Lays the build/test/convention groundwork before any feature.
   `default_options: warning_level=2`, extra `-Wextra`, ninja. Declare
   `dependency('gtk4')`, `glib`, `gio`. Feature options `gegl`, `jxl`, `avif`,
   `heif` (each `auto`).
-- `src/`, `tests/` (+ `tests/integration/`, `tests/helpers/`, `tests/fixtures/`),
+- `src/`, `tests/` (+ `tests/helpers/`, `tests/fixtures/`),
   `data/`, `po/`, `build-aux/` dirs.
 - `.clang-format` matching [coding-conventions.md](coding-conventions.md);
   `.editorconfig` mirroring it. CI `clang-format --dry-run` gate.

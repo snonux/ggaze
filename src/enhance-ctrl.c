@@ -2170,12 +2170,6 @@ enhance_ctrl_get_preview_scale(EnhanceCtrl *p_ctrl, gdouble *pd_scale) {
    return (TRUE);
 }
 
-gboolean
-enhance_ctrl_is_pending(EnhanceCtrl *p_ctrl) {
-   g_return_val_if_fail(p_ctrl != NULL, FALSE);
-   return (p_ctrl->b_apply_pending);
-}
-
 /* The exact identity test the tools need (see the header). Two cases: with
  * render work the last landed texture IS the render (window._show_texture
  * puts that very object on screen through enhance_ctrl_override_texture);
@@ -2302,18 +2296,6 @@ gboolean
 enhance_ctrl_redo(EnhanceCtrl *p_ctrl) {
    g_return_val_if_fail(p_ctrl != NULL, FALSE);
    return (_step(p_ctrl, TRUE));
-}
-
-gboolean
-enhance_ctrl_can_undo(EnhanceCtrl *p_ctrl) {
-   g_return_val_if_fail(p_ctrl != NULL, FALSE);
-   return (edit_history_can_undo(p_ctrl->p_history));
-}
-
-gboolean
-enhance_ctrl_can_redo(EnhanceCtrl *p_ctrl) {
-   g_return_val_if_fail(p_ctrl != NULL, FALSE);
-   return (edit_history_can_redo(p_ctrl->p_history));
 }
 
 void
@@ -2709,21 +2691,6 @@ enhance_ctrl_toggle_preset(EnhanceCtrl *p_ctrl, gint i_idx) {
 }
 
 /* --- selection and strength (8i2) ---------------------------------------- */
-
-gint
-enhance_ctrl_get_selected(EnhanceCtrl *p_ctrl) {
-   g_return_val_if_fail(p_ctrl != NULL, 0);
-   return (p_ctrl->i_selected);
-}
-
-gdouble
-enhance_ctrl_get_strength(EnhanceCtrl *p_ctrl, gint i_idx) {
-   g_return_val_if_fail(p_ctrl != NULL, 0.0);
-   if (i_idx < 0 || i_idx >= GGAZE_ENHANCE_MAX_PRESETS) {
-      return (0.0);
-   }
-   return (p_ctrl->d_strength[i_idx]);
-}
 
 const gdouble *
 enhance_ctrl_get_strengths(EnhanceCtrl *p_ctrl) {

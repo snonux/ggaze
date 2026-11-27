@@ -453,15 +453,11 @@ streams a low-res `GdkTexture` first, then replaces it.
   for the `a` enhance popup (GEGL only). Order = auto-assigned hotkey order.
   Ships with built-in defaults.
 
-## External deps (Fedora package names, approximate)
+## External deps
 
-```
-gtk4-devel   glib2-devel   libadwaita-devel (?)
-gdk-pixbuf2-devel
-libjpeg-turbo-devel   libjxl-devel   libavif-devel   libheif-devel
-gegl04-devel   babl-devel   # optional, feature-gated (+ lcms2-devel, which babl-devel pulls in)
-meson   gcc
-```
+The Fedora package list is kept in one place: `README.md`, "Dependencies
+(Fedora)". (This section used to carry a second copy, with a question mark
+behind libadwaita and without libexif.)
 
 ## Testing
 

@@ -21,8 +21,9 @@ settings_pair_new(const char *c_name, const char *c_value) {
    return (p_pr);
 }
 
-SettingsPair *
-settings_pair_copy(const SettingsPair *p_src) {
+/* A deep copy of p_src (settings_pair_free). */
+static SettingsPair *
+_pair_copy(const SettingsPair *p_src) {
    g_return_val_if_fail(p_src != NULL, NULL);
    return (settings_pair_new(p_src->c_name, p_src->c_value));
 }
@@ -47,8 +48,8 @@ GPtrArray *
 settings_pair_array_copy(const GPtrArray *p_src) {
    GPtrArray *p_out = settings_pair_array_new();
    for (guint u = 0; p_src != NULL && u < p_src->len; u++) {
-      g_ptr_array_add(
-         p_out, settings_pair_copy(g_ptr_array_index((GPtrArray *)p_src, u)));
+      g_ptr_array_add(p_out,
+                      _pair_copy(g_ptr_array_index((GPtrArray *)p_src, u)));
    }
    return (p_out);
 }
