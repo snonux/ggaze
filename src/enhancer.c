@@ -33,13 +33,6 @@
 #include "enhancer-gegl.h"
 #include "enhancer-private.h"
 #include "ggaze-config.h"
-
-#if GGAZE_HAVE_JPEG
-#include <stdio.h> /* jpeglib.h needs FILE */
-#include <jpeglib.h>
-#include <setjmp.h>
-#endif
-
 #include "icc.h"                /* is there a profile to manage at all? */
 #include "info.h"               /* EXIF Orientation for the GEGL decode */
 #include "loader/detect.h"      /* format sniff + the shared size caps */
@@ -49,6 +42,14 @@
 #include "pathutil.h"
 #include "preview-scale.h" /* which properties are pixel lengths */
 #include "transform.h"
+
+/* The export's JPEG encoder, where the `jpeg` feature gives a libjpeg to
+ * link (as loader/intact.c: after ggaze-config.h, which says so). */
+#if GGAZE_HAVE_JPEG
+#include <jpeglib.h>
+#include <setjmp.h>
+#include <stdio.h>
+#endif
 
 /* Test seam (enhancer-gegl.h): an op name to treat as not installed. */
 static char *c_missing_op = NULL;
@@ -913,7 +914,7 @@ enhancer_apply(GeglBuffer *p_in, const EnhancerPreset *p_preset,
  * which the check this replaces ("a new non-empty file appeared") called a
  * success -- status "Saved", preview no longer dirty, the edit gone. So the
  * temp file is verified (_png_whole, _webp_whole), and when it is not
- * whole the OS is asked why with one more byte (_write_errno).
+ * whole the OS is asked why with one more byte (_can_append).
  *
  * JPEG is no longer written by gegl:jpg-save: it runs libjpeg under the
  * default error manager, whose error_exit() calls exit(). A write that
