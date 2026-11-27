@@ -796,6 +796,42 @@ _action_quit(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
                              p_data, NULL);
 }
 
+/* Come up at the size the window was closed with (maximized if it was):
+ * the `window-geometry` key had promised "restored on launch" since the
+ * first schema and nothing read or wrote it, so every launch was 800x600. */
+static void
+_restore_window_geometry(GgazeWindow *p_win) {
+   if (p_win->p_settings == NULL) {
+      return;
+   }
+   gint     i_width     = 0;
+   gint     i_height    = 0;
+   gboolean b_maximized = FALSE;
+   settings_get_window_geometry(p_win->p_settings, &i_width, &i_height,
+                                &b_maximized);
+   gtk_window_set_default_size(GTK_WINDOW(p_win), i_width, i_height);
+   if (b_maximized) {
+      gtk_window_maximize(GTK_WINDOW(p_win));
+   }
+}
+
+/* Remember the window's size for the next launch. The default size is what
+ * GTK keeps as the un-maximized, un-fullscreen size, so a maximized window
+ * stores the size to go back to plus the flag. */
+static void
+_store_window_geometry(GgazeWindow *p_win) {
+   if (p_win->p_settings == NULL) {
+      return;
+   }
+   gint i_width  = 0;
+   gint i_height = 0;
+   gtk_window_get_default_size(GTK_WINDOW(p_win), &i_width, &i_height);
+   if (i_width > 0 && i_height > 0) {
+      settings_set_window_geometry(p_win->p_settings, i_width, i_height,
+                                   gtk_window_is_maximized(GTK_WINDOW(p_win)));
+   }
+}
+
 /* Native window close (WM "X" button, Alt+F4, etc.) -- GTK4 never routes
  * this through win.quit/_action_quit, so without this handler it bypassed
  * the dirty-preview gate entirely (tu0 review round 2, issue 2). Reuses
@@ -872,6 +908,7 @@ static gboolean
 _on_close_request(GtkWindow *p_gtk_win, gpointer p_data) {
    (void)p_gtk_win;
    GgazeWindow *p_win = GGAZE_WINDOW(p_data);
+   _store_window_geometry(p_win); /* every close goes through here (q too) */
    if (!_modal_dialog_outstanding(p_win) &&
        !ggaze_window_enhance_is_dirty(p_win)) {
       return (GDK_EVENT_PROPAGATE); /* nothing to protect: allow the close */
@@ -4100,10 +4137,11 @@ _init_engines_and_settings(GgazeWindow *p_win) {
    p_win->p_grid      = NULL; /* created on open */
    p_win->i_grid_size = 128;
    p_win->p_settings  = settings_new();
-   p_win->p_mover     = mover_new();
-   p_win->p_opener    = opener_new();
-   p_win->p_runner    = runner_new();
-   p_win->p_undo      = undo_new();
+   _restore_window_geometry(p_win);
+   p_win->p_mover  = mover_new();
+   p_win->p_opener = opener_new();
+   p_win->p_runner = runner_new();
+   p_win->p_undo   = undo_new();
    p_win->p_fileops =
       fileops_new(p_win->p_mover, p_win->p_undo, _fo_report, p_win);
    p_win->p_delete_confirm = delete_confirm_new(&_DELETE_CONFIRM_OPS, p_win);
@@ -4380,9 +4418,10 @@ ggaze_window_init(GgazeWindow *p_win) {
 
 GgazeWindow *
 ggaze_window_new(GgazeApp *p_app) {
-   return (GGAZE_WINDOW(g_object_new(GGAZE_TYPE_WINDOW, "application", p_app,
-                                     "default-width", 800, "default-height",
-                                     600, NULL)));
+   /* No size here: the window restores its own (_restore_window_geometry;
+    * the schema's default is 800x600). */
+   return (GGAZE_WINDOW(
+      g_object_new(GGAZE_TYPE_WINDOW, "application", p_app, NULL)));
 }
 
 /* Drop the previous navigator (if any) before ggaze_window_open builds a

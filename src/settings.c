@@ -191,6 +191,34 @@ settings_set_thumbnail_size(Settings *p_s, gint i_px) {
    g_settings_set_int(p_s->p_gs, "thumbnail-size", i_px);
 }
 
+/* The size the window had when it was last closed and whether it was
+ * maximized. The size is brought into a range a window can have: the key
+ * can be edited by hand, and a 3 x -40 window would not come up usable.
+ * (The tuple's third member, fullscreen, is neither restored nor written
+ * as anything but 0: coming up fullscreen on the next launch surprises.) */
+void
+settings_get_window_geometry(Settings *p_s, gint *p_width, gint *p_height,
+                             gboolean *p_maximized) {
+   g_return_if_fail(p_s != NULL);
+   gint     i_w    = 0;
+   gint     i_h    = 0;
+   gint     i_full = 0;
+   gboolean b_max  = FALSE;
+   g_settings_get(p_s->p_gs, "window-geometry", "(iiib)", &i_w, &i_h, &i_full,
+                  &b_max);
+   *p_width     = CLAMP(i_w, GGAZE_WINDOW_MIN_WIDTH, GGAZE_WINDOW_MAX_SIDE);
+   *p_height    = CLAMP(i_h, GGAZE_WINDOW_MIN_HEIGHT, GGAZE_WINDOW_MAX_SIDE);
+   *p_maximized = b_max;
+}
+
+void
+settings_set_window_geometry(Settings *p_s, gint i_width, gint i_height,
+                             gboolean b_maximized) {
+   g_return_if_fail(p_s != NULL);
+   g_settings_set(p_s->p_gs, "window-geometry", "(iiib)", i_width, i_height, 0,
+                  b_maximized);
+}
+
 gboolean
 settings_get_hide_trashed(Settings *p_s) {
    g_return_val_if_fail(p_s != NULL, FALSE);

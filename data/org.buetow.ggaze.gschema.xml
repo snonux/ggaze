@@ -7,8 +7,8 @@
   semantics; consumption lands with the matching milestones.
 
   `window-geometry` is (iiib) = (width, height, fullscreen-as-int-0/1,
-  maximized). The width/height/maximized mapping is finalized in M10; the
-  shape is fixed here so the schema is stable.
+  maximized): the window stores its size and maximized state when it closes
+  and restores them on launch (the fullscreen member is always 0).
 -->
 <schemalist>
    <enum id="org.buetow.ggaze.sort">
@@ -88,7 +88,7 @@
       <key name="window-geometry" type="(iiib)">
          <default>(800, 600, 0, false)</default>
          <summary>Window geometry</summary>
-         <description>(width, height, fullscreen, maximized) restored on launch.</description>
+         <description>(width, height, fullscreen, maximized): the size and maximized state stored when the window closes and restored on launch; fullscreen is not restored.</description>
       </key>
 
       <key name="destinations" type="a(ss)">

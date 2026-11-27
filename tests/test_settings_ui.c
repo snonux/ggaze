@@ -314,6 +314,51 @@ test_prefs_dialog_constructs(void) {
    settings_delete(p_cfg);
 }
 
+/* po4: the window comes back at the size it was closed with. The
+ * `window-geometry` key promised "restored on launch" and nothing read or
+ * wrote it: every launch was 800x600. */
+static void
+test_window_size_is_remembered(void) {
+   Settings  *p_cfg = settings_new();
+   GSettings *p_gs  = settings_get_gsettings(p_cfg);
+   g_assert_true(
+      g_settings_set(p_gs, "window-geometry", "(iiib)", 1200, 900, 0, FALSE));
+   GgazeWindow *p_win = new_window();
+   int          i_w   = 0;
+   int          i_h   = 0;
+   gtk_window_get_default_size(GTK_WINDOW(p_win), &i_w, &i_h);
+   g_assert_cmpint(i_w, ==, 1200);
+   g_assert_cmpint(i_h, ==, 900);
+
+   /* Closing it stores what it had become. (A window has to be on screen
+    * to be closed: gtk_window_close() ignores an unrealized one.) */
+   gtk_window_present(GTK_WINDOW(p_win));
+   drain_main(200);
+   gtk_window_set_default_size(GTK_WINDOW(p_win), 1000, 700);
+   drain_main(200);
+   g_object_ref(p_win);
+   gtk_window_close(GTK_WINDOW(p_win));
+   drain_main(100);
+   g_object_unref(p_win);
+   gboolean b_max = TRUE;
+   int      i_fs  = -1;
+   g_settings_get(p_gs, "window-geometry", "(iiib)", &i_w, &i_h, &i_fs, &b_max);
+   g_assert_cmpint(i_w, ==, 1000);
+   g_assert_cmpint(i_h, ==, 700);
+   g_assert_false(b_max);
+
+   /* A nonsense value (hand-edited) is brought into range, not obeyed. */
+   g_assert_true(
+      g_settings_set(p_gs, "window-geometry", "(iiib)", 3, -40, 0, FALSE));
+   p_win = new_window();
+   gtk_window_get_default_size(GTK_WINDOW(p_win), &i_w, &i_h);
+   g_assert_cmpint(i_w, >=, 320);
+   g_assert_cmpint(i_h, >=, 240);
+   destroy_window_and_wait(p_win);
+   g_settings_reset(p_gs, "window-geometry");
+   settings_delete(p_cfg);
+}
+
 /* ao4: a configured name is TEXT. AdwPreferencesRow's title is Pango markup
  * by default, so a destination named "Keep & Share <best>" made libadwaita
  * log "Couldn't parse markup" (a CRITICAL: fatal in this suite) and left
@@ -464,6 +509,8 @@ main(int i_argc, char **c_argv) {
                    test_open_applies_sort_setting);
    g_test_add_func("/settings/prefs_dialog_constructs",
                    test_prefs_dialog_constructs);
+   g_test_add_func("/settings/window_size_is_remembered",
+                   test_window_size_is_remembered);
    g_test_add_func("/settings/prefs_row_title_is_plain_text",
                    test_prefs_row_title_is_plain_text);
 #if GGAZE_HAVE_GEGL

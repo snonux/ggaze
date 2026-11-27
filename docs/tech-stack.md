@@ -375,7 +375,12 @@ streams a low-res `GdkTexture` first, then replaces it.
 - `slideshow-delay` — double (seconds)
 - `thumbnail-size` — int: grid thumbnail pixel size (resizable via `+`/`-`)
 - `hide-trashed`    — bool
-- `window-geometry` — `(iiib)` (width, height, fullscreen, maximized)
+- `hide-raw-sidecars` — bool: do not list a RAW file that has a JPEG twin
+- `enhance-preview-thumbnails` — bool: preview thumbnails on the edit
+  panel's preset cards
+- `window-geometry` — `(iiib)` (width, height, fullscreen, maximized): the
+  window's size and maximized state, stored at close and restored on
+  launch (fullscreen is not restored)
 - `destinations`    — `a(ss)`: ordered array of `(name, path)` pairs for the
   `m` move popup. List order determines auto-assigned hotkeys (`1`, `2`, …).
   Edited via the Preferences dialog (`,`) or `gsettings`.

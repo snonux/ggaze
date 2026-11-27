@@ -51,11 +51,20 @@ void            settings_set_wrap(Settings *p_s, gboolean b_wrap);
 GgazeBackground settings_get_background(Settings *p_s);
 void            settings_set_background(Settings *p_s, GgazeBackground e_bg);
 GgazeScrollBehavior settings_get_scroll_behavior(Settings *p_s);
-void     settings_set_scroll_behavior(Settings *p_s, GgazeScrollBehavior e_sb);
-gdouble  settings_get_slideshow_delay(Settings *p_s);
-void     settings_set_slideshow_delay(Settings *p_s, gdouble d_sec);
-gint     settings_get_thumbnail_size(Settings *p_s);
-void     settings_set_thumbnail_size(Settings *p_s, gint i_px);
+void    settings_set_scroll_behavior(Settings *p_s, GgazeScrollBehavior e_sb);
+gdouble settings_get_slideshow_delay(Settings *p_s);
+void    settings_set_slideshow_delay(Settings *p_s, gdouble d_sec);
+gint    settings_get_thumbnail_size(Settings *p_s);
+/* The window's size and maximized state as stored at its last close
+ * (`window-geometry`); the getter clamps the size to the limits below. */
+#define GGAZE_WINDOW_MIN_WIDTH 320
+#define GGAZE_WINDOW_MIN_HEIGHT 240
+#define GGAZE_WINDOW_MAX_SIDE 16384
+void settings_get_window_geometry(Settings *p_s, gint *p_width, gint *p_height,
+                                  gboolean *p_maximized);
+void settings_set_window_geometry(Settings *p_s, gint i_width, gint i_height,
+                                  gboolean b_maximized);
+void settings_set_thumbnail_size(Settings *p_s, gint i_px);
 gboolean settings_get_hide_trashed(Settings *p_s);
 void     settings_set_hide_trashed(Settings *p_s, gboolean b_hide);
 gboolean settings_get_hide_raw(Settings *p_s);
