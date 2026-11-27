@@ -284,20 +284,15 @@ marked_image_new(void) {
    return (p_img);
 }
 
-/* Encode the marked picture with p_case's transform into a new temp file.
- * Returns its path (caller unlinks and frees), or NULL when this libavif
- * was built without an AV1 encoder. */
+/* Encode p_img, with whatever transformative properties it carries, into a
+ * new temp file. Returns its path (caller unlinks and frees), or NULL when
+ * this libavif was built without an AV1 encoder. */
 static gchar *
-write_marked_avif(const TransformCase *p_case) {
-   avifImage   *p_img  = marked_image_new();
+encode_to_temp(const avifImage *p_img) {
    avifEncoder *p_enc  = avifEncoderCreate();
    avifRWData   st_out = AVIF_DATA_EMPTY;
    gchar       *c_path = NULL;
-
-   p_img->transformFlags = p_case->u_flags;
-   p_img->irot.angle     = p_case->u_angle;
-   p_img->imir.axis      = p_case->u_axis;
-   p_enc->speed          = AVIF_SPEED_FASTEST;
+   p_enc->speed        = AVIF_SPEED_FASTEST;
 
    avifResult e_r = avifEncoderWrite(p_enc, p_img, &st_out);
    if (e_r != AVIF_RESULT_NO_CODEC_AVAILABLE) {
@@ -312,6 +307,18 @@ write_marked_avif(const TransformCase *p_case) {
    }
    avifRWDataFree(&st_out);
    avifEncoderDestroy(p_enc);
+   return (c_path);
+}
+
+/* Encode the marked picture with p_case's transform into a new temp file
+ * (encode_to_temp(): NULL without an encoder). */
+static gchar *
+write_marked_avif(const TransformCase *p_case) {
+   avifImage *p_img      = marked_image_new();
+   p_img->transformFlags = p_case->u_flags;
+   p_img->irot.angle     = p_case->u_angle;
+   p_img->imir.axis      = p_case->u_axis;
+   gchar *c_path         = encode_to_temp(p_img);
    avifImageDestroy(p_img);
    return (c_path);
 }
@@ -361,6 +368,170 @@ test_avif_transform(gconstpointer p_data) {
    g_free(c_path);
 }
 
+/* --- clap (task ap4) -------------------------------------------------------
+ *
+ * The third transformative property: a clean aperture, i.e. the part of the
+ * coded picture that is to be shown. libavif leaves it to the caller like
+ * irot and imir, and the backend used to ignore it -- the whole coded
+ * picture came up, where libheif (which crops) showed the aperture. The
+ * cases encode the marked 64x32 picture with a clap of CLAP_W x CLAP_H at
+ * (CLAP_X, CLAP_Y) and ask for the texture's size and for the exact box
+ * its bright pixels fill. The aperture is off-centre on both axes and cuts
+ * the 16x16 marker down to 12x8 -- columns 4..15 and rows 8..15 of the
+ * coded picture, the aperture's top-left corner -- so an offset on the
+ * wrong axis, a centred crop or a crop from the origin each give another
+ * box. With an irot / imir on top the box also pins the order: the crop
+ * first, in the coded picture's frame, then the turn, then the mirror
+ * (MIAF, ISO/IEC 23000-22 7.3.6.7). */
+
+enum {
+   CLAP_X = 4,
+   CLAP_Y = 8,
+   CLAP_W = 40,
+   CLAP_H = 16
+};
+
+/* A rectangle of texture pixels. */
+typedef struct {
+   gint i_x, i_y, i_w, i_h;
+} Box;
+
+typedef struct {
+   const gchar *c_name;
+   guint32      u_flags;   /* irot / imir on top of the clap */
+   guint8       u_angle;   /* irot.angle */
+   guint8       u_axis;    /* imir.axis */
+   guint32      u_width_n; /* 0, or a cleanApertureWidthN to patch in */
+   gint         i_w;       /* expected texture width */
+   gint         i_h;       /* expected texture height */
+   Box          st_bright; /* expected box of the bright pixels */
+} ClapCase;
+
+/* An irot and an imir together (one name, so every row of the table below
+ * stays on one line, which is the only layout clang-format 18 and 22 agree
+ * on for a row with a nested initializer). */
+#define CLAP_ROT_MIR (AVIF_TRANSFORM_IROT | AVIF_TRANSFORM_IMIR)
+
+static const ClapCase g_a_clap_cases[] = {
+   {"alone", AVIF_TRANSFORM_NONE, 0, 0, 0, 40, 16, {0, 0, 12, 8}},
+   /* 90 degrees anti-clockwise: the aperture's top-left corner goes to
+    * the bottom-left, its 12 columns become the last 12 rows. */
+   {"then_irot_90", AVIF_TRANSFORM_IROT, 1, 0, 0, 16, 40, {0, 28, 8, 12}},
+   {"then_imir_axis1", AVIF_TRANSFORM_IMIR, 0, 1, 0, 40, 16, {28, 0, 12, 8}},
+   /* All three: the turned aperture, its left and right exchanged. */
+   {"then_irot_90_imir_axis1", CLAP_ROT_MIR, 1, 1, 0, 16, 40, {8, 28, 8, 12}},
+   /* An aperture wider than the picture (1000 columns of 64) is no
+    * aperture: the whole coded picture is shown, marker and all, and the
+    * file is not refused for it. */
+   {"invalid_box", AVIF_TRANSFORM_NONE, 0, 0, 1000, 64, 32, {0, 0, 16, 16}},
+};
+
+/* Overwrite cleanApertureWidthN in the clap box of the file at c_path
+ * (8 unsigned 32-bit big-endian fields behind the box type, the width's
+ * numerator first). The encoder refuses to write an aperture it finds
+ * invalid, so the invalid one is made from a valid one; the field is
+ * checked to hold what the encoder was given before it is replaced, so a
+ * "clap" that is not the box cannot be patched by mistake. */
+static void
+patch_clap_width_n(const gchar *c_path, guint32 u_width_n) {
+   guint8 *p_buf = NULL;
+   gsize   u_len = 0;
+   g_assert_true(g_file_get_contents(c_path, (gchar **)&p_buf, &u_len, NULL));
+   guint8 *p_clap = NULL;
+   for (gsize u = 0; u + 12 <= u_len && p_clap == NULL; u++) {
+      if (memcmp(p_buf + u, "clap", 4) == 0) {
+         p_clap = p_buf + u;
+      }
+   }
+   g_assert_nonnull(p_clap);
+   guint32 u_be = 0;
+   memcpy(&u_be, p_clap + 4, 4);
+   g_assert_cmpuint(GUINT32_FROM_BE(u_be), ==, CLAP_W);
+   u_be = GUINT32_TO_BE(u_width_n);
+   memcpy(p_clap + 4, &u_be, 4);
+   g_assert_true(
+      g_file_set_contents(c_path, (const gchar *)p_buf, (gssize)u_len, NULL));
+   g_free(p_buf);
+}
+
+/* Encode the marked picture with the clap above and p_case's irot / imir
+ * into a new temp file (encode_to_temp(): NULL without an encoder). */
+static gchar *
+write_clap_avif(const ClapCase *p_case) {
+   avifImage      *p_img   = marked_image_new();
+   avifCropRect    st_crop = {CLAP_X, CLAP_Y, CLAP_W, CLAP_H};
+   avifDiagnostics st_diag;
+   avifDiagnosticsClearError(&st_diag);
+   g_assert_true(avifCleanApertureBoxConvertCropRect(
+      &p_img->clap, &st_crop, MARK_W, MARK_H, AVIF_PIXEL_FORMAT_YUV444,
+      &st_diag));
+   p_img->transformFlags = AVIF_TRANSFORM_CLAP | p_case->u_flags;
+   p_img->irot.angle     = p_case->u_angle;
+   p_img->imir.axis      = p_case->u_axis;
+   gchar *c_path         = encode_to_temp(p_img);
+   avifImageDestroy(p_img);
+   if (c_path != NULL && p_case->u_width_n != 0) {
+      patch_clap_width_n(c_path, p_case->u_width_n);
+   }
+   return (c_path);
+}
+
+/* The smallest box holding every bright pixel of p_tex (all zero when no
+ * pixel is bright). The marker is a filled rectangle under every transform
+ * here, so its box is the marker. */
+static Box
+bright_box(GdkTexture *p_tex) {
+   gint    i_w  = gdk_texture_get_width(p_tex);
+   gint    i_h  = gdk_texture_get_height(p_tex);
+   guchar *p_px = g_malloc0((gsize)i_w * (gsize)i_h * 4u);
+   gdk_texture_download(p_tex, p_px, (gsize)i_w * 4u);
+   gint i_x0 = i_w, i_y0 = i_h, i_x1 = -1, i_y1 = -1;
+   for (gint y = 0; y < i_h; y++) {
+      for (gint x = 0; x < i_w; x++) {
+         if (p_px[((gsize)y * (gsize)i_w + (gsize)x) * 4u] > 128) {
+            i_x0 = MIN(i_x0, x);
+            i_y0 = MIN(i_y0, y);
+            i_x1 = MAX(i_x1, x);
+            i_y1 = MAX(i_y1, y);
+         }
+      }
+   }
+   g_free(p_px);
+   Box st_box = {0, 0, 0, 0};
+   if (i_x1 >= 0) {
+      st_box = (Box){i_x0, i_y0, i_x1 - i_x0 + 1, i_y1 - i_y0 + 1};
+   }
+   return (st_box);
+}
+
+static void
+test_avif_clap(gconstpointer p_data) {
+   const ClapCase *p_case = p_data;
+   gchar          *c_path = write_clap_avif(p_case);
+   if (c_path == NULL) {
+      g_test_skip("this libavif has no AV1 encoder");
+      return;
+   }
+   GFile      *p_file = g_file_new_for_path(c_path);
+   GError     *p_err  = NULL;
+   GdkTexture *p_tex  = loader_load(p_file, NULL, &p_err);
+   g_assert_no_error(p_err);
+   g_assert_nonnull(p_tex);
+   g_assert_cmpint(gdk_texture_get_width(p_tex), ==, p_case->i_w);
+   g_assert_cmpint(gdk_texture_get_height(p_tex), ==, p_case->i_h);
+   Box st_box = bright_box(p_tex);
+   g_test_message("%s: bright box %dx%d at (%d, %d)", p_case->c_name,
+                  st_box.i_w, st_box.i_h, st_box.i_x, st_box.i_y);
+   g_assert_cmpint(st_box.i_x, ==, p_case->st_bright.i_x);
+   g_assert_cmpint(st_box.i_y, ==, p_case->st_bright.i_y);
+   g_assert_cmpint(st_box.i_w, ==, p_case->st_bright.i_w);
+   g_assert_cmpint(st_box.i_h, ==, p_case->st_bright.i_h);
+   g_object_unref(p_tex);
+   g_object_unref(p_file);
+   unlink(c_path);
+   g_free(c_path);
+}
+
 int
 main(int i_argc, char **c_argv) {
    g_test_init(&i_argc, &c_argv, NULL);
@@ -375,6 +546,12 @@ main(int i_argc, char **c_argv) {
                                       g_a_transform_cases[i].c_name);
       g_test_add_data_func(c_test, &g_a_transform_cases[i],
                            test_avif_transform);
+      g_free(c_test);
+   }
+   for (guint i = 0; i < G_N_ELEMENTS(g_a_clap_cases); i++) {
+      gchar *c_test =
+         g_strdup_printf("/loader/avif/clap/%s", g_a_clap_cases[i].c_name);
+      g_test_add_data_func(c_test, &g_a_clap_cases[i], test_avif_clap);
       g_free(c_test);
    }
    return (g_test_run());
