@@ -1045,9 +1045,17 @@ _save_done_cb(GObject *p_src, GAsyncResult *p_res, gpointer p_data) {
    gboolean     b_ok   = enhancer_export_chain_finish(p_res, &p_err);
    if (!_disposed(p_ctrl)) {
       _save_landed(p_ctrl, p_req, b_ok, p_err);
+   } else if (!b_ok) {
+      /* The window is gone and with it the status line: a copy that could
+       * not be written must not vanish without a trace. */
+      g_warning("ggaze: saving the edited copy failed: %s",
+                p_err != NULL ? p_err->message : "?");
    }
    if (p_req->fn_done != NULL) {
-      p_req->fn_done(b_ok, p_req->p_done_data);
+      /* "Saved" is a go-ahead for the caller's continuation (the save
+       * gate discards the preview and moves on): never for a window that
+       * was disposed meanwhile, even though the file did get written. */
+      p_req->fn_done(b_ok && !_disposed(p_ctrl), p_req->p_done_data);
    }
    g_clear_error(&p_err);
    g_object_unref(p_req->p_src);

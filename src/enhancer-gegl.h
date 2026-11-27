@@ -278,6 +278,11 @@ GPtrArray *enhancer_preview_thumbnails_finish(GAsyncResult *p_res,
 /* Test seam: every source render sleeps u_ms first (0: none), so a test
  * can hold a preview pending past the controller's indicator delay. Not
  * thread-safe: set it only while no render is in flight. */
+/* Test seam: the completeness check an exported PNG must pass before it
+ * is renamed into place (TRUE iff c_path is a whole PNG; else p_err says
+ * what is wrong). */
+gboolean enhancer_test_png_is_whole(const char *c_path, GError **p_err);
+
 void enhancer_test_set_render_delay(guint u_ms);
 
 /* Test seam: while b_fail is set every source render fails (with

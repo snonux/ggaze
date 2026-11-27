@@ -41,6 +41,7 @@
 #include "loader/pixbuf-util.h" /* the orientation permutation */
 #include "pathutil.h"
 #include "preview-scale.h" /* which properties are pixel lengths */
+#include "streamread.h"    /* bounded reads + CRC-32 for the PNG check */
 #include "transform.h"
 
 /* The export's JPEG encoder, where the `jpeg` feature gives a libjpeg to
@@ -1257,40 +1258,125 @@ _read_edge(const char *c_path, gboolean b_tail, guint8 *p_out, gsize u_n,
    return (b_ok);
 }
 
-/* A PNG's last chunk: IEND, empty, with its CRC. */
-static const guint8 PNG_IEND[12] = {0,   0,   0,    0,    'I',  'E',
-                                    'N', 'D', 0xae, 0x42, 0x60, 0x82};
+/* How a PNG file starts. */
+static const guint8 PNG_SIGNATURE[8] = {0x89, 'P',  'N',  'G',
+                                        '\r', '\n', 0x1a, '\n'};
 
-/* TRUE iff c_tmp ends with the IEND chunk. */
-static gboolean
-_png_ends(const char *c_tmp) {
-   guint8  c_end[sizeof(PNG_IEND)];
-   guint64 u_size = 0;
-   return (_read_edge(c_tmp, TRUE, c_end, sizeof(c_end), &u_size) &&
-           memcmp(c_end, PNG_IEND, sizeof(PNG_IEND)) == 0);
+/* Chunk data is read through the CRC in blocks of this size. */
+#define PNG_WALK_BLOCK 65536u
+
+/* The big-endian 32-bit number at p (byte by byte: p is not aligned). */
+static guint32
+_be32(const guint8 *p) {
+   return (((guint32)p[0] << 24) | ((guint32)p[1] << 16) |
+           ((guint32)p[2] << 8) | (guint32)p[3]);
 }
 
-/* TRUE iff the PNG at c_tmp is whole: intact_png's walk -- every chunk
- * within the file up to IEND, the critical CRCs, the image data inflating
- * to the size IHDR declares. An export past the LOADER's size caps (a
- * straighten without auto-crop grows the image) is refused by that walk
- * for its size alone; it is whole iff it ends with the IEND chunk, which
- * a saver that only ever appends writes last. */
+/* Read one chunk of the PNG on p_in and check its CRC. TRUE with
+ * *pb_end set iff it was IEND; FALSE (p_err set) when the stream ends
+ * inside it, cannot be read, or the stored CRC does not match the type and
+ * data read. */
+static gboolean
+_png_chunk_sound(GInputStream *p_in, guint8 *p_block, gboolean *pb_end,
+                 GError **p_err) {
+   guint8 c_head[8];
+   guint8 c_crc[4];
+   if (streamread_exact(p_in, c_head, sizeof(c_head), p_err) != STREAMREAD_OK) {
+      return (FALSE);
+   }
+   guint64 u_left = _be32(c_head);
+   guint32 u_crc  = streamread_crc32(STREAMREAD_CRC32_INIT, c_head + 4, 4);
+   while (u_left > 0) {
+      gsize u_n = (gsize)MIN(u_left, (guint64)PNG_WALK_BLOCK);
+      if (streamread_exact(p_in, p_block, u_n, p_err) != STREAMREAD_OK) {
+         return (FALSE);
+      }
+      u_crc = streamread_crc32(u_crc, p_block, u_n);
+      u_left -= u_n;
+   }
+   if (streamread_exact(p_in, c_crc, sizeof(c_crc), p_err) != STREAMREAD_OK) {
+      return (FALSE);
+   }
+   if ((u_crc ^ STREAMREAD_CRC32_INIT) != _be32(c_crc)) {
+      g_set_error(p_err, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                  "a PNG chunk failed its checksum");
+      return (FALSE);
+   }
+   *pb_end = (memcmp(c_head + 4, "IEND", 4) == 0);
+   return (TRUE);
+}
+
+/* TRUE iff the stream is a PNG signature followed by chunks that each pass
+ * their CRC, the last of them IEND with nothing behind it. No size limit
+ * and no inflating: this is the check for an export too large for
+ * intact_png's caps, and what it has to notice is a write that was lost --
+ * which breaks a chunk's CRC or the chunk framing, wherever it fell. */
+static gboolean
+_png_stream_sound(GInputStream *p_in, GError **p_err) {
+   guint8   c_sig[sizeof(PNG_SIGNATURE)];
+   guint8  *p_block = g_malloc(PNG_WALK_BLOCK);
+   gboolean b_end   = FALSE;
+   gboolean b_ok =
+      streamread_exact(p_in, c_sig, sizeof(c_sig), p_err) == STREAMREAD_OK &&
+      memcmp(c_sig, PNG_SIGNATURE, sizeof(c_sig)) == 0;
+   while (b_ok && !b_end) {
+      b_ok = _png_chunk_sound(p_in, p_block, &b_end, p_err);
+   }
+   if (b_ok) { /* IEND must be the end of the file */
+      b_ok = streamread_exact(p_in, c_sig, 1, NULL) == STREAMREAD_EOF;
+   }
+   g_free(p_block);
+   if (!b_ok && p_err != NULL && *p_err == NULL) {
+      g_set_error(p_err, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                  "the PNG is incomplete");
+   }
+   return (b_ok);
+}
+
+/* _png_stream_sound on the file c_tmp. */
+static gboolean
+_png_chunks_sound(const char *c_tmp, GError **p_err) {
+   GFile            *p_file = g_file_new_for_path(c_tmp);
+   GFileInputStream *p_raw  = g_file_read(p_file, NULL, p_err);
+   g_object_unref(p_file);
+   if (p_raw == NULL) {
+      return (FALSE);
+   }
+   GInputStream *p_in = g_buffered_input_stream_new(G_INPUT_STREAM(p_raw));
+   gboolean      b_ok = _png_stream_sound(p_in, p_err);
+   g_object_unref(p_in);
+   g_object_unref(p_raw);
+   return (b_ok);
+}
+
+/* TRUE iff the PNG just written to c_tmp is whole. intact_png is the full
+ * check (structure, CRCs, the image data inflated to its exact size), but
+ * it applies the LOADER's size caps, and an export may exceed them (a side
+ * over 32768 px, or over 100 MP: e.g. a 9000x7000 picture straightened
+ * without auto-crop). Such a file is checked chunk by chunk instead. It
+ * used to be accepted when its last 12 bytes were IEND -- but
+ * gegl:png-save does not stop at a failed write (it prints a warning and
+ * libpng carries on), so ONE lost write followed by good ones left a hole
+ * in a file that still ended in IEND, and it was reported "Saved". */
 static gboolean
 _png_whole(const char *c_tmp, GError **p_err) {
    GFile   *p_tmp = g_file_new_for_path(c_tmp);
    GError  *p_why = NULL;
    gboolean b_ok  = intact_png(p_tmp, NULL, NULL, &p_why);
    g_object_unref(p_tmp);
-   if (!b_ok && g_error_matches(p_why, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED) &&
-       _png_ends(c_tmp)) {
+   if (!b_ok && g_error_matches(p_why, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED)) {
       g_clear_error(&p_why);
-      b_ok = TRUE;
+      b_ok = _png_chunks_sound(c_tmp, &p_why);
    }
    if (!b_ok) {
       g_propagate_error(p_err, p_why);
    }
    return (b_ok);
+}
+
+gboolean
+enhancer_test_png_is_whole(const char *c_path, GError **p_err) {
+   return (_png_whole(c_path, p_err));
 }
 
 /* TRUE iff the WebP at c_tmp is whole: the RIFF header (which libwebp

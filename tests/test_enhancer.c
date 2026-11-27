@@ -213,6 +213,57 @@ test_export_jpeg_too_wide(void) {
    g_test_trap_assert_passed();
 }
 
+/* zn4 review: an export too large for the loader's caps (a side over 32768
+ * px, or over 100 MP) cannot be verified with intact_png and was accepted
+ * on "its last 12 bytes are IEND" alone. gegl:png-save does not stop at a
+ * failed write -- it prints a warning and libpng carries on -- so ONE lost
+ * write followed by successful ones left a file with a hole that still
+ * ended in IEND, reported "Saved". The check walks every chunk's CRC now:
+ * a real 32800x8 export passes, and the same file with one byte of image
+ * data changed (the tail untouched) does not. */
+static void
+test_export_png_verification_walks_the_chunks(void) {
+   Enhancer   *p_e   = enhancer_new();
+   GeglBuffer *p_buf = _noise_buffer(32800, 8);
+   char       *c_tmp = g_dir_make_tmp("ggaze-wchk-XXXXXX", NULL);
+   char       *c_png = g_build_filename(c_tmp, "wide.png", NULL);
+   GFile      *p_out = g_file_new_for_path(c_png);
+   GError     *p_err = NULL;
+   g_assert_true(enhancer_export_chain(p_buf, enhancer_get_presets(p_e),
+                                       GGAZE_ENHANCE_BIT(1), NULL, p_out,
+                                       &p_err));
+   g_assert_no_error(p_err);
+   g_assert_true(enhancer_test_png_is_whole(c_png, &p_err));
+   g_assert_no_error(p_err);
+
+   char *c_bytes = NULL;
+   gsize u_len   = 0;
+   g_assert_true(g_file_get_contents(c_png, &c_bytes, &u_len, NULL));
+   g_assert_cmpuint(u_len, >, 4096);
+   c_bytes[u_len / 2] ^= 0x5a; /* inside an IDAT; IEND still ends the file */
+   g_assert_true(g_file_set_contents(c_png, c_bytes, (gssize)u_len, NULL));
+   g_assert_false(enhancer_test_png_is_whole(c_png, &p_err));
+   g_assert_nonnull(p_err);
+   g_clear_error(&p_err);
+
+   /* Cut short inside a chunk, and cut at a chunk boundary before IEND. */
+   g_assert_true(
+      g_file_set_contents(c_png, c_bytes, (gssize)(u_len / 2), NULL));
+   g_assert_false(enhancer_test_png_is_whole(c_png, NULL));
+   g_assert_true(
+      g_file_set_contents(c_png, c_bytes, (gssize)(u_len - 12), NULL));
+   g_assert_false(enhancer_test_png_is_whole(c_png, NULL));
+
+   g_free(c_bytes);
+   g_assert_cmpint(g_remove(c_png), ==, 0);
+   g_assert_cmpint(g_rmdir(c_tmp), ==, 0);
+   g_object_unref(p_out);
+   g_free(c_png);
+   g_free(c_tmp);
+   g_object_unref(p_buf);
+   enhancer_delete(p_e);
+}
+
 /* /enhancer/export_noise_succeeds: the control for the two above -- the
  * same noise, no limit, every format: TRUE, one file over the limit's
  * size (so the failures are the limit's doing, not the buffer's). The
@@ -1947,6 +1998,8 @@ main(int argc, char **argv) {
    g_test_add_data_func("/enhancer/export_write_failure/jpg", "cut.jpg",
                         test_export_write_failure);
    g_test_add_func("/enhancer/export_jpeg_too_wide", test_export_jpeg_too_wide);
+   g_test_add_func("/enhancer/export_png_verification_walks_the_chunks",
+                   test_export_png_verification_walks_the_chunks);
    g_test_add_func("/enhancer/export_noise_succeeds",
                    test_export_noise_succeeds);
    g_test_add_func("/enhancer/load_and_to_texture", test_load_and_to_texture);
