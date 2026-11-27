@@ -165,7 +165,7 @@ drift from the live bindings.
 | `S` / `F5`     | start / stop slideshow (large view; any navigation key, a swipe and a navigate-mode wheel notch stop it) |
 | `i`            | toggle info overlay |
 | `d` / `Delete` | move the marked images (else the current one) to `.Trash` (status line offers `u`), then next; `u` restores the whole batch, another `u` the `d` before it |
-| `D` / `Shift+Delete` | delete permanently (no trash), then next; no undo |
+| `D` / `Shift+Delete` | delete permanently (no trash), then next; no undo. Acts on the marked images if there are any and then asks first (also for a single marked image that is not the one on screen); the image on screen alone is deleted without a question |
 | `E`            | empty this folder's `.Trash` (confirm dialog; no undo) |
 | `Ctrl+r`       | refresh the folder: re-read it and drop the grey placeholders of trashed / deleted images, so the grid closes up |
 | `m`            | move marks (or current) → destination popup |

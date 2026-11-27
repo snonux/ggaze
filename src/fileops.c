@@ -199,8 +199,11 @@ typedef struct {
    gboolean    b_noted;  /* main thread: this job's undo batch is recorded */
    gboolean    b_binned; /* worker: a file of this job is in the Trash's
                           * undo batch already (the next one joins it) */
-   guint u_failed;       /* main thread: files that could not be removed */
-   char *c_error;        /* main thread: the first failure's text (owned) */
+   gboolean b_kept_current; /* main thread, at the start: the image on
+                             * screen was none of the targets (they were
+                             * marks) */
+   guint u_failed;          /* main thread: files that could not be removed */
+   char *c_error;           /* main thread: the first failure's text (owned) */
 } Job;
 
 typedef struct {
@@ -277,11 +280,17 @@ _job_report(FileOps *p_fo, Job *p_job) {
       _reportf(p_fo, "Trash failed for %u of %u files: %s", p_job->u_failed,
                u_n, p_job->c_error != NULL ? p_job->c_error : "?");
    } else if (u_n > 1) {
-      _reportf(p_fo, "Trashed %u files — u to undo", u_n);
+      /* `d` acts on the marks: when the image on screen is none of them,
+       * say so -- "Trashed 2 files" read as if it had gone too. */
+      _reportf(p_fo, "Trashed %u %sfiles%s — u to undo", u_n,
+               p_job->b_kept_current ? "marked " : "",
+               p_job->b_kept_current ? ", not the image on screen" : "");
    } else {
       char *c_name = g_file_get_basename(G_FILE(p_job->p_files->data));
       if (p_job->u_failed == 0) {
-         _reportf(p_fo, "Trashed %s — u to undo", c_name);
+         _reportf(p_fo, "Trashed %s%s — u to undo", c_name,
+                  p_job->b_kept_current ? " (marked), not the image on screen"
+                                        : "");
       } else {
          _reportf(p_fo, "Trash failed for %s: %s", c_name,
                   p_job->c_error != NULL ? p_job->c_error : "?");
@@ -426,10 +435,12 @@ _job_start(FileOps *p_fo, Trash *p_trash, GList *p_files) {
       p_fo->p_pool = g_thread_pool_new(_job_run, p_fo, 1, TRUE, NULL);
       p_fo->p_done = g_async_queue_new();
    }
-   Job *p_job     = g_new0(Job, 1);
-   p_job->p_nav   = (Navigator *)g_object_ref(p_fo->p_nav);
-   p_job->p_trash = p_trash;
-   p_job->p_files = p_files;
+   Job *p_job            = g_new0(Job, 1);
+   p_job->p_nav          = (Navigator *)g_object_ref(p_fo->p_nav);
+   p_job->p_trash        = p_trash;
+   p_job->p_files        = p_files;
+   p_job->b_kept_current = navigator_get_current(p_fo->p_nav) != NULL &&
+                           !fileops_files_include_current(p_fo, p_files);
    p_job->p_set =
       g_hash_table_new((GHashFunc)g_file_hash, (GEqualFunc)g_file_equal);
    for (GList *p_it = p_files; p_it != NULL; p_it = p_it->next) {

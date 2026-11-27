@@ -154,8 +154,33 @@ delete_confirm_captured(DeleteConfirm *p_dc, GFile *p_dir, GList *p_files) {
    return (TRUE);
 }
 
+/* The question: how many (or which) marked images, and whether the image
+ * on screen is one of them. */
+static GtkAlertDialog *
+_new_dialog(GList *p_files, gboolean b_current_kept) {
+   GtkAlertDialog *p_dlg = NULL;
+   if (p_files->next == NULL) {
+      char *c_name = g_file_get_basename(G_FILE(p_files->data));
+      p_dlg = gtk_alert_dialog_new("Permanently delete the marked image %s?",
+                                   c_name);
+      g_free(c_name);
+   } else {
+      p_dlg = gtk_alert_dialog_new("Permanently delete %u marked images?",
+                                   g_list_length(p_files));
+   }
+   gtk_alert_dialog_set_detail(
+      p_dlg, b_current_kept
+                ? "The image on screen is not marked and will be kept. "
+                  "This cannot be undone."
+                : "This cannot be undone.");
+   gtk_alert_dialog_set_buttons(p_dlg,
+                                (const char *[]){"Cancel", "Delete", NULL});
+   return (p_dlg);
+}
+
 void
-delete_confirm_ask(DeleteConfirm *p_dc, GList *p_files) {
+delete_confirm_ask(DeleteConfirm *p_dc, GList *p_files,
+                   gboolean b_current_kept) {
    g_return_if_fail(p_dc != NULL);
    if (p_files == NULL) {
       return;
@@ -175,10 +200,7 @@ delete_confirm_ask(DeleteConfirm *p_dc, GList *p_files) {
                                "Nothing deleted \u2014 the folder is gone");
       return;
    }
-   GtkAlertDialog *p_dlg = gtk_alert_dialog_new(
-      "Permanently delete %u marked images?", g_list_length(p_files));
-   gtk_alert_dialog_set_buttons(p_dlg,
-                                (const char *[]){"Cancel", "Delete", NULL});
+   GtkAlertDialog *p_dlg = _new_dialog(p_files, b_current_kept);
    /* Escape / WM close arrive as Cancel instead of DISMISSED. Belt-and-braces
     * with _answered_yes: on a destructive dialog, "the user got rid of the
     * question" must mean no. No default button: Enter must not confirm a

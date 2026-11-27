@@ -1105,17 +1105,24 @@ ggaze_window_delete_captured(GgazeWindow *p_win, GFile *p_dir, GList *p_files) {
  * was neither marked nor chosen, and was the very file the prompt existed to
  * protect. A 3-marks-to-1 pruning likewise slipped past the >1-mark confirm.
  *
- * More than one captured target still opens that confirm dialog; a single one
- * is checked against fileops_target_still_in_folder first, so a target that
- * vanished behind the prompt is refused out loud rather than failing silently.
+ * More than one captured target, or a single one that is not the image on
+ * screen, opens the confirm dialog; the image on screen alone is checked
+ * against fileops_target_still_in_folder first, so a target that vanished
+ * behind the prompt is refused out loud rather than failing silently.
  */
 static void
 _do_delete_now(GgazeWindow *p_win, GList *p_files) {
    if (p_win->p_nav == NULL || p_win->p_trash == NULL || p_files == NULL) {
       return;
    }
-   if (p_files->next != NULL) { /* >1 captured target */
-      delete_confirm_ask(p_win->p_delete_confirm, p_files);
+   /* Ask unless the one target is the image on screen: several marked
+    * images, and also a single marked image that is NOT the one on screen
+    * -- `D` used to delete that one for good without a word, and in the
+    * large view nothing shows where the mark is. */
+   gboolean b_current =
+      fileops_files_include_current(p_win->p_fileops, p_files);
+   if (p_files->next != NULL || !b_current) {
+      delete_confirm_ask(p_win->p_delete_confirm, p_files, !b_current);
       return;
    }
    if (!fileops_target_still_in_folder(p_win->p_fileops,

@@ -49,9 +49,14 @@ void           delete_confirm_delete(DeleteConfirm *p_dc);
  * native close while one is up). */
 gboolean delete_confirm_outstanding(DeleteConfirm *p_dc);
 
-/* Open the >1-target confirm dialog for p_files (borrowed). One dialog at a
- * time; a no-op (with a status line) if a target has no parent folder. */
-void delete_confirm_ask(DeleteConfirm *p_dc, GList *p_files);
+/* Open the confirm dialog for the marked targets p_files (borrowed): "N
+ * marked images", or the one image by name. b_current_kept says that the
+ * image on screen is none of them, which the dialog then states -- `D`
+ * acts on the marks, and in the large view nothing shows which images
+ * those are. One dialog at a time; a no-op (with a status line) if a
+ * target has no parent folder. */
+void delete_confirm_ask(DeleteConfirm *p_dc, GList *p_files,
+                        gboolean b_current_kept);
 
 /* Cancel + drop any outstanding dialog (window dispose / close). */
 void delete_confirm_dispose(DeleteConfirm *p_dc);

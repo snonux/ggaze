@@ -249,7 +249,11 @@ test_async_jobs_applied_by_the_drain_tick(void) {
    g_assert_false(exists(fx.c_dir, "a.jpg"));
    g_assert_false(exists(fx.c_dir, "s1999.jpg"));
    g_assert_cmpint(navigator_get_current_index(fx.p_nav), ==, -1);
-   g_assert_cmpstr(fx.c_last, ==, "Trashed s1999.jpg — u to undo");
+   /* Every job was queued before the first was applied, so when the last
+    * one started the image on screen was another file: it says so. */
+   g_assert_cmpstr(fx.c_last, ==,
+                   "Trashed s1999.jpg (marked), not the image on screen — u to "
+                   "undo");
    fx_teardown(&fx);
 }
 
@@ -303,6 +307,46 @@ test_rescan_before_apply_keeps_placeholder(void) {
    g_assert_false(navigator_is_removed(fx.p_nav, p_a));
    g_assert_cmpuint(navigator_get_remaining(fx.p_nav), ==, 3);
    g_object_unref(p_a);
+   fx_teardown(&fx);
+}
+
+/* fo4: `d` acts on the marks. When the image on screen is none of them the
+ * report says so -- "Trashed 2 files" read as if the image in front of the
+ * user had gone, and a second `d` (which replaces nothing but adds a batch)
+ * was the usual answer. */
+static void
+test_trash_report_says_when_the_current_image_stays(void) {
+   Fx fx = {0};
+   fx_setup(&fx);
+   g_assert_cmpint(navigator_get_current_index(fx.p_nav), ==, 0);
+   GList *p_others = g_list_prepend(NULL, g_object_ref(nav_file(&fx, 2)));
+   p_others        = g_list_prepend(p_others, g_object_ref(nav_file(&fx, 1)));
+   fileops_trash_async(fx.p_fo, p_others);
+   g_list_free_full(p_others, g_object_unref);
+   fileops_flush(fx.p_fo);
+   g_assert_cmpstr(fx.c_last, ==,
+                   "Trashed 2 marked files, not the image on screen — u to "
+                   "undo");
+   g_assert_cmpint(navigator_get_current_index(fx.p_nav), ==, 0);
+   fileops_undo(fx.p_fo);
+
+   GFile *p_b = g_object_ref(nav_file(&fx, 1));
+   GList  t_b = {p_b, NULL, NULL};
+   fileops_trash_async(fx.p_fo, &t_b);
+   fileops_flush(fx.p_fo);
+   g_assert_cmpstr(fx.c_last, ==,
+                   "Trashed b.jpg (marked), not the image on screen — u to "
+                   "undo");
+   fileops_undo(fx.p_fo);
+
+   /* The image on screen among the targets: the plain wording. */
+   GList *p_with = g_list_prepend(NULL, g_object_ref(nav_file(&fx, 1)));
+   p_with        = g_list_prepend(p_with, g_object_ref(nav_file(&fx, 0)));
+   fileops_trash_async(fx.p_fo, p_with);
+   g_list_free_full(p_with, g_object_unref);
+   fileops_flush(fx.p_fo);
+   g_assert_cmpstr(fx.c_last, ==, "Trashed 2 files — u to undo");
+   g_object_unref(p_b);
    fx_teardown(&fx);
 }
 
@@ -691,8 +735,11 @@ test_trash_batch_starts_after_a_first_failure(void) {
    GFile *p_a   = g_object_ref(nav_file(&fx, 0));
    GFile *p_c   = g_object_ref(nav_file(&fx, 2));
    GFile *p_bad = unbinnable_target(&fx);
-   trash_now(&fx, nav_file(&fx, 1)); /* an earlier `d`: b.jpg */
-   g_assert_cmpstr(fx.c_last, ==, "Trashed b.jpg — u to undo");
+   trash_now(&fx, nav_file(&fx, 1)); /* an earlier `d`: b.jpg, with a.jpg
+                                      * the image on screen */
+   g_assert_cmpstr(fx.c_last, ==,
+                   "Trashed b.jpg (marked), not the image on screen — u to "
+                   "undo");
 
    trash_now(&fx, p_bad);
    g_assert_true(g_str_has_prefix(fx.c_last, "Trash failed for .Trash: "));
@@ -1075,6 +1122,8 @@ main(int i_argc, char **c_argv) {
                    test_async_jobs_applied_by_the_drain_tick);
    g_test_add_func("/fileops/rescan_before_apply_keeps_placeholder",
                    test_rescan_before_apply_keeps_placeholder);
+   g_test_add_func("/fileops/trash_report_says_when_the_current_image_stays",
+                   test_trash_report_says_when_the_current_image_stays);
    g_test_add_func("/fileops/failed_vanished_file_does_not_keep_the_cursor",
                    test_failed_vanished_file_does_not_keep_the_cursor);
    g_test_add_func("/fileops/rescan_before_apply_last_image",

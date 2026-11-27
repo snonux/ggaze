@@ -193,7 +193,7 @@ src/gridview.{c,h}    GgazeGrid (thumbnail overview; intent signals, no window a
 src/shortcuts.{c,h}   the ONE key table: bindings, ? help, header tooltips, menu labels, mode-scoped keys (panel/crop/straighten) + hint lines
 src/popup_list.{c,h}  shared hotkey list popover (e / ! / m)
 src/save-gate.{c,h}   Save/Discard/Cancel prompt gate (async Save)
-src/delete-confirm.{c,h} >1-target permanent-delete confirm
+src/delete-confirm.{c,h} permanent-delete confirm: several marked images, or one that is not the image on screen
 src/dialog-util.{c,h} alert-dialog toplevel lookup shared by the dialog modules
 src/navigator.{c,h}   dir listing, sort/filter, marks, GFileMonitor; "changed" carries GgazeNavChange flags
 src/trash.{c,h}       .Trash bin + permanent delete + restore + empty

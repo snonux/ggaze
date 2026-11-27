@@ -61,7 +61,7 @@ Keyboard first: every action has a vi-style key and a traditional one
 | `i`               | toggle info overlay (EXIF + colour space + RGB/luminance histogram) |
 | `v` / `V` / `Ctrl+a` | mark / range-mark / mark all |
 | `d` / `Delete`     | trash the marked images (else the current one) to `.Trash`, then next; `u` restores the whole batch, another `u` the `d` before it |
-| `D` / `Shift+Delete` | delete permanently |
+| `D` / `Shift+Delete` | delete permanently: the marked images (asks first), else the image on screen (no question, no undo) |
 | `u` / `Ctrl+z`     | undo the last `d` or `m`; again to walk back through earlier `d`s (the status line names what came back) — with the edit panel open, undo the last **edit step** instead |
 | `U` / `Ctrl+Shift+Z` | redo the edit step undone last (edit panel open) |
 | `E`               | empty this folder's `.Trash` (asks first) |

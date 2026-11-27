@@ -551,6 +551,61 @@ trash_has(const char *c_dir, const char *c_name) {
    return (b);
 }
 
+/* fo4: `D` acts on the marks, not on the image on screen. With exactly one
+ * mark -- on another image -- it used to delete that image for good without
+ * a word: the confirm was for more than one target only, and in the large
+ * view (or fullscreen) nothing shows which image is marked. Now any `D`
+ * whose target is not just the image on screen asks first. */
+static void
+test_delete_of_an_off_screen_mark_asks(void) {
+   char *c_dir = g_dir_make_tmp("ggaze-delsafe-offscreen-XXXXXX", NULL);
+   g_assert_nonnull(c_dir);
+   for (guint u = 0; u < G_N_ELEMENTS(CONFIRM_FILES); u++) {
+      copy_fixture(c_dir, CONFIRM_FILES[u]);
+   }
+   char        *c_first  = g_build_filename(c_dir, CONFIRM_FILES[0], NULL);
+   char        *c_second = g_build_filename(c_dir, CONFIRM_FILES[1], NULL);
+   GFile       *p_first  = g_file_new_for_path(c_first);
+   GgazeWindow *p_win    = new_window();
+   ggaze_window_open(p_win, p_first);
+   wait_for_load(p_win);
+   gtk_window_present(GTK_WINDOW(p_win));
+   drain_main(200);
+   fire(p_win, "win.next");
+   drain_main(100);
+   fire(p_win, "win.mark"); /* the second image ... */
+   fire(p_win, "win.prev"); /* ... and back on the first */
+   drain_main(100);
+
+   fire(p_win, "win.delete");
+   GGTEST_ASSERT_DIALOG_UP(GTK_WINDOW(p_win), "Delete");
+   g_assert_true(path_exists(c_second)); /* nothing happened yet */
+   g_assert_true(ggtest_click_dialog_button(GTK_WINDOW(p_win), "Cancel"));
+   drain_main(300);
+   g_assert_true(path_exists(c_second));
+
+   fire(p_win, "win.delete");
+   GGTEST_ASSERT_DIALOG_UP(GTK_WINDOW(p_win), "Delete");
+   g_assert_true(ggtest_click_dialog_button(GTK_WINDOW(p_win), "Delete"));
+   drain_main(400);
+   g_assert_false(path_exists(c_second)); /* the marked one, as asked */
+   g_assert_true(path_exists(c_first));   /* the image on screen is kept */
+
+   /* No mark left: `D` on the image on screen is the documented quick
+    * delete, with no question. */
+   fire(p_win, "win.delete");
+   drain_main(400);
+   g_assert_cmpuint(ggtest_count_dialogs(GTK_WINDOW(p_win), "Delete"), ==, 0);
+   g_assert_false(path_exists(c_first));
+
+   gtk_window_destroy(GTK_WINDOW(p_win));
+   drain_main(300);
+   g_object_unref(p_first);
+   g_free(c_first);
+   g_free(c_second);
+   cleanup_temp_dir(c_dir);
+}
+
 /* The eu0 scenario for Empty Trash. The callback used to empty
  * p_win->p_trash as it was when the ANSWER came: with folder B opened behind
  * the prompt for folder A, "Empty Trash" permanently deleted B's binned
@@ -612,6 +667,8 @@ add_confirm_dialog_tests(void) {
                    test_dismissing_the_confirm_deletes_nothing);
    g_test_add_func("/delete_safety/confirming_deletes_the_marked_files",
                    test_confirming_deletes_the_marked_files);
+   g_test_add_func("/delete_safety/delete_of_an_off_screen_mark_asks",
+                   test_delete_of_an_off_screen_mark_asks);
    g_test_add_func("/delete_safety/empty_trash_refused_after_folder_replaced",
                    test_empty_trash_refused_after_folder_replaced);
 }
