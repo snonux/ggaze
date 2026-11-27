@@ -66,6 +66,10 @@
 #include <glib.h>
 #include <gtk/gtk.h>
 #include <string.h>
+#include <unistd.h>
+
+#include <adwaita.h>
+#include <glib/gstdio.h>
 
 /* Windows built here are torn down with gtk_window_destroy(), never a plain
  * g_object_unref(): GTK4 hands the caller's reference to its internal
@@ -185,6 +189,42 @@ test_stack_has_two_views(void) {
    g_object_unref(p_pages);
 
    gtk_window_destroy(GTK_WINDOW(p_win));
+}
+
+/* ao4: the "Cannot read <folder>" page explains WHY. Its description is
+ * Pango markup to AdwStatusPage and the error text carries the folder's
+ * path, so a '&' in a folder name ("R&D") made the page drop the whole
+ * description (and log a markup parse error). */
+static void
+test_unreadable_folder_keeps_its_reason(void) {
+   if (geteuid() == 0) {
+      g_test_skip("root reads a mode-000 folder");
+      return;
+   }
+   char *c_dir = g_dir_make_tmp("ggaze-window-XXXXXX", NULL);
+   g_assert_nonnull(c_dir);
+   char *c_locked = g_build_filename(c_dir, "R&D <raw>", NULL);
+   g_assert_cmpint(g_mkdir(c_locked, 0700), ==, 0);
+   g_assert_cmpint(g_chmod(c_locked, 0000), ==, 0);
+   GgazeWindow *p_win  = new_window();
+   GFile       *p_file = g_file_new_for_path(c_locked);
+   ggaze_window_open(p_win, p_file);
+   drain_main(100);
+   GtkStack *p_stack = ggaze_window_get_stack(p_win);
+   g_assert_cmpstr(gtk_stack_get_visible_child_name(p_stack), ==, "empty");
+   AdwStatusPage *p_page =
+      ADW_STATUS_PAGE(gtk_stack_get_child_by_name(p_stack, "empty"));
+   const char *c_desc = adw_status_page_get_description(p_page);
+   g_assert_nonnull(c_desc);
+   g_assert_nonnull(g_strstr_len(c_desc, -1, "Permission denied"));
+   g_assert_nonnull(g_strstr_len(c_desc, -1, "R&amp;D &lt;raw&gt;"));
+   gtk_window_destroy(GTK_WINDOW(p_win));
+   drain_main(100);
+   g_object_unref(p_file);
+   g_assert_cmpint(g_chmod(c_locked, 0700), ==, 0);
+   g_assert_cmpint(g_rmdir(c_locked), ==, 0);
+   g_free(c_locked);
+   cleanup_temp_dir(c_dir);
 }
 
 static void
@@ -771,6 +811,8 @@ main(int i_argc, char **c_argv) {
 
    g_test_add_func("/window/stack_has_two_views", test_stack_has_two_views);
    g_test_add_func("/window/open_titles_window", test_open_titles_window);
+   g_test_add_func("/window/unreadable_folder_keeps_its_reason",
+                   test_unreadable_folder_keeps_its_reason);
    g_test_add_func("/window/info_hides_on_navigation",
                    test_info_hides_on_navigation);
    g_test_add_func("/window/info_hides_on_reopen", test_info_hides_on_reopen);

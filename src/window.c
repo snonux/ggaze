@@ -501,6 +501,11 @@ _set_view(GgazeWindow *p_win, GgazeViewMode e_view) {
 #endif
    gtk_stack_set_visible_child_name(GTK_STACK(p_win->p_stack),
                                     VIEW_NAMES[e_view]);
+   /* The two-step Esc quit counts two presses in ONE stay in the grid: any
+    * view change starts it over. Its time stamp used to survive the round
+    * trip Esc (hint), Enter, Esc (back to the grid), so the Esc after that
+    * -- the second of an "Esc Esc" out of the large view -- quit. */
+   p_win->i_esc_at = 0;
    /* The enhance side panel is about the image on screen: it is shown only
     * beside the large view and hidden (not closed -- its state survives a
     * `t` round trip) with the grid or the empty page. */
@@ -575,7 +580,11 @@ _update_empty_state(GgazeWindow *p_win) {
    char *c_desc   = NULL;
    if (!navigator_is_readable(p_win->p_nav)) {
       c_title = g_strdup_printf("Cannot read %s", c_folder);
-      c_desc  = g_strdup(navigator_get_error(p_win->p_nav));
+      /* The description is Pango markup to AdwStatusPage and the error
+       * text carries the folder's path: a '&' or '<' in it made the page
+       * drop the whole description. */
+      const char *c_error = navigator_get_error(p_win->p_nav);
+      c_desc = g_markup_escape_text((c_error != NULL) ? c_error : "", -1);
    } else if (u_total > 0) {
       c_title = g_strdup_printf("All %u images trashed", u_total);
 
@@ -4074,6 +4083,11 @@ _init_info_overlay(GgazeWindow *p_win) {
 static GtkWidget *
 _header_button(const char *c_icon, const char *c_action) {
    GtkWidget *p_btn = gtk_button_new_from_icon_name(c_icon);
+   /* A click must not move the keyboard focus onto the button: the next
+    * Return or Space would press it again instead of reaching the view
+    * (Space is "hold to compare"; after a click on Next it changed the
+    * image). The buttons stay reachable with Tab. */
+   gtk_widget_set_focus_on_click(p_btn, FALSE);
    gtk_actionable_set_action_name(GTK_ACTIONABLE(p_btn), c_action);
    char *c_tip = shortcuts_tooltip_for_action(c_action);
    gtk_widget_set_tooltip_text(p_btn, c_tip != NULL ? c_tip : c_action);
@@ -4164,6 +4178,7 @@ _init_header_bar(GgazeWindow *p_win) {
       ADW_HEADER_BAR(p_header),
       _header_button("view-grid-symbolic", "win.toggle-view"));
    p_win->p_menu_btn = gtk_menu_button_new();
+   gtk_widget_set_focus_on_click(p_win->p_menu_btn, FALSE); /* as above */
    gtk_menu_button_set_icon_name(GTK_MENU_BUTTON(p_win->p_menu_btn),
                                  "open-menu-symbolic");
    gtk_menu_button_set_primary(GTK_MENU_BUTTON(p_win->p_menu_btn), TRUE);

@@ -314,6 +314,31 @@ test_prefs_dialog_constructs(void) {
    settings_delete(p_cfg);
 }
 
+/* ao4: a configured name is TEXT. AdwPreferencesRow's title is Pango markup
+ * by default, so a destination named "Keep & Share <best>" made libadwaita
+ * log "Couldn't parse markup" (a CRITICAL: fatal in this suite) and left
+ * the row without a title. Same teardown as test_prefs_dialog_constructs. */
+static void
+test_prefs_row_title_is_plain_text(void) {
+   Settings *p_cfg = settings_new();
+   GVariant *p_in  = g_variant_new_parsed("[('Keep & Share <best>', '/tmp')]");
+   g_assert_true(g_settings_set_value(settings_get_gsettings(p_cfg),
+                                      "destinations", p_in));
+   AdwPreferencesDialog *p_dlg = prefs_build_dialog(p_cfg);
+   g_assert_nonnull(p_dlg);
+   gboolean     b_finalized = FALSE;
+   GgazeWindow *p_win       = new_window();
+   g_object_weak_ref(G_OBJECT(p_dlg), note_finalized, &b_finalized);
+   adw_dialog_present(ADW_DIALOG(p_dlg), GTK_WIDGET(p_win));
+   drain_main(200);
+   g_assert_true(gtk_widget_get_mapped(GTK_WIDGET(p_dlg)));
+   adw_dialog_close(ADW_DIALOG(p_dlg));
+   g_assert_true(wait_for_finalized(&b_finalized));
+   destroy_window_and_wait(p_win);
+   g_settings_reset(settings_get_gsettings(p_cfg), "destinations");
+   settings_delete(p_cfg);
+}
+
 #if GGAZE_HAVE_GEGL
 /* The first AdwActionRow titled c_title under p_root, or NULL. */
 static GtkWidget *
@@ -439,6 +464,8 @@ main(int i_argc, char **c_argv) {
                    test_open_applies_sort_setting);
    g_test_add_func("/settings/prefs_dialog_constructs",
                    test_prefs_dialog_constructs);
+   g_test_add_func("/settings/prefs_row_title_is_plain_text",
+                   test_prefs_row_title_is_plain_text);
 #if GGAZE_HAVE_GEGL
    g_test_add_func("/settings/prefs_preset_cap", test_prefs_preset_cap);
 #endif

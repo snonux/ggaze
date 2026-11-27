@@ -640,6 +640,76 @@ test_backspace_fullscreen(void) {
    cleanup_temp_dir(c_dir);
 }
 
+/* bo4: the two-step Esc quit ("Press Esc again or q to quit") counts two
+ * presses IN THE GRID. A trip through the large view in between starts
+ * over: Esc (hint), Enter, Esc (back to the grid), Esc used to close the
+ * window, because the first press's time stamp survived the view changes
+ * -- and "Esc Esc" on the way out of the large view is exactly the reflex
+ * the two-step rule exists to forgive. */
+static void
+test_esc_quit_needs_two_presses_in_the_grid(void) {
+   char        *c_dir = NULL;
+   GgazeWindow *p_win = open_shortcut_folder(&c_dir);
+   GtkStack    *p_st  = ggaze_window_get_stack(p_win);
+   g_object_ref(p_win);                 /* asked about after it closed, below */
+   press_key(p_win, GDK_KEY_Escape, 0); /* the hint */
+   press_key(p_win, GDK_KEY_Return, 0);
+   GGTEST_WAIT_FOR_VIEW(p_win, 6, 3);
+   press_key(p_win, GDK_KEY_Escape, 0); /* large -> grid */
+   g_assert_cmpstr(gtk_stack_get_visible_child_name(p_st), ==, "grid");
+   press_key(p_win, GDK_KEY_Escape, 0); /* first press of a NEW pair */
+   drain_main(100);
+   g_assert_true(ggtest_is_open_toplevel(GTK_WINDOW(p_win)));
+   press_key(p_win, GDK_KEY_Escape, 0); /* the second one does quit */
+   drain_main(100);
+   g_assert_false(ggtest_is_open_toplevel(GTK_WINDOW(p_win)));
+   g_object_unref(p_win);
+   drain_main(300);
+   cleanup_temp_dir(c_dir);
+}
+
+/* How many buttons under p_root would take the keyboard focus when
+ * clicked; each one is named in the test log. */
+static guint
+count_focus_grabbing_buttons(GtkWidget *p_root) {
+   /* Not ours to configure, or not there to be clicked: GTK's window
+    * controls, and what the header bar keeps hidden (libadwaita's own back
+    * button, shown only inside a navigation view). */
+   if (GTK_IS_WINDOW_CONTROLS(p_root) || !gtk_widget_get_visible(p_root)) {
+      return (0);
+   }
+   guint u_n = (GTK_IS_BUTTON(p_root) || GTK_IS_MENU_BUTTON(p_root)) &&
+                     gtk_widget_get_focus_on_click(p_root)
+                  ? 1
+                  : 0;
+   if (u_n != 0) {
+      GtkWidget *p_up = gtk_widget_get_parent(p_root);
+      g_test_message("takes focus on click: %s in %s (tooltip %s)",
+                     G_OBJECT_TYPE_NAME(p_root),
+                     (p_up != NULL) ? G_OBJECT_TYPE_NAME(p_up) : "-",
+                     gtk_widget_get_tooltip_text(p_root));
+   }
+   for (GtkWidget *p_c = gtk_widget_get_first_child(p_root); p_c != NULL;
+        p_c            = gtk_widget_get_next_sibling(p_c)) {
+      u_n += count_focus_grabbing_buttons(p_c);
+   }
+   return (u_n);
+}
+
+/* 8o4: a click on a header-bar button must leave the keyboard focus where
+ * it was. It used to move onto the button, and the next Return or Space
+ * pressed that button again instead of doing its own job (Space is "hold to
+ * compare"; after a click on Next it changed the image). */
+static void
+test_header_buttons_do_not_take_focus(void) {
+   GgazeWindow *p_win = new_window();
+   GtkWidget   *p_bar = gtk_window_get_titlebar(GTK_WINDOW(p_win));
+   g_assert_nonnull(p_bar);
+   g_assert_cmpuint(count_focus_grabbing_buttons(p_bar), ==, 0);
+   gtk_window_destroy(GTK_WINDOW(p_win));
+   drain_main(100);
+}
+
 #if GGAZE_HAVE_GEGL
 /* Crop J/K still resize the rectangle; Backspace cancels only the tool,
  * then closes the panel without discarding the committed edit. Navigating
@@ -738,6 +808,10 @@ main(int i_argc, char **c_argv) {
    g_test_add_func("/shortcut/shift_jk_backspace_marks",
                    test_shift_jk_and_backspace_marks);
    g_test_add_func("/shortcut/backspace_fullscreen", test_backspace_fullscreen);
+   g_test_add_func("/shortcut/esc_quit_needs_two_presses_in_the_grid",
+                   test_esc_quit_needs_two_presses_in_the_grid);
+   g_test_add_func("/shortcut/header_buttons_do_not_take_focus",
+                   test_header_buttons_do_not_take_focus);
    g_test_add_func("/shortcut/shift_jk_pan_slideshow",
                    test_shift_jk_pan_and_slideshow);
 #if GGAZE_HAVE_GEGL

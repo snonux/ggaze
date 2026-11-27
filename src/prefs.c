@@ -336,7 +336,13 @@ _list_refresh(ListSpec *p_spec) {
    for (guint u = 0; u < p_cur->len; u++) {
       const SettingsPair *p_pr  = g_ptr_array_index(p_cur, u);
       AdwActionRow       *p_row = ADW_ACTION_ROW(adw_action_row_new());
-      adw_preferences_row_set_title(ADW_PREFERENCES_ROW(p_row), p_pr->c_name);
+      /* The name is the user's text and the row's labels are Pango markup
+       * (the subtitle below is escaped for the same reason): unescaped,
+       * "Keep & Share <best>" left the row without a title and logged a
+       * parse error. */
+      char *c_title = g_markup_escape_text(p_pr->c_name, -1);
+      adw_preferences_row_set_title(ADW_PREFERENCES_ROW(p_row), c_title);
+      g_free(c_title);
       char *c_sub = _row_subtitle(p_spec, u, p_pr->c_value);
       adw_action_row_set_subtitle(p_row, c_sub);
       g_free(c_sub);
