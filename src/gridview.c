@@ -168,18 +168,52 @@ _set_marked(GtkWidget *p_box, gboolean b_marked) {
    }
 }
 
-/* Apply the "ggaze-removed" appearance to one cell's box: a grey box where
- * the picture was, the caption dimmed (the CSS is the window's). The cell
- * itself (the box's flow-box child, once it has one) goes insensitive with
- * it, so a click cannot put the highlight on a placeholder: its file is
- * gone, and navigator.current is never a removed one. */
+static const char *CELL_HINT_KEY = "ggaze-cell-hint";
+
+/* The notice a removed image's placeholder shows where its picture was,
+ * made the first time the cell needs it (most cells never do) and put
+ * right after the picture, at the picture's size so the cell keeps its
+ * own. */
+static GtkWidget *
+_removed_hint(GtkWidget *p_box) {
+   GtkWidget *p_hint = g_object_get_data(G_OBJECT(p_box), CELL_HINT_KEY);
+   if (p_hint != NULL) {
+      return (p_hint);
+   }
+   GtkWidget *p_pic = gtk_widget_get_first_child(p_box);
+   int        i_w   = -1;
+   int        i_h   = -1;
+   gtk_widget_get_size_request(p_pic, &i_w, &i_h);
+   p_hint = gtk_label_new("Press Ctrl+R\nto refresh");
+   gtk_label_set_justify(GTK_LABEL(p_hint), GTK_JUSTIFY_CENTER);
+   gtk_label_set_wrap(GTK_LABEL(p_hint), TRUE);
+   gtk_label_set_max_width_chars(GTK_LABEL(p_hint), 12);
+   gtk_widget_add_css_class(p_hint, "caption");
+   gtk_widget_set_size_request(p_hint, i_w, i_h);
+   gtk_box_insert_child_after(GTK_BOX(p_box), p_hint, p_pic);
+   g_object_set_data(G_OBJECT(p_box), CELL_HINT_KEY, p_hint);
+   return (p_hint);
+}
+
+/* Apply the "ggaze-removed" appearance to one cell's box: a grey box (the
+ * CSS is the window's) with, in place of the picture, the notice that
+ * Ctrl+R clears it; the caption dimmed. The cell itself (the box's flow-box
+ * child, once it has one) goes insensitive with it, so a click cannot put
+ * the highlight on a placeholder: its file is gone, and navigator.current
+ * is never a removed one. */
 static void
 _set_removed(GtkWidget *p_box, gboolean b_removed) {
+   if (b_removed == gtk_widget_has_css_class(p_box, "ggaze-removed")) {
+      return;
+   }
    if (b_removed) {
       gtk_widget_add_css_class(p_box, "ggaze-removed");
+      gtk_widget_set_visible(_removed_hint(p_box), TRUE);
    } else {
       gtk_widget_remove_css_class(p_box, "ggaze-removed");
+      gtk_widget_set_visible(_removed_hint(p_box), FALSE);
    }
+   gtk_widget_set_visible(gtk_widget_get_first_child(p_box), !b_removed);
    GtkWidget *p_child = gtk_widget_get_parent(p_box);
    if (p_child != NULL) {
       gtk_widget_set_sensitive(p_child, !b_removed);
@@ -1325,6 +1359,10 @@ _resize_cell_step(GgazeGrid *p_grid, GtkWidget *p_child, gpointer p_data) {
          gtk_image_set_pixel_size(GTK_IMAGE(p_pic), p_grid->i_size / 2);
       }
       gtk_widget_set_size_request(p_pic, p_grid->i_size, p_grid->i_size);
+      GtkWidget *p_hint = g_object_get_data(G_OBJECT(p_box), CELL_HINT_KEY);
+      if (p_hint != NULL) { /* a placeholder's notice stands in for it */
+         gtk_widget_set_size_request(p_hint, p_grid->i_size, p_grid->i_size);
+      }
       CellData *p_d = _cell_data(p_pic);
       if (p_d != NULL) {
          p_d->b_done = FALSE;

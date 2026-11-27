@@ -45,7 +45,7 @@ The **KISS** part — things gthumb has that ggaze deliberately drops:
   highlight rests on one (unless files are marked). A folder with
   sub-folders but no images shows these cells, not the "No images" page.
 - **Trash / delete keep the grid in place**: a trashed (`d`) or deleted
-  (`D`) image's cell turns into a grey box and stays exactly where it was —
+  (`D`) image's cell turns into a grey box (it says "Press Ctrl+R to refresh") and stays exactly where it was —
   also across the folder rescans that follow — so no other cell moves while
   culling. `Ctrl+r` refreshes the folder and removes the boxes. The disk
   work runs on a worker thread, in key-press order; the UI never waits for
