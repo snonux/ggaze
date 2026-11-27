@@ -1520,6 +1520,45 @@ _action_fullscreen(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    }
 }
 
+/* Start the slideshow: the continuation of _action_slideshow, run once an
+ * unsaved edit has been dealt with. */
+static gboolean
+_proceed_slideshow_start(gpointer p_data) {
+   GgazeWindow *p_win = GGAZE_WINDOW(p_data);
+   if (p_win->u_slideshow != 0 || !_has_image_to_show(p_win)) {
+      return (G_SOURCE_REMOVE);
+   }
+   if (_get_view(p_win) != GGAZE_VIEW_LARGE) {
+      /* A slideshow is a large-view thing: enter it on the current image
+       * instead of making the grid highlight jump every few seconds. */
+      if (p_win->p_grid != NULL) {
+         ggaze_grid_sync_current(p_win->p_grid);
+      }
+      _set_view(p_win, GGAZE_VIEW_LARGE);
+      _load_current(p_win);
+   }
+   gdouble d_delay = 3.0;
+   if (p_win->p_settings != NULL) {
+      d_delay = settings_get_slideshow_delay(p_win->p_settings);
+   }
+   if (d_delay < 0.1) {
+      d_delay = 0.1;
+   }
+   p_win->u_slideshow =
+      g_timeout_add((guint)(d_delay * 1000.0), _slideshow_tick, p_win);
+   char *c_msg = g_strdup_printf(
+      "Slideshow started (%.0fs) \u2014 Shift+s or Esc to stop", d_delay);
+   _show_status(p_win, c_msg);
+   g_free(c_msg);
+   return (G_SOURCE_REMOVE);
+}
+
+/* `S` / F5 / the header button. Stopping is immediate. STARTING goes
+ * through the save gate: over an unsaved edit it asks Save / Discard /
+ * Cancel like every other way of leaving the image. It used to start at
+ * once, and the first tick threw the edit and its undo history away --
+ * Shift+s is one slip from `s`, "save a copy". (The auto-advance of a
+ * RUNNING slideshow still discards silently: nobody is there to answer.) */
 static void
 _action_slideshow(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    (void)p_a;
@@ -1527,33 +1566,13 @@ _action_slideshow(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    GgazeWindow *p_win = GGAZE_WINDOW(p_data);
    if (p_win->u_slideshow != 0) {
       _slideshow_stop(p_win, "Slideshow stopped");
-   } else {
-      if (!_require_folder(p_win) || !_has_image_to_show(p_win)) {
-         return;
-      }
-      if (_get_view(p_win) != GGAZE_VIEW_LARGE) {
-         /* A slideshow is a large-view thing: enter it on the current image
-          * instead of making the grid highlight jump every few seconds. */
-         if (p_win->p_grid != NULL) {
-            ggaze_grid_sync_current(p_win->p_grid);
-         }
-         _set_view(p_win, GGAZE_VIEW_LARGE);
-         _load_current(p_win);
-      }
-      gdouble d_delay = 3.0;
-      if (p_win->p_settings != NULL) {
-         d_delay = settings_get_slideshow_delay(p_win->p_settings);
-      }
-      if (d_delay < 0.1) {
-         d_delay = 0.1;
-      }
-      p_win->u_slideshow =
-         g_timeout_add((guint)(d_delay * 1000.0), _slideshow_tick, p_win);
-      char *c_msg = g_strdup_printf(
-         "Slideshow started (%.0fs) \u2014 Shift+s or Esc to stop", d_delay);
-      _show_status(p_win, c_msg);
-      g_free(c_msg);
+      return;
    }
+   if (!_require_folder(p_win) || !_has_image_to_show(p_win)) {
+      return;
+   }
+   save_gate_maybe_save_then(p_win->p_save_gate, _proceed_slideshow_start,
+                             p_win, NULL);
 }
 
 static void

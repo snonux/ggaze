@@ -5005,9 +5005,10 @@ test_slideshow_discard_clears_the_history(void) {
    ToolFx fx;
    tool_fx_open(&fx, FALSE);
    fire(fx.p_win, "win.enhance");
-   edit_key_and_wait(fx.p_win, GDK_KEY_1, 0);
-   assert_history_buttons(fx.p_win, TRUE, FALSE);
+   /* The edit is made while the slideshow runs: starting one over an
+    * unsaved edit asks first (go4), the auto-advance does not. */
    fire(fx.p_win, "win.slideshow");
+   edit_key_and_wait(fx.p_win, GDK_KEY_1, 0);
    ggtest_drain_main(600);          /* at least one tick */
    fire(fx.p_win, "win.slideshow"); /* stop it */
    g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win));
@@ -5675,6 +5676,36 @@ test_gate_discard_ends_the_straighten_tool(void) {
    tool_fx_close(&fx);
 }
 
+/* go4: STARTING a slideshow over an unsaved edit asks, like every other
+ * way of leaving the image -- the key is Shift+s, one slip from `s` (save a
+ * copy), and three seconds later the edit and its undo history were gone
+ * without a question. (The auto-advance of a RUNNING slideshow still
+ * discards silently: nobody is there to answer.) */
+static void
+test_slideshow_start_asks_about_an_unsaved_edit(void) {
+   ToolFx fx;
+   tool_fx_open(&fx, FALSE);
+   fire(fx.p_win, "win.enhance");
+   edit_key_and_wait(fx.p_win, GDK_KEY_1, 0);
+   g_assert_true(ggaze_window_enhance_is_dirty(fx.p_win));
+
+   fire(fx.p_win, "win.slideshow");
+   GGTEST_ASSERT_DIALOG_UP(GTK_WINDOW(fx.p_win), "Discard");
+   g_assert_true(ggtest_click_dialog_button(GTK_WINDOW(fx.p_win), "Cancel"));
+   ggtest_drain_main(200);
+   g_assert_true(ggaze_window_enhance_is_dirty(fx.p_win)); /* kept */
+   g_assert_null(g_strstr_len(status_text(fx.p_win), -1, "Slideshow started"));
+
+   fire(fx.p_win, "win.slideshow");
+   GGTEST_ASSERT_DIALOG_UP(GTK_WINDOW(fx.p_win), "Discard");
+   g_assert_true(ggtest_click_dialog_button(GTK_WINDOW(fx.p_win), "Discard"));
+   ggtest_drain_main(200);
+   g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win));
+   g_assert_true(g_str_has_prefix(status_text(fx.p_win), "Slideshow started"));
+   fire(fx.p_win, "win.slideshow"); /* stop it */
+   tool_fx_close(&fx);
+}
+
 /* The slideshow timer discards a dirty preview without asking; with a tool
  * up that goes through the same hook, so the tool is gone after the first
  * tick. A one-file folder again: the tick's navigator_next is a no-op and
@@ -5685,6 +5716,11 @@ test_slideshow_discard_ends_the_tool(void) {
    settings_set_slideshow_delay(p_s, 0.2);
    ToolFx fx;
    tool_fx_open(&fx, FALSE);
+   /* Started first: over an unsaved edit the start itself would ask
+    * (go4). The delay leaves room for the edits below before a tick. */
+   settings_set_slideshow_delay(p_s, 3.0);
+   fire(fx.p_win, "win.slideshow");
+   g_assert_true(g_str_has_prefix(status_text(fx.p_win), "Slideshow started"));
    fire(fx.p_win, "win.crop");
    for (guint u = 0; u < 10; u++) {
       crop_shrink_right(fx.p_win);
@@ -5692,10 +5728,9 @@ test_slideshow_discard_ends_the_tool(void) {
    tool_key_and_wait(fx.p_win, GDK_KEY_Return);
    fire(fx.p_win, "win.straighten");
    tool_key_and_wait(fx.p_win, GDK_KEY_l);
-   fire(fx.p_win, "win.slideshow");
-   g_assert_true(g_str_has_prefix(status_text(fx.p_win), "Slideshow started"));
    g_assert_cmpint(ggaze_window_get_tool(fx.p_win), ==, GGAZE_TOOL_STRAIGHTEN);
-   ggtest_drain_main(600); /* at least one tick */
+   ggtest_drain_main(3000); /* the first tick comes within the delay */
+   ggtest_drain_main(600);  /* at least one tick */
    g_assert_cmpint(ggaze_window_get_tool(fx.p_win), ==, GGAZE_TOOL_NONE);
    g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win));
    g_assert_true(viewer_texture(fx.p_win) == fx.p_orig);
@@ -6444,6 +6479,8 @@ add_edit_undo_tests(void) {
                    test_discard_clears_the_history);
    g_test_add_func("/enhance_flow/slideshow_discard_clears_the_history",
                    test_slideshow_discard_clears_the_history);
+   g_test_add_func("/enhance_flow/slideshow_start_asks_about_an_unsaved_edit",
+                   test_slideshow_start_asks_about_an_unsaved_edit);
    g_test_add_func("/enhance_flow/u_outside_the_panel_undoes_a_trash",
                    test_u_outside_the_panel_undoes_a_trash);
 }

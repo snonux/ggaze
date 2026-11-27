@@ -227,8 +227,9 @@ decodes the whole file through GEGL for its source — once per image.
   logout, `^C`), where no dispose runs at all and the prompt's contexts go
   down with the process. Toggling every preset back off, or `x`
   (panel open), discards directly
-  (no prompt). Slideshow auto-advance discards a dirty preview silently
-  instead of blocking on an unanswerable prompt.
+  (no prompt). Starting a slideshow over an unsaved edit prompts like any
+  other way of leaving the image; its auto-advance discards a dirty preview
+  silently instead of blocking on an unanswerable prompt.
 - Export format: defaults to the original extension (JPEG quality 95).
 - **A save while an export is still running gets its own file (0o4).** The
   export's file appears only when it is complete, so its name is *reserved*

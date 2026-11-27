@@ -778,7 +778,8 @@ image's histogram.
   an unwritable destination can never cost the enhancement. `s` clears
   dirty by putting the work on disk (see above); toggling every preset back
   off, or `x` / *Revert* with the panel open, discards it directly
-  (explicit, no prompt). `Esc` and `0` never do. Slideshow auto-advance is the one exception: it discards a dirty
+  (explicit, no prompt). `Esc` and `0` never do. Starting a slideshow over an unsaved edit asks like any
+  other way of leaving the image; its auto-advance is the one exception: it discards a dirty
   preview silently rather than blocking on a prompt no one is there to
   answer.
 - **One prompt at a time, and it decides for the image it named.** Only one
