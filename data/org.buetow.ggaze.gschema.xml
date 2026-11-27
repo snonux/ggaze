@@ -56,12 +56,14 @@
       </key>
 
       <key name="slideshow-delay" type="d">
+         <range min="0.1" max="3600.0"/>
          <default>3.0</default>
          <summary>Slideshow delay</summary>
          <description>Seconds between slides in slideshow mode.</description>
       </key>
 
       <key name="thumbnail-size" type="i">
+         <range min="64" max="512"/>
          <default>128</default>
          <summary>Grid thumbnail size</summary>
          <description>Pixel size of grid thumbnails (resizable via +/-).</description>

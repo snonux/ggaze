@@ -378,7 +378,9 @@ static void
 _save_prompt_show(SaveGate *p_gate, const _Request *p_req) {
    GtkAlertDialog *p_dlg =
       gtk_alert_dialog_new("Save the edited copy before leaving this image?");
-   static const char *const c_btns[] = {"Cancel", "Discard", "Save", NULL};
+   /* Mnemonics: Alt+C / Alt+D / Alt+S answer without the pointer or a
+    * walk with Tab (GtkAlertDialog's labels take the "_" marker). */
+   static const char *const c_btns[] = {"_Cancel", "_Discard", "_Save", NULL};
    gtk_alert_dialog_set_buttons(p_dlg, c_btns);
    gtk_alert_dialog_set_default_button(p_dlg, 2);
    /* No gtk_alert_dialog_set_cancel_button() on purpose (8w0), unlike

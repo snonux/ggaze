@@ -609,6 +609,38 @@ test_animation_plays_and_keeps_first_frame_texture(void) {
    fx_close(&fx);
 }
 
+/* vo4: with the desktop's animations switched off ("Reduced motion";
+ * gtk-enable-animations FALSE) an animated image stays on its first frame
+ * -- it used to play regardless. The setting is followed live: switched
+ * on it plays, switched off again it goes back to the first frame. */
+static void
+test_animation_follows_the_reduced_motion_setting(void) {
+   GtkSettings *p_set = gtk_settings_get_default();
+   gboolean     b_was = TRUE;
+   g_object_get(p_set, "gtk-enable-animations", &b_was, NULL);
+   g_object_set(p_set, "gtk-enable-animations", FALSE, NULL);
+
+   ViewerFx fx;
+   fx_open_fixture(&fx, "anim.gif", ANIM_W, ANIM_H);
+   GdkTexture *p_tex = ggaze_viewer_get_texture(fx.p_viewer);
+   g_assert_nonnull(animation_lookup(p_tex));
+   g_assert_false(ggaze_viewer_is_animating(fx.p_viewer));
+   g_assert_false(wait_frame_change(fx.p_viewer, p_tex) &&
+                  ggaze_viewer_get_frame(fx.p_viewer) != p_tex);
+   g_assert_true(ggaze_viewer_get_frame(fx.p_viewer) == p_tex);
+
+   g_object_set(p_set, "gtk-enable-animations", TRUE, NULL);
+   g_assert_true(ggaze_viewer_is_animating(fx.p_viewer));
+   g_assert_true(wait_past_first_frame(fx.p_viewer));
+
+   g_object_set(p_set, "gtk-enable-animations", FALSE, NULL);
+   g_assert_false(ggaze_viewer_is_animating(fx.p_viewer));
+   g_assert_true(ggaze_viewer_get_frame(fx.p_viewer) == p_tex);
+
+   g_object_set(p_set, "gtk-enable-animations", b_was, NULL);
+   fx_close(&fx);
+}
+
 /* Zoom and pan act on the canvas (the first frame's size) and never stop
  * the playback; the overlay hook sees the canvas geometry too. */
 static void
@@ -952,6 +984,8 @@ static void
 _add_animation_tests(void) {
    g_test_add_func("/viewer/animation_plays_and_keeps_first_frame_texture",
                    test_animation_plays_and_keeps_first_frame_texture);
+   g_test_add_func("/viewer/animation_follows_the_reduced_motion_setting",
+                   test_animation_follows_the_reduced_motion_setting);
    g_test_add_func("/viewer/animation_survives_zoom_pan_and_overlay",
                    test_animation_survives_zoom_pan_and_overlay);
    g_test_add_func("/viewer/still_image_does_not_animate",

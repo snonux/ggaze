@@ -1510,7 +1510,9 @@ _set_grid_removed_hint(GgazeWindow *p_win) {
  * the value we already applied does not bounce. */
 static void
 _set_grid_size(GgazeWindow *p_win, int i_size) {
-   int i_sz           = CLAMP(i_size, 64, 512);
+   int i_sz =
+      CLAMP(i_size, SETTINGS_THUMBNAIL_SIZE_MIN, SETTINGS_THUMBNAIL_SIZE_MAX);
+
    p_win->i_grid_size = i_sz;
    if (p_win->p_grid != NULL) {
       ggaze_grid_set_thumbnail_size(p_win->p_grid, i_sz);
@@ -1595,12 +1597,13 @@ _proceed_slideshow_start(gpointer p_data) {
       _set_view(p_win, GGAZE_VIEW_LARGE);
       _load_current(p_win);
    }
+   /* Within SETTINGS_SLIDESHOW_DELAY_MIN..MAX by the schema's <range>
+    * (an hour at most), so the millisecond count below fits a guint. Only
+    * the low end used to be checked, here, and a huge stored delay
+    * overflowed the cast. */
    gdouble d_delay = 3.0;
    if (p_win->p_settings != NULL) {
       d_delay = settings_get_slideshow_delay(p_win->p_settings);
-   }
-   if (d_delay < 0.1) {
-      d_delay = 0.1;
    }
    p_win->u_slideshow =
       g_timeout_add((guint)(d_delay * 1000.0), _slideshow_tick, p_win);
@@ -3727,7 +3730,7 @@ _action_empty_trash(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
       u_n == 1 ? "" : "s");
    gtk_alert_dialog_set_detail(p_dlg, "This cannot be undone.");
    gtk_alert_dialog_set_buttons(
-      p_dlg, (const char *[]){"Cancel", "Empty Trash", NULL});
+      p_dlg, (const char *[]){"_Cancel", "_Empty Trash", NULL});
    gtk_alert_dialog_set_cancel_button(p_dlg, 0);
    _EmptyTrashCtx *p_ctx = g_new0(_EmptyTrashCtx, 1);
    p_ctx->p_win          = g_object_ref(p_win);
@@ -4096,10 +4099,14 @@ static const char _GGAZE_CSS[] =
    "  border: 2px solid transparent;\n"
    "  border-radius: 4px;\n"
    "}\n"
+   "/* @accent_bg_color / @accent_fg_color: libadwaita's named colours\n"
+   " * (1.0 on), so the marks, the drop frame and an enabled preset follow\n"
+   " * the user's accent colour and high-contrast mode instead of one\n"
+   " * hard-coded GNOME blue. */\n"
    ".ggaze-marked {\n"
-   "  border: 2px solid #3584e4;\n"
+   "  border: 2px solid @accent_bg_color;\n"
    "  border-radius: 4px;\n"
-   "  background-color: rgba(53, 132, 228, 0.15);\n"
+   "  background-color: alpha(@accent_bg_color, 0.15);\n"
    "}\n"
    "/* status line / EXIF card over the picture. */\n"
    ".ggaze-info {\n"
@@ -4110,7 +4117,7 @@ static const char _GGAZE_CSS[] =
    "}\n"
    "/* file list hovering over the window (drop target). */\n"
    ".ggaze-drop {\n"
-   "  box-shadow: inset 0 0 0 3px #3584e4;\n"
+   "  box-shadow: inset 0 0 0 3px @accent_bg_color;\n"
    "}\n"
    "/* edit panel preset row: compact; an enabled one is\n"
    " * highlighted AND checked (enhance-ui.c). */\n"
@@ -4119,8 +4126,8 @@ static const char _GGAZE_CSS[] =
    "  font-weight: normal;\n"
    "}\n"
    ".ggaze-enhance-on {\n"
-   "  background-color: #3584e4;\n"
-   "  color: #ffffff;\n"
+   "  background-color: @accent_bg_color;\n"
+   "  color: @accent_fg_color;\n"
    "  font-weight: bold;\n"
    "}\n"
    ".ggaze-enhance-check {\n"

@@ -104,6 +104,9 @@ detail view and move from either.
   presenting) pause it — frames are only produced while the picture is on
   screen. The first frame appears once every frame is decoded (a large
   animation takes longer to open than a still of the same size).
+- With the desktop's animations switched off (GNOME "Reduced motion",
+  `gtk-enable-animations`) an animated image stays on its **first frame**;
+  the setting is followed live.
 - Zoom, pan, fit and `0` work as on a still; the whole animation is one
   picture of the canvas size.
 - The **grid thumbnail is the first frame**, and so is everything that

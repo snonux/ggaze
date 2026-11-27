@@ -539,13 +539,17 @@ find_entry_dialog(void) {
    return (NULL);
 }
 
-/* The entry dialog's form: its name and value entries and the hint line
- * under them (prefs.c _edit_form: a box of exactly those three). */
+/* The entry dialog's form: its name and value entries, each under a
+ * visible label of its own, and the hint line below (prefs.c _edit_form: a
+ * box of exactly those five). The labels are vo4: a placeholder is gone
+ * the moment the entry holds text -- always, when editing an entry -- and
+ * a screen reader had nothing to announce the field by. */
 typedef struct {
    AdwAlertDialog *p_dlg;
    GtkEditable    *p_name;
    GtkEditable    *p_value;
    GtkLabel       *p_hint;
+   GtkLabel       *p_value_label; /* what the value is: "GEGL graph", ... */
 } EntryForm;
 
 static void
@@ -554,13 +558,23 @@ entry_form_find(EntryForm *p_form) {
    g_assert_nonnull(p_form->p_dlg);
    GtkWidget *p_name = find_of_type(GTK_WIDGET(p_form->p_dlg), GTK_TYPE_ENTRY);
    g_assert_nonnull(p_name);
-   GtkWidget *p_value = gtk_widget_get_next_sibling(p_name);
+   GtkWidget *p_name_label  = gtk_widget_get_prev_sibling(p_name);
+   GtkWidget *p_value_label = gtk_widget_get_next_sibling(p_name);
+   g_assert_true(GTK_IS_LABEL(p_name_label));
+   g_assert_true(GTK_IS_LABEL(p_value_label));
+   g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(p_name_label)), ==, "Name");
+   g_assert_true(gtk_label_get_mnemonic_widget(GTK_LABEL(p_name_label)) ==
+                 p_name);
+   GtkWidget *p_value = gtk_widget_get_next_sibling(p_value_label);
    GtkWidget *p_hint  = gtk_widget_get_next_sibling(p_value);
    g_assert_true(GTK_IS_ENTRY(p_value));
    g_assert_true(GTK_IS_LABEL(p_hint));
-   p_form->p_name  = GTK_EDITABLE(p_name);
-   p_form->p_value = GTK_EDITABLE(p_value);
-   p_form->p_hint  = GTK_LABEL(p_hint);
+   g_assert_true(gtk_label_get_mnemonic_widget(GTK_LABEL(p_value_label)) ==
+                 p_value);
+   p_form->p_name        = GTK_EDITABLE(p_name);
+   p_form->p_value       = GTK_EDITABLE(p_value);
+   p_form->p_hint        = GTK_LABEL(p_hint);
+   p_form->p_value_label = GTK_LABEL(p_value_label);
 }
 
 /* Type c_graph as the preset's graph: the hint line must hold c_says and
@@ -599,6 +613,7 @@ test_prefs_preset_graph_is_checked(void) {
    drain_main(200);
    EntryForm t_form;
    entry_form_find(&t_form);
+   g_assert_cmpstr(gtk_label_get_text(t_form.p_value_label), ==, "GEGL graph");
    gtk_editable_set_text(t_form.p_name, "Mine");
    assert_graph_hint(&t_form, "gegl:saturation scale=1.3", NULL);
    assert_graph_hint(&t_form, "gegl:saturaton scale=1.3",

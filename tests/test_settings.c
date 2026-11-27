@@ -6,6 +6,7 @@
 #include "settings.h"
 
 #include <glib.h>
+#include <math.h>
 
 static Settings *
 new_settings(void) {
@@ -26,6 +27,23 @@ new_settings(void) {
    g_settings_reset(settings_get_gsettings(p_s), "scripts");
    g_settings_reset(settings_get_gsettings(p_s), "enhance-presets");
    return p_s;
+}
+
+/* TRUE iff the schema's range for c_key admits p_value (floating; sunk
+ * here). Asked of the schema itself: g_settings_set_*() with a value
+ * outside the range warns, which the test harness treats as fatal. */
+static gboolean
+schema_accepts(Settings *p_s, const char *c_key, GVariant *p_value) {
+   GSettingsSchema *p_schema = NULL;
+   g_object_get(settings_get_gsettings(p_s), "settings-schema", &p_schema,
+                NULL);
+   GSettingsSchemaKey *p_key = g_settings_schema_get_key(p_schema, c_key);
+   g_variant_ref_sink(p_value);
+   gboolean b_ok = g_settings_schema_key_range_check(p_key, p_value);
+   g_variant_unref(p_value);
+   g_settings_schema_key_unref(p_key);
+   g_settings_schema_unref(p_schema);
+   return (b_ok);
 }
 
 static void
@@ -62,6 +80,35 @@ test_scalars_roundtrip(void) {
    g_assert_cmpfloat(settings_get_slideshow_delay(p_s), ==, 0.25);
    settings_set_thumbnail_size(p_s, 256);
    g_assert_cmpint(settings_get_thumbnail_size(p_s), ==, 256);
+   /* vo4: both are bounded, at the setter and in the schema (a <range>).
+    * A delay of 1e12 s used to be stored as it came and overflowed the
+    * slideshow timer's millisecond count; a thumbnail size of 5 or
+    * 100000 px reached the grid. */
+   settings_set_slideshow_delay(p_s, 1e12);
+   g_assert_cmpfloat(settings_get_slideshow_delay(p_s), ==,
+                     SETTINGS_SLIDESHOW_DELAY_MAX);
+   settings_set_slideshow_delay(p_s, 0.0);
+   g_assert_cmpfloat(settings_get_slideshow_delay(p_s), ==,
+                     SETTINGS_SLIDESHOW_DELAY_MIN);
+   settings_set_slideshow_delay(p_s, (gdouble)NAN);
+   g_assert_cmpfloat(settings_get_slideshow_delay(p_s), ==,
+                     SETTINGS_SLIDESHOW_DELAY_MIN);
+   settings_set_thumbnail_size(p_s, 100000);
+   g_assert_cmpint(settings_get_thumbnail_size(p_s), ==,
+                   SETTINGS_THUMBNAIL_SIZE_MAX);
+   settings_set_thumbnail_size(p_s, 5);
+   g_assert_cmpint(settings_get_thumbnail_size(p_s), ==,
+                   SETTINGS_THUMBNAIL_SIZE_MIN);
+   /* The schema refuses what the wrapper would have clamped: another
+    * writer (dconf, gsettings set) cannot store it either. */
+   g_assert_false(
+      schema_accepts(p_s, "slideshow-delay", g_variant_new_double(1e12)));
+   g_assert_true(
+      schema_accepts(p_s, "slideshow-delay", g_variant_new_double(2.5)));
+   g_assert_false(
+      schema_accepts(p_s, "thumbnail-size", g_variant_new_int32(5)));
+   g_assert_true(
+      schema_accepts(p_s, "thumbnail-size", g_variant_new_int32(256)));
 
    settings_delete(p_s);
 }

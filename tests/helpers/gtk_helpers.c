@@ -74,11 +74,36 @@ ggtest_drain_main(guint u_ms) {
    }
 }
 
+/* TRUE iff the button label c_have reads c_want once its mnemonic marker
+ * is taken out ("_Discard" reads "Discard"; "__" is a literal underscore).
+ * The dialogs' buttons carry mnemonics (vo4); the tests name a button by
+ * what the user reads on it. */
+static gboolean
+_label_reads(const char *c_have, const char *c_want) {
+   if (c_have == NULL) {
+      return (FALSE);
+   }
+   while (*c_have != '\0') {
+      if (c_have[0] == '_') {
+         c_have++; /* the marker itself; what follows is the character */
+         if (*c_have == '\0') {
+            break;
+         }
+      }
+      if (*c_have != *c_want) {
+         return (FALSE);
+      }
+      c_have++;
+      c_want++;
+   }
+   return (*c_want == '\0');
+}
+
 GtkWidget *
 ggtest_find_button(GtkWidget *p_root, const char *c_label) {
    if (GTK_IS_BUTTON(p_root)) {
       const char *c_have = gtk_button_get_label(GTK_BUTTON(p_root));
-      if (c_have != NULL && g_strcmp0(c_have, c_label) == 0) {
+      if (_label_reads(c_have, c_label)) {
          return (p_root);
       }
    }

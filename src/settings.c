@@ -176,6 +176,14 @@ settings_get_slideshow_delay(Settings *p_s) {
 void
 settings_set_slideshow_delay(Settings *p_s, gdouble d_sec) {
    g_return_if_fail(p_s != NULL);
+   /* Written so that a NaN fails the first test and lands on the minimum
+    * (CLAMP would pass it through). Out of range, the schema's <range>
+    * would refuse the write and keep the old value without a word. */
+   if (!(d_sec >= SETTINGS_SLIDESHOW_DELAY_MIN)) {
+      d_sec = SETTINGS_SLIDESHOW_DELAY_MIN;
+   } else if (d_sec > SETTINGS_SLIDESHOW_DELAY_MAX) {
+      d_sec = SETTINGS_SLIDESHOW_DELAY_MAX;
+   }
    g_settings_set_double(p_s->p_gs, "slideshow-delay", d_sec);
 }
 
@@ -188,7 +196,9 @@ settings_get_thumbnail_size(Settings *p_s) {
 void
 settings_set_thumbnail_size(Settings *p_s, gint i_px) {
    g_return_if_fail(p_s != NULL);
-   g_settings_set_int(p_s->p_gs, "thumbnail-size", i_px);
+   g_settings_set_int(
+      p_s->p_gs, "thumbnail-size",
+      CLAMP(i_px, SETTINGS_THUMBNAIL_SIZE_MIN, SETTINGS_THUMBNAIL_SIZE_MAX));
 }
 
 /* The size the window had when it was last closed and whether it was

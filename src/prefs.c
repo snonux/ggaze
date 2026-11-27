@@ -180,7 +180,9 @@ typedef struct {
    GPtrArray  *p_rows;  /* added row widgets (borrowed; owned by the group) */
    const char *c_title;
    const char *c_description; /* what the list is for, under the title */
-   const char *c_placeholder; /* value entry placeholder (per list) */
+   const char *c_value_label; /* what the value is: the label over its
+                               * entry ("Command", "Folder") */
+   const char *c_placeholder; /* value entry placeholder: an example */
    gboolean    b_require_path;
    /* An extra check of the value beyond settings_pair_valid (NULL: none):
     * FALSE with *c_why_out (freed by the caller) saying what is wrong. The
@@ -484,20 +486,40 @@ _edit_confirm_cb(GObject *p_src, GAsyncResult *p_res, gpointer p_data) {
    g_free(p_ctx);
 }
 
-/* The entry form: name + value entries with the list's own placeholder and
- * a hint line. Returns the box; the entries are handed back via p_ctx. */
+/* Append an entry to p_box under a visible label of its own (c_label, with
+ * a mnemonic). The placeholder is only an example: it is gone as soon as
+ * the entry holds text -- always, when an entry is edited -- and it names
+ * nothing to a screen reader, so the label is what says which field this
+ * is. Returns the entry. */
+static GtkWidget *
+_labelled_entry(GtkWidget *p_box, const char *c_label,
+                const char *c_placeholder) {
+   GtkWidget *p_label = gtk_label_new_with_mnemonic(c_label);
+   GtkWidget *p_entry = gtk_entry_new();
+   gtk_widget_set_halign(p_label, GTK_ALIGN_START);
+   gtk_label_set_mnemonic_widget(GTK_LABEL(p_label), p_entry);
+   gtk_accessible_update_relation(GTK_ACCESSIBLE(p_entry),
+                                  GTK_ACCESSIBLE_RELATION_LABELLED_BY, p_label,
+                                  NULL, -1);
+   gtk_entry_set_placeholder_text(GTK_ENTRY(p_entry), c_placeholder);
+   gtk_box_append(GTK_BOX(p_box), p_label);
+   gtk_box_append(GTK_BOX(p_box), p_entry);
+   return (p_entry);
+}
+
+/* The entry form: a labelled name entry, a labelled value entry (the
+ * list's own label and example) and a hint line. Returns the box; the
+ * entries are handed back via p_ctx. */
 static GtkWidget *
 _edit_form(ListSpec *p_spec, EditCtx *p_ctx, const SettingsPair *p_initial) {
-   GtkWidget *p_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+   GtkWidget *p_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
    gtk_widget_set_margin_start(p_box, 12);
    gtk_widget_set_margin_end(p_box, 12);
    gtk_widget_set_margin_top(p_box, 12);
    gtk_widget_set_margin_bottom(p_box, 12);
-   GtkWidget *p_name = gtk_entry_new();
-   gtk_entry_set_placeholder_text(GTK_ENTRY(p_name),
-                                  "Name (shown in the list)");
-   GtkWidget *p_value = gtk_entry_new();
-   gtk_entry_set_placeholder_text(GTK_ENTRY(p_value), p_spec->c_placeholder);
+   GtkWidget *p_name = _labelled_entry(p_box, "_Name", "As shown in the list");
+   GtkWidget *p_value =
+      _labelled_entry(p_box, p_spec->c_value_label, p_spec->c_placeholder);
    if (p_initial != NULL) {
       gtk_editable_set_text(GTK_EDITABLE(p_name), p_initial->c_name);
       gtk_editable_set_text(GTK_EDITABLE(p_value), p_initial->c_value);
@@ -506,8 +528,6 @@ _edit_form(ListSpec *p_spec, EditCtx *p_ctx, const SettingsPair *p_initial) {
    gtk_widget_add_css_class(p_hint, "dim-label");
    gtk_label_set_wrap(GTK_LABEL(p_hint), TRUE);
    gtk_widget_set_halign(p_hint, GTK_ALIGN_START);
-   gtk_box_append(GTK_BOX(p_box), p_name);
-   gtk_box_append(GTK_BOX(p_box), p_value);
    gtk_box_append(GTK_BOX(p_box), p_hint);
    p_ctx->p_name  = GTK_EDITABLE(p_name);
    p_ctx->p_value = GTK_EDITABLE(p_value);
@@ -595,12 +615,17 @@ _build_general_page(GSettings *p_gs) {
                              _make_combo_row("Background", "background", p_gs));
    adw_preferences_group_add(
       p_grp, _make_combo_row("Scroll behavior", "scroll-behavior", p_gs));
-   adw_preferences_group_add(p_grp, _make_spin_row("Slideshow delay (s)", 0.1,
-                                                   60.0, 0.5, "slideshow-delay",
-                                                   p_gs, FALSE));
-   adw_preferences_group_add(p_grp,
-                             _make_spin_row("Thumbnail size (px)", 64, 512, 32,
-                                            "thumbnail-size", p_gs, TRUE));
+   /* The limits are the settings' own (settings.h, the schema's <range>):
+    * a row with a narrower range would rewrite a value stored outside it
+    * the moment the dialog opened. */
+   adw_preferences_group_add(
+      p_grp, _make_spin_row("Slideshow delay (s)", SETTINGS_SLIDESHOW_DELAY_MIN,
+                            SETTINGS_SLIDESHOW_DELAY_MAX, 0.5,
+                            "slideshow-delay", p_gs, FALSE));
+   adw_preferences_group_add(
+      p_grp, _make_spin_row("Thumbnail size (px)", SETTINGS_THUMBNAIL_SIZE_MIN,
+                            SETTINGS_THUMBNAIL_SIZE_MAX, 32, "thumbnail-size",
+                            p_gs, TRUE));
    adw_preferences_group_add(
       p_grp, _make_switch_row("Hide trashed items", "hide-trashed", p_gs));
    adw_preferences_group_add(
@@ -632,6 +657,7 @@ _preset_list_spec(Settings *p_s) {
                                        "{s:DEFAULT:MIN..MAX:STEP} in its "
                                        "place (h/l or its slider tune "
                                        "it)",
+                      .c_value_label = "_GEGL graph",
                       .c_placeholder = "e.g. gegl:saturation "
                                        "scale={s:1.3:0..2:0.1} "
                                        "gegl:unsharp-mask std-dev=1.5",
@@ -651,8 +677,8 @@ _init_lists(PrefsLists *p_l, Settings *p_s) {
       (ListSpec){.p_s            = p_s,
                  .c_title        = "Move destinations",
                  .c_description  = "Folders the m key offers",
-                 .c_placeholder  = "Absolute folder path "
-                                   "(e.g. /home/me/Photos/keep)",
+                 .c_value_label  = "_Folder",
+                 .c_placeholder  = "Absolute path, e.g. /home/me/Photos/keep",
                  .b_require_path = TRUE,
                  .get            = settings_get_destinations,
                  .set            = settings_set_destinations};
@@ -661,7 +687,8 @@ _init_lists(PrefsLists *p_l, Settings *p_s) {
                  .c_title       = "External programs",
                  .c_description = "Programs the e key offers; "
                                   "%f is the image path",
-                 .c_placeholder = "Command (e.g. gimp %f)",
+                 .c_value_label = "_Command",
+                 .c_placeholder = "e.g. gimp %f",
                  .get           = settings_get_editors,
                  .set           = settings_set_editors};
    p_l->t_specs[p_l->u_n++] =
@@ -671,8 +698,8 @@ _init_lists(PrefsLists *p_l, Settings *p_s) {
                                   "/bin/sh; %f is the image, "
                                   "%d its folder (each one argument, "
                                   "quoted or not)",
-                 .c_placeholder = "Shell command (e.g. "
-                                  "exiftool -P %f > %d/meta.txt)",
+                 .c_value_label = "_Shell command",
+                 .c_placeholder = "e.g. exiftool -P %f > %d/meta.txt",
                  .get           = settings_get_scripts,
                  .set           = settings_set_scripts};
 #if GGAZE_HAVE_GEGL

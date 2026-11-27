@@ -77,7 +77,9 @@ GdkTexture *ggaze_viewer_get_frame(GgazeViewer *p_viewer);
 
 /* TRUE while a next frame is scheduled (a tick callback on the frame
  * clock, or the timeout that puts it back before the next frame): an
- * animation is attached, the widget is mapped, no hold is on and the
+ * animation is attached, the widget is mapped, no hold is on, the desktop
+ * allows animations (gtk-enable-animations: with "Reduced motion" an
+ * animated image stays on its first frame) and the
  * animation has not ended -- on a frame that holds for ever, or on its
  * last frame once the file's plays are done. */
 gboolean ggaze_viewer_is_animating(GgazeViewer *p_viewer);

@@ -51,7 +51,15 @@ void            settings_set_wrap(Settings *p_s, gboolean b_wrap);
 GgazeBackground settings_get_background(Settings *p_s);
 void            settings_set_background(Settings *p_s, GgazeBackground e_bg);
 GgazeScrollBehavior settings_get_scroll_behavior(Settings *p_s);
-void    settings_set_scroll_behavior(Settings *p_s, GgazeScrollBehavior e_sb);
+void settings_set_scroll_behavior(Settings *p_s, GgazeScrollBehavior e_sb);
+/* The slideshow delay (seconds) and the grid's thumbnail size (px) are
+ * bounded: the setters clamp to these limits (a NaN delay becomes the
+ * minimum) and the schema carries the same <range>, so no other writer
+ * can store a value outside them and a read needs no second clamp. */
+#define SETTINGS_SLIDESHOW_DELAY_MIN 0.1
+#define SETTINGS_SLIDESHOW_DELAY_MAX 3600.0
+#define SETTINGS_THUMBNAIL_SIZE_MIN 64
+#define SETTINGS_THUMBNAIL_SIZE_MAX 512
 gdouble settings_get_slideshow_delay(Settings *p_s);
 void    settings_set_slideshow_delay(Settings *p_s, gdouble d_sec);
 gint    settings_get_thumbnail_size(Settings *p_s);

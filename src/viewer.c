@@ -250,13 +250,27 @@ _anim_tick_cb(GtkWidget *p_widget, GdkFrameClock *p_clock, gpointer p_data) {
    return (G_SOURCE_REMOVE);
 }
 
+/* FALSE when the desktop asks for no animations ("Reduced motion" in
+ * GNOME's accessibility settings; gtk-enable-animations): an animated
+ * image then stays on its first frame, like every GTK transition stays
+ * still. It used to play regardless. */
+static gboolean
+_animations_enabled(GgazeViewer *p_v) {
+   gboolean b_on = TRUE;
+   g_object_get(gtk_widget_get_settings(GTK_WIDGET(p_v)),
+                "gtk-enable-animations", &b_on, NULL);
+   return (b_on);
+}
+
 /* Start from the first frame if there is an animation to play, nothing
- * plays yet, no tool holds the first frame and the widget can be seen.
- * An animation whose first frame already holds for ever never starts. */
+ * plays yet, no tool holds the first frame, the widget can be seen and
+ * the desktop allows motion. An animation whose first frame already holds
+ * for ever never starts. */
 static void
 _anim_start(GgazeViewer *p_v) {
    if (p_v->p_anim == NULL || p_v->u_tick_id != 0 || p_v->u_wake_id != 0 ||
-       p_v->b_hold || !gtk_widget_get_mapped(GTK_WIDGET(p_v))) {
+       p_v->b_hold || !gtk_widget_get_mapped(GTK_WIDGET(p_v)) ||
+       !_animations_enabled(p_v)) {
       return;
    }
    animation_playback_reset(&p_v->st_play);
@@ -552,16 +566,41 @@ ggaze_viewer_snapshot(GtkWidget *p_widget, GtkSnapshot *p_snap) {
    }
 }
 
+/* The reduced-motion setting changed while the viewer is on screen:
+ * switched off, a playing animation goes back to its first frame and
+ * stays there; switched on, it starts (_anim_start checks the rest). */
+static void
+_animations_setting_cb(GtkSettings *p_settings, GParamSpec *p_spec,
+                       gpointer p_data) {
+   (void)p_settings;
+   (void)p_spec;
+   GgazeViewer *p_v = GGAZE_VIEWER(p_data);
+   if (_animations_enabled(p_v)) {
+      _anim_start(p_v);
+      return;
+   }
+   _anim_stop(p_v);
+   animation_playback_reset(&p_v->st_play);
+   gtk_widget_queue_draw(GTK_WIDGET(p_v));
+}
+
 /* Frames are only produced while the widget can be seen: the stack page
- * behind the grid, or a window not yet presented, plays nothing. */
+ * behind the grid, or a window not yet presented, plays nothing. The
+ * reduced-motion setting is watched for the same span (the settings
+ * object is the display's, known once the widget is on one). */
 static void
 ggaze_viewer_map(GtkWidget *p_widget) {
    GTK_WIDGET_CLASS(ggaze_viewer_parent_class)->map(p_widget);
+   g_signal_connect_object(
+      gtk_widget_get_settings(p_widget), "notify::gtk-enable-animations",
+      G_CALLBACK(_animations_setting_cb), p_widget, G_CONNECT_DEFAULT);
    _anim_start(GGAZE_VIEWER(p_widget));
 }
 
 static void
 ggaze_viewer_unmap(GtkWidget *p_widget) {
+   g_signal_handlers_disconnect_by_func(gtk_widget_get_settings(p_widget),
+                                        _animations_setting_cb, p_widget);
    _anim_stop(GGAZE_VIEWER(p_widget));
    /* An unmapped widget gets no more touches; a drag or pinch it was in
     * must not wake up as a pan, a tap or a zoom on the next map
