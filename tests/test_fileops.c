@@ -304,6 +304,36 @@ test_rescan_before_apply_keeps_placeholder(void) {
    fx_teardown(&fx);
 }
 
+/* A job that FAILS on a file which vanished by other hands, with a re-read
+ * while it was pending: the navigator keeps the cell as a placeholder (it
+ * cannot know the job will fail), and the cursor -- it was the current
+ * file -- has to leave it like any other removed entry. It stayed there
+ * for good: current a removed file, "0/3" in the title, and every
+ * per-image key answering "the file is gone". */
+static void
+test_failed_vanished_file_does_not_keep_the_cursor(void) {
+   Fx fx = {0};
+   fx_setup(&fx);
+   GFile *p_a = g_object_ref(nav_file(&fx, 0));
+   g_assert_cmpint(navigator_get_current_index(fx.p_nav), ==, 0);
+   char *c_a = g_build_filename(fx.c_dir, "a.jpg", NULL);
+   g_assert_cmpint(g_unlink(c_a), ==, 0); /* another program was faster */
+   g_free(c_a);
+   GList t_a = {p_a, NULL, NULL};
+   fileops_delete_files_async(fx.p_fo, &t_a);
+   navigator_rescan(fx.p_nav); /* re-read before the result is applied */
+   fileops_flush(fx.p_fo);
+
+   g_assert_true(g_str_has_prefix(fx.c_last, "Delete failed"));
+   GFile *p_cur = navigator_get_current(fx.p_nav);
+   g_assert_nonnull(p_cur);
+   g_assert_false(navigator_is_removed(fx.p_nav, p_cur));
+   g_assert_cmpint(navigator_get_current_index(fx.p_nav), ==, 1);
+   g_assert_cmpuint(navigator_get_live_position(fx.p_nav), ==, 1);
+   g_object_unref(p_a);
+   fx_teardown(&fx);
+}
+
 /* The one-image folder of the same race: "count 0, removed 1" made the
  * remaining count 4294967295, so the window never showed its "All images
  * trashed" page. */
@@ -789,6 +819,8 @@ main(int i_argc, char **c_argv) {
                    test_async_jobs_applied_by_the_drain_tick);
    g_test_add_func("/fileops/rescan_before_apply_keeps_placeholder",
                    test_rescan_before_apply_keeps_placeholder);
+   g_test_add_func("/fileops/failed_vanished_file_does_not_keep_the_cursor",
+                   test_failed_vanished_file_does_not_keep_the_cursor);
    g_test_add_func("/fileops/rescan_before_apply_last_image",
                    test_rescan_before_apply_last_image);
    g_test_add_func("/fileops/move_and_undo", test_move_and_undo);

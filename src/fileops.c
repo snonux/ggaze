@@ -325,6 +325,21 @@ _leave_removed_current(FileOps *p_fo, Job *p_job) {
    navigator_next(p_fo->p_nav); /* skip removed -> next live, or park */
 }
 
+/* A file the job FAILED on can be a placeholder all the same: it vanished
+ * by other hands while it was pending, and a re-read in that window kept
+ * its cell (the navigator cannot know the job will fail). If it was the
+ * current file, the cursor leaves it as it leaves any removed entry --
+ * nothing else would, and current must never rest on a file that is gone.
+ * The cell itself stays grey until a refresh, like a removed one. */
+static void
+_leave_failed_placeholder(FileOps *p_fo, Job *p_job, GFile *p_file) {
+   GFile *p_cur = navigator_get_current(p_fo->p_nav);
+   if (p_cur != NULL && g_file_equal(p_cur, p_file) &&
+       navigator_is_removed(p_fo->p_nav, p_file)) {
+      _leave_removed_current(p_fo, p_job);
+   }
+}
+
 /* Main thread: one file of a job is done. Applied only while the folder
  * the job was started in is still the open one; after a folder change the
  * file is removed on disk all the same and there is nothing to update. */
@@ -342,6 +357,9 @@ _job_apply(FileOps *p_fo, JobDone *p_d) {
       p_job->u_failed++;
       if (p_job->c_error == NULL) {
          p_job->c_error = g_steal_pointer(&p_d->c_error);
+      }
+      if (b_here) {
+         _leave_failed_placeholder(p_fo, p_job, p_d->p_file);
       }
    } else if (b_here) {
       /* Before the removal is shown: navigator_mark_removed emits

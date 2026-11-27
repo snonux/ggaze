@@ -217,8 +217,9 @@ _free_partial_pixels(guchar *p_pixels, gpointer p_data) {
  * the "orientation" option and pixbuf_util_to_upright_texture(), i.e. the
  * very code phase 2 ends with. Without it every rotated camera photo
  * flashed sideways until the full decode landed. An unrotated partial is
- * not copied (the texture shares the pixbuf's pixels). NULL if the upright
- * copy cannot be allocated; the caller then shows no partial. */
+ * not copied (the texture shares the pixbuf's pixels). If the upright copy
+ * cannot be made, pixbuf_util falls back to the pixels as decoded: the
+ * partial is then shown unrotated rather than not at all. */
 static GdkTexture *
 _jpeg_partial_texture(int i_w, int i_h, guint8 *p_pixels, int i_orientation) {
    GdkPixbuf *p_pix =
@@ -274,7 +275,8 @@ _jpeg_load(GFile *p_file, GCancellable *p_cancel, GError **p_err) {
     * progressive backend uses for its full-decode phase, so a sync
     * loader_load() of a JPEG (e.g. the GEGL enhancer) is upright (decision
     * #26). The libjpeg _decode_at_scale() fast path is only used for the
-    * progressive low-res preview, which does not need orientation. Reject
+    * progressive low-res preview (_jpeg_emit_partial, which turns it
+    * upright itself). Reject
     * an oversized header before the GdkPixbuf call -- see
     * _jpeg_load_progressive(). */
    gchar *c_buf = NULL;
