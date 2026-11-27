@@ -161,6 +161,21 @@ ahead" for a length under 2, and read a fixed 64 KiB prefix (refusing 101 of
 the 601 JPEGs of the local camera corpus). `tests/helpers/jpeg_layouts.h`
 builds the layouts; `tests/test_detect.c` pins the walk against them.
 
+**The cap covers the gdk-pixbuf fallback as well.** gdk-pixbuf has no
+dimension cap a caller can rely on: its PNG loader decoded a 12 KB file
+declaring 10001x10001 into a 100-megapixel texture (718 MB), and glycin
+does not return at all from a 43-byte GIF declaring 20000x20000. So the
+fallback (`pixbuf.c`) and the thumbnail's at-scale decode
+(`loader_load_pixbuf_scaled()`) read the size a PNG's IHDR, a GIF's logical
+screen or a WebP's VP8X / VP8 / VP8L header declares
+(`detect_header_within_bounds()`, on the sniff bytes) and refuse one over
+`GGAZE_IMAGE_MAX_SIDE` / `GGAZE_IMAGE_MAX_PIXELS` with
+`G_IO_ERROR_NOT_SUPPORTED` before any decoder runs -- the verdict
+`loader_peek_dimensions()` already gave such a file. Formats with no header
+read there (TIFF, ICO, BMP, ...) are checked after the decode
+(`pixbuf_util_within_bounds()`), which bounds the texture copy and
+everything downstream but not the decode itself (task sn4).
+
 **`loader_peek_dimensions()` order.** A JPEG's size comes from that walk
 (no gdk-pixbuf, no libjpeg decode, every build), and the walk *decides* for
 two of its outcomes: a declared size over the cap and a file with no frame

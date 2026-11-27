@@ -15,6 +15,7 @@
 #include <glib.h>
 
 #include "animation.h"
+#include "detect.h"
 
 GdkPixbuf *
 pixbuf_util_upright(GdkPixbuf *p_pix) {
@@ -68,6 +69,20 @@ pixbuf_util_to_upright_texture(GdkPixbuf *p_pix) {
    return (p_tex);
 }
 
+gboolean
+pixbuf_util_within_bounds(GdkPixbuf *p_pix, GError **p_err) {
+   g_return_val_if_fail(GDK_IS_PIXBUF(p_pix), FALSE);
+   int i_w = gdk_pixbuf_get_width(p_pix);
+   int i_h = gdk_pixbuf_get_height(p_pix);
+   if (i_w <= 0 || i_h <= 0) {
+      g_set_error(p_err, G_IO_ERROR, G_IO_ERROR_FAILED,
+                  "decoded image has no pixels (%dx%d)", i_w, i_h);
+      return (FALSE);
+   }
+   return (detect_dims_within_bounds("decoded image", (guint64)i_w,
+                                     (guint64)i_h, NULL, p_err));
+}
+
 /* Feed p_buf to a fresh GdkPixbufLoader and close it: the one decode both
  * pixbuf_util_decode_bytes() and pixbuf_util_decode_animation_bytes()
  * read their result from. Returns the closed loader (caller unrefs), or
@@ -104,6 +119,8 @@ pixbuf_util_decode_bytes(const guchar *p_buf, gsize u_len, GError **p_err) {
    if (p_pix == NULL) {
       g_set_error(p_err, G_IO_ERROR, G_IO_ERROR_FAILED,
                   "could not decode image (GdkPixbuf produced no pixbuf)");
+   } else if (!pixbuf_util_within_bounds(p_pix, p_err)) {
+      p_pix = NULL; /* the loader's own ref goes with the loader */
    } else {
       g_object_ref(p_pix);
    }

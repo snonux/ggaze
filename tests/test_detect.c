@@ -816,6 +816,158 @@ test_dims_within_bounds(void) {
    g_assert_true(detect_dims_within_bounds("t", 10000, 10000, NULL, NULL));
 }
 
+/* --- detect_header_dims() / detect_header_within_bounds() (task sn4) ---- */
+
+/* A 33-byte PNG head (signature + a whole IHDR chunk, CRC left zero)
+ * declaring u_w x u_h, with c_type as the first chunk's type. */
+static void
+_png_head(guint8 *p_out, const char *c_type, guint32 u_w, guint32 u_h) {
+   const guint8 sig[] = {0x89, 'P',  'N', 'G', 0x0D, 0x0A,
+                         0x1A, 0x0A, 0,   0,   0,    0x0D};
+   memset(p_out, 0, 33);
+   memcpy(p_out, sig, sizeof(sig));
+   memcpy(p_out + 12, c_type, 4);
+   guint32 u_be = GUINT32_TO_BE(u_w);
+   memcpy(p_out + 16, &u_be, 4);
+   u_be = GUINT32_TO_BE(u_h);
+   memcpy(p_out + 20, &u_be, 4);
+   p_out[24] = 8; /* bit depth; colour type 0 */
+}
+
+/* A lossless WebP head of u_len bytes (25 is the least that holds the
+ * size) declaring 16384x16384, the format's maximum. */
+static void
+_webp_lossless_max_head(guint8 *p_out, gsize u_len) {
+   const guint8 head[] = {'R', 'I', 'F',  'F',  0x12, 0,    0,   0,    'W',
+                          'E', 'B', 'P',  'V',  'P',  '8',  'L', 0x06, 0,
+                          0,   0,   0x2F, 0xFF, 0xFF, 0xFF, 0x0F};
+   g_assert_cmpuint(u_len, >=, sizeof(head));
+   memset(p_out, 0, u_len);
+   memcpy(p_out, head, sizeof(head));
+}
+
+/* The size is read where each format keeps it: the committed PNG fixture,
+ * the real 1x1 files of tiny_images.h, a hand-built VP8X canvas. */
+static void
+test_header_dims_reads_each_format(void) {
+   const struct {
+      const guint8 *p_buf;
+      gsize         u_len;
+      guint32       u_w, u_h;
+   } cases[] = {
+      {TINY_PNG, sizeof(TINY_PNG), 1, 1},
+      {TINY_GIF, sizeof(TINY_GIF), 1, 1},
+      {TINY_WEBP_LOSSY, sizeof(TINY_WEBP_LOSSY), 1, 1},
+      {TINY_WEBP_LOSSLESS, sizeof(TINY_WEBP_LOSSLESS), 1, 1},
+   };
+   for (gsize u = 0; u < G_N_ELEMENTS(cases); u++) {
+      guint32 u_w = 0, u_h = 0;
+      g_test_message("case %" G_GSIZE_FORMAT, u);
+      g_assert_true(
+         detect_header_dims(cases[u].p_buf, cases[u].u_len, &u_w, &u_h));
+      g_assert_cmpuint(u_w, ==, cases[u].u_w);
+      g_assert_cmpuint(u_h, ==, cases[u].u_h);
+   }
+   GByteArray *p_png = ggtest_jpeg_fixture("small.png");
+   guint32     u_w = 0, u_h = 0;
+   g_assert_true(detect_header_dims(
+      p_png->data, MIN(p_png->len, GGAZE_DETECT_SNIFF_LEN), &u_w, &u_h));
+   g_assert_cmpuint(u_w, ==, 5);
+   g_assert_cmpuint(u_h, ==, 2);
+   g_byte_array_unref(p_png);
+
+   /* VP8X: canvas width - 1 = 299, height - 1 = 199, 24 bits each. */
+   const guint8 vp8x[30] = {'R', 'I', 'F', 'F', 0x16, 0,   0,    0,    'W', 'E',
+                            'B', 'P', 'V', 'P', '8',  'X', 0x0A, 0,    0,   0,
+                            0,   0,   0,   0,   0x2B, 1,   0,    0xC7, 0,   0};
+   g_assert_true(detect_header_dims(vp8x, sizeof(vp8x), &u_w, &u_h));
+   g_assert_cmpuint(u_w, ==, 300);
+   g_assert_cmpuint(u_h, ==, 200);
+}
+
+/* No size where there is none to read: other formats, a header cut before
+ * the field ends, a PNG whose first chunk is not IHDR, a lossy WebP
+ * without its start code. The outputs stay untouched. */
+static void
+test_header_dims_none(void) {
+   guint32 u_w = 0xdeadbeef, u_h = 0xdeadbeef;
+   guint8  png[33];
+   _png_head(png, "IHDR", 5, 2);
+   g_assert_false(detect_header_dims(png, 23, &u_w, &u_h));
+   g_assert_true(detect_header_dims(png, 24, &u_w, &u_h));
+   u_w = u_h = 0xdeadbeef;
+   _png_head(png, "CgBI", 5, 2);
+   g_assert_false(detect_header_dims(png, sizeof(png), &u_w, &u_h));
+   g_assert_false(detect_header_dims(TINY_GIF, 9, &u_w, &u_h));
+   g_assert_false(detect_header_dims(TINY_WEBP_LOSSLESS, 24, &u_w, &u_h));
+   g_assert_false(detect_header_dims(TINY_WEBP_LOSSY, 29, &u_w, &u_h));
+   guint8 lossy[sizeof(TINY_WEBP_LOSSY)];
+   memcpy(lossy, TINY_WEBP_LOSSY, sizeof(lossy));
+   lossy[23] ^= 0xFF; /* the 9D of the start code */
+   g_assert_false(detect_header_dims(lossy, sizeof(lossy), &u_w, &u_h));
+   g_assert_false(detect_header_dims(TINY_JPEG, sizeof(TINY_JPEG), &u_w, &u_h));
+   g_assert_false(
+      detect_header_dims(TINY_TIFF_LE, sizeof(TINY_TIFF_LE), &u_w, &u_h));
+   g_assert_false(detect_header_dims(NULL, 0, &u_w, &u_h));
+   g_assert_cmpuint(u_w, ==, 0xdeadbeef);
+   g_assert_cmpuint(u_h, ==, 0xdeadbeef);
+}
+
+/* The cap on a declared size: over it in pixels or in one side is
+ * NOT_SUPPORTED, exactly at it is fine, and what is not a size (a zero
+ * side, a format without a header read here) is left to the decoder. */
+static void
+test_header_within_bounds(void) {
+   GError *p_err = NULL;
+   guint8  png[33];
+   _png_head(png, "IHDR", 10000, 10000); /* GGAZE_IMAGE_MAX_PIXELS exactly */
+   g_assert_true(detect_header_within_bounds(png, sizeof(png), &p_err));
+   _png_head(png, "IHDR", GGAZE_IMAGE_MAX_SIDE, 1);
+   g_assert_true(detect_header_within_bounds(png, sizeof(png), &p_err));
+   _png_head(png, "IHDR", 0, 7);
+   g_assert_true(detect_header_within_bounds(png, sizeof(png), &p_err));
+   g_assert_true(
+      detect_header_within_bounds(TINY_TIFF_LE, sizeof(TINY_TIFF_LE), &p_err));
+   g_assert_true(detect_header_within_bounds(NULL, 0, &p_err));
+   g_assert_no_error(p_err);
+
+   _png_head(png, "IHDR", 10001, 10001); /* the probe of sn4 */
+   g_assert_false(detect_header_within_bounds(png, sizeof(png), &p_err));
+   g_assert_error(p_err, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED);
+   g_assert_nonnull(strstr(p_err->message, "PNG"));
+   g_clear_error(&p_err);
+   _png_head(png, "IHDR", GGAZE_IMAGE_MAX_SIDE + 1, 1);
+   g_assert_false(detect_header_within_bounds(png, sizeof(png), &p_err));
+   g_assert_error(p_err, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED);
+   g_clear_error(&p_err);
+   _png_head(png, "IHDR", 0xFFFFFFFFu, 0xFFFFFFFFu); /* no 32-bit wrap */
+   g_assert_false(detect_header_within_bounds(png, sizeof(png), NULL));
+}
+
+/* Two headers that must not slip past for lack of a size: a PNG whose
+ * first chunk is not IHDR (no decoder takes it; refused as invalid rather
+ * than waved through unsized), and a lossless WebP as short as a complete
+ * one can be -- 26 bytes -- declaring the format's 16384x16384. */
+static void
+test_header_within_bounds_fails_closed(void) {
+   GError *p_err = NULL;
+   guint8  png[33];
+   _png_head(png, "CgBI", 5, 2);
+   g_assert_false(detect_header_within_bounds(png, sizeof(png), &p_err));
+   g_assert_error(p_err, G_IO_ERROR, G_IO_ERROR_INVALID_DATA);
+   g_clear_error(&p_err);
+
+   guint8 webp[26];
+   _webp_lossless_max_head(webp, sizeof(webp));
+   guint32 u_w = 0, u_h = 0;
+   g_assert_true(detect_header_dims(webp, sizeof(webp), &u_w, &u_h));
+   g_assert_cmpuint(u_w, ==, 16384);
+   g_assert_cmpuint(u_h, ==, 16384);
+   g_assert_false(detect_header_within_bounds(webp, sizeof(webp), &p_err));
+   g_assert_error(p_err, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED);
+   g_clear_error(&p_err);
+}
+
 /* Registration is split by theme so no function approaches the 50-line
  * mark (c-best-practices). */
 static void
@@ -905,6 +1057,17 @@ _add_jpeg_walk_tests(void) {
    g_test_add_func("/detect/jpeg_peek_admits", test_jpeg_peek_admits);
 }
 
+static void
+_add_header_dims_tests(void) {
+   g_test_add_func("/detect/header_dims/reads_each_format",
+                   test_header_dims_reads_each_format);
+   g_test_add_func("/detect/header_dims/none", test_header_dims_none);
+   g_test_add_func("/detect/header_within_bounds/caps",
+                   test_header_within_bounds);
+   g_test_add_func("/detect/header_within_bounds/fails_closed",
+                   test_header_within_bounds_fails_closed);
+}
+
 int
 main(int i_argc, char **c_argv) {
    g_test_init(&i_argc, &c_argv, NULL);
@@ -912,5 +1075,6 @@ main(int i_argc, char **c_argv) {
    _add_min_len_tests();
    _add_jpeg_peek_tests();
    _add_jpeg_walk_tests();
+   _add_header_dims_tests();
    return (g_test_run());
 }

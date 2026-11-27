@@ -49,12 +49,25 @@ GdkTexture *pixbuf_util_to_texture(GdkPixbuf *p_pix);
 /* Convenience: pixbuf_util_upright + pixbuf_util_to_texture. */
 GdkTexture *pixbuf_util_to_upright_texture(GdkPixbuf *p_pix);
 
+/* The dimension caps (loader/detect.h), applied to a pixbuf a decoder
+ * handed back: TRUE when both sides are positive and within
+ * GGAZE_IMAGE_MAX_SIDE / GGAZE_IMAGE_MAX_PIXELS; FALSE with p_err set
+ * (may be NULL; G_IO_ERROR_NOT_SUPPORTED for "too large") otherwise. This
+ * is the check of last resort -- the decode has been paid for by then --
+ * for the formats whose declared size is not read up front (TIFF, ICO,
+ * BMP, whatever else gdk-pixbuf knows; task sn4), and what keeps
+ * pixbuf_util_to_texture()'s alpha copy from doubling an over-cap image.
+ * Reads the pixbuf's size only, never its pixels. */
+gboolean pixbuf_util_within_bounds(GdkPixbuf *p_pix, GError **p_err);
+
 /* Decode a whole file's bytes through a GdkPixbufLoader, so the caller
  * decodes exactly the buffer it inspected (no path is reopened). The
  * loader keeps the module's options (a PNG's tEXt chunks come back through
  * gdk_pixbuf_get_option() as "tEXt::Key", exactly as they do from
  * gdk_pixbuf_new_from_file()). Returns a new ref on the pixbuf, or NULL
- * with p_err set. Not orientation-applied. (transfer full) */
+ * with p_err set -- also when the decoded size is over the caps
+ * (pixbuf_util_within_bounds()). Not orientation-applied. (transfer
+ * full) */
 GdkPixbuf *pixbuf_util_decode_bytes(const guchar *p_buf, gsize u_len,
                                     GError **p_err);
 

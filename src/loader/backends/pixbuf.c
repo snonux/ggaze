@@ -24,6 +24,17 @@
  * build's coverage of it is honestly zero; the minimal lane (jpeg off) is
  * where it is exercised.
  *
+ * The other formats' size guard (task sn4): gdk-pixbuf has no dimension cap
+ * a caller can rely on -- its PNG loader decoded a 12 KB file declaring
+ * 10001x10001 into 100 megapixels, and glycin does not come back at all
+ * from a 43-byte GIF declaring 20000x20000 -- so _pixbuf_bytes_decodable()
+ * also reads the size a PNG, GIF or WebP header declares
+ * (detect_header_within_bounds()) and refuses one over detect.h's caps
+ * before the loader sees the bytes. For the formats with no header read
+ * here (TIFF, ICO, BMP, ...) the decoded pixbuf's size is checked before
+ * it is turned into a texture (pixbuf_util_decode_bytes()): that bounds
+ * the copy and everything downstream, not the decode itself.
+ *
  * What this backend cannot guard against on its own (task tb2): on a glycin
  * desktop (Fedora >= 41) gdk-pixbuf forwards formats it has no module for
  * (JXL/AVIF/HEIF/...) to sandboxed loader subprocesses, and
@@ -123,14 +134,22 @@ _pixbuf_can_load(const guint8 *p_head, gsize u_len) {
  * libjxl) plus the dispatch rule (nothing a specific backend of this build
  * claims -- with libjxl that is what keeps a JXL out) -- on THESE bytes,
  * so the check and the decode cannot be split by a swap of the file
- * between two opens (top-of-file comment) -- then the declared-size guard
- * for a JPEG. TRUE to decode. */
+ * between two opens (top-of-file comment) -- then the declared-size
+ * guards: the frame-header walk for a JPEG, and the size a PNG, GIF or
+ * WebP header declares against the same caps (detect_header_within_
+ * bounds(); task sn4: this used to be the JPEG check alone, and a 12 KB
+ * PNG declaring 10001x10001 decoded to a 100-megapixel texture). A format
+ * with no header this reads (TIFF, ICO, BMP, ...) is bounded after its
+ * decode, in pixbuf_util_decode_bytes(). TRUE to decode. */
 static gboolean
 _pixbuf_bytes_decodable(const guint8 *p_buf, gsize u_len, GError **p_err) {
    if (!loader_sniff_bytes_for_fallback(p_buf, u_len, p_err)) {
       return (FALSE);
    }
-   return (_pixbuf_reject_if_oversized_jpeg(p_buf, u_len, p_err));
+   if (!_pixbuf_reject_if_oversized_jpeg(p_buf, u_len, p_err)) {
+      return (FALSE);
+   }
+   return (detect_header_within_bounds(p_buf, u_len, p_err));
 }
 
 /* The still path: one GdkPixbuf, upright (decision #26), as a texture. */

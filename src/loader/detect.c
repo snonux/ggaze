@@ -430,6 +430,123 @@ detect_dims_within_bounds(const char *c_backend, guint64 u_w, guint64 u_h,
    return (TRUE);
 }
 
+/* --- declared size of the fallback's formats (detect.h, task sn4) -------- */
+
+/* Where a PNG's size ends: signature (8), IHDR length (4), "IHDR" (4),
+ * width (4), height (4), both big-endian. */
+#define GGAZE_PNG_SIZE_END 24
+
+static guint32
+_le16(const guint8 *p) {
+   return ((guint32)p[0] | ((guint32)p[1] << 8));
+}
+
+static guint32
+_be32(const guint8 *p) {
+   return (((guint32)p[0] << 24) | ((guint32)p[1] << 16) |
+           ((guint32)p[2] << 8) | (guint32)p[3]);
+}
+
+static gboolean
+_png_header_dims(const guint8 *p_head, gsize u_len, guint32 *p_w,
+                 guint32 *p_h) {
+   if (u_len < GGAZE_PNG_SIZE_END || memcmp(p_head + 12, "IHDR", 4) != 0) {
+      return (FALSE);
+   }
+   *p_w = _be32(p_head + 16);
+   *p_h = _be32(p_head + 20);
+   return (TRUE);
+}
+
+/* "GIF8xa" (6), then the logical screen's width and height, 16 bits each,
+ * little-endian. */
+static gboolean
+_gif_header_dims(const guint8 *p_head, gsize u_len, guint32 *p_w,
+                 guint32 *p_h) {
+   if (u_len < 10) {
+      return (FALSE);
+   }
+   *p_w = _le16(p_head + 6);
+   *p_h = _le16(p_head + 8);
+   return (TRUE);
+}
+
+/* "RIFF" size "WEBP" (12), then the first chunk: fourcc at 12, size at 16,
+ * payload from 20. Which chunk comes first says where the size is:
+ *   VP8X  flags (1), reserved (3), canvas width - 1 (3), height - 1 (3)
+ *   VP8   frame tag (3), start code 9D 01 2A, width (2), height (2), the
+ *         low 14 bits of each (the top two are a scaling hint)
+ *   VP8L  signature 2F, then width - 1 and height - 1, 14 bits each, in
+ *         one little-endian 32-bit word
+ * all little-endian. Anything else first is not a WebP a decoder takes.
+ * The VP8X and VP8 fields end at offset 30, the VP8L one at 25 -- and a
+ * complete lossless WebP can be that short (26 bytes) while declaring
+ * 16384x16384, so each layout is checked against its own length. */
+static gboolean
+_webp_header_dims(const guint8 *p_head, gsize u_len, guint32 *p_w,
+                  guint32 *p_h) {
+   if (u_len < 25) {
+      return (FALSE);
+   }
+   const guint8 *p_c = p_head + 20;
+   if (u_len >= 30 && memcmp(p_head + 12, "VP8X", 4) == 0) {
+      *p_w = 1u + (_le16(p_c + 4) | ((guint32)p_c[6] << 16));
+      *p_h = 1u + (_le16(p_c + 7) | ((guint32)p_c[9] << 16));
+      return (TRUE);
+   }
+   if (u_len >= 30 && memcmp(p_head + 12, "VP8 ", 4) == 0 && p_c[3] == 0x9D &&
+       p_c[4] == 0x01 && p_c[5] == 0x2A) {
+      *p_w = _le16(p_c + 6) & 0x3FFFu;
+      *p_h = _le16(p_c + 8) & 0x3FFFu;
+      return (TRUE);
+   }
+   if (memcmp(p_head + 12, "VP8L", 4) == 0 && p_c[0] == 0x2F) {
+      guint32 u_bits = _le16(p_c + 1) | (_le16(p_c + 3) << 16);
+      *p_w           = 1u + (u_bits & 0x3FFFu);
+      *p_h           = 1u + ((u_bits >> 14) & 0x3FFFu);
+      return (TRUE);
+   }
+   return (FALSE);
+}
+
+gboolean
+detect_header_dims(const guint8 *p_head, gsize u_len, guint32 *p_w,
+                   guint32 *p_h) {
+   switch (detect_format(p_head, u_len)) {
+   case GGAZE_FMT_PNG:
+      return (_png_header_dims(p_head, u_len, p_w, p_h));
+   case GGAZE_FMT_GIF:
+      return (_gif_header_dims(p_head, u_len, p_w, p_h));
+   case GGAZE_FMT_WEBP:
+      return (_webp_header_dims(p_head, u_len, p_w, p_h));
+   default:
+      return (FALSE);
+   }
+}
+
+gboolean
+detect_header_within_bounds(const guint8 *p_head, gsize u_len, GError **p_err) {
+   GgazeFormat e_format = detect_format(p_head, u_len);
+   guint32     u_w = 0, u_h = 0;
+   if (!detect_header_dims(p_head, u_len, &u_w, &u_h)) {
+      /* Long enough to hold an IHDR and none there: fail closed (detect.h).
+       * Every other "no size read" is a format this guard does not know or
+       * a header its decoder rejects by itself. */
+      if (e_format == GGAZE_FMT_PNG && u_len >= GGAZE_PNG_SIZE_END) {
+         g_set_error(p_err, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                     "PNG: the first chunk is not IHDR; refusing to decode "
+                     "an image of unknown size");
+         return (FALSE);
+      }
+      return (TRUE);
+   }
+   if (u_w == 0 || u_h == 0) {
+      return (TRUE); /* not "too large": the decoder's to refuse */
+   }
+   return (detect_dims_within_bounds(detect_format_name(e_format), u_w, u_h,
+                                     NULL, p_err));
+}
+
 gboolean
 detect_jpeg_dims_within_bounds(guint32 u_w, guint32 u_h, GError **p_err) {
    /* A declared height of 0 is legal JPEG (a DNL marker supplies it later),

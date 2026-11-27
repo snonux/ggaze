@@ -61,6 +61,7 @@
 #include "mem_file.h"
 #include "open_counter.h"
 #include "pixbuf_modules.h"
+#include "streamread.h"
 #include "tiny_images.h"
 
 static GdkTexture *
@@ -1459,6 +1460,237 @@ test_oversized_jpeg(void) {
    g_assert_cmpfloat(d_secs, <, 5.0);
 }
 
+/* --- the dimension cap on the GdkPixbuf fallback (task sn4) -------------
+ *
+ * detect.h's caps apply to every decoder, but the fallback only checked a
+ * JPEG's declared size: a 12 KB PNG declaring 10001x10001 loaded as a
+ * 100-megapixel texture (718 MB RSS), over the cap the info card refuses
+ * the same file for. The fallback now reads the size a PNG, GIF or WebP
+ * header declares before any decoder runs, and checks whatever a decoder
+ * handed back before it becomes a texture. */
+
+/* Append one PNG chunk (length, type, data, CRC) to p_out. */
+static void
+_png_append_chunk(GByteArray *p_out, const char *c_type, const guint8 *p_data,
+                  guint32 u_len) {
+   guint32 u_be = GUINT32_TO_BE(u_len);
+   g_byte_array_append(p_out, (const guint8 *)&u_be, 4);
+   g_byte_array_append(p_out, (const guint8 *)c_type, 4);
+   guint32 u_crc =
+      streamread_crc32(STREAMREAD_CRC32_INIT, (const guint8 *)c_type, 4);
+   if (u_len > 0) {
+      g_byte_array_append(p_out, p_data, u_len);
+      u_crc = streamread_crc32(u_crc, p_data, u_len);
+   }
+   u_be = GUINT32_TO_BE(u_crc ^ STREAMREAD_CRC32_INIT);
+   g_byte_array_append(p_out, (const guint8 *)&u_be, 4);
+}
+
+/* The zlib stream of u_rows scanlines of u_row_len zero bytes each (the
+ * filter byte included): megabytes of zeros deflate to kilobytes. */
+static GBytes *
+_deflate_zero_rows(guint u_rows, guint u_row_len) {
+   GOutputStream *p_mem = g_memory_output_stream_new_resizable();
+   GConverter    *p_z =
+      G_CONVERTER(g_zlib_compressor_new(G_ZLIB_COMPRESSOR_FORMAT_ZLIB, -1));
+   GOutputStream *p_out = g_converter_output_stream_new(p_mem, p_z);
+   guint8        *p_row = g_malloc0(u_row_len);
+   for (guint u = 0; u < u_rows; u++) {
+      g_assert_true(
+         g_output_stream_write_all(p_out, p_row, u_row_len, NULL, NULL, NULL));
+   }
+   g_assert_true(g_output_stream_close(p_out, NULL, NULL));
+   GBytes *p_bytes =
+      g_memory_output_stream_steal_as_bytes(G_MEMORY_OUTPUT_STREAM(p_mem));
+   g_free(p_row);
+   g_object_unref(p_out);
+   g_object_unref(p_z);
+   g_object_unref(p_mem);
+   return (p_bytes);
+}
+
+/* A complete, valid u_w x u_h 1-bit greyscale PNG of zeros (caller
+ * unrefs): what the review's probe was, 12 KB for 10001x10001. */
+static GByteArray *
+_build_png_1bit(guint32 u_w, guint32 u_h) {
+   const guint8 sig[]  = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+   guint8       ihdr[] = {0, 0, 0, 0, 0, 0, 0, 0, 1 /* depth */, 0 /* grey */,
+                          0, 0, 0};
+   guint32      u_be   = GUINT32_TO_BE(u_w);
+   memcpy(ihdr, &u_be, 4);
+   u_be = GUINT32_TO_BE(u_h);
+   memcpy(ihdr + 4, &u_be, 4);
+   GBytes     *p_idat = _deflate_zero_rows(u_h, 1 + (u_w + 7) / 8);
+   GByteArray *p_png  = g_byte_array_new();
+   g_byte_array_append(p_png, sig, sizeof(sig));
+   _png_append_chunk(p_png, "IHDR", ihdr, sizeof(ihdr));
+   _png_append_chunk(p_png, "IDAT", g_bytes_get_data(p_idat, NULL),
+                     (guint32)g_bytes_get_size(p_idat));
+   _png_append_chunk(p_png, "IEND", NULL, 0);
+   g_bytes_unref(p_idat);
+   return (p_png);
+}
+
+/* Both decodes of p_buf -- the full load and the thumbnail's scaled one --
+ * must be refused as G_IO_ERROR_NOT_SUPPORTED (the cap's code), promptly:
+ * nothing may have been decoded to find out. */
+static void
+_assert_over_cap(const char *c_what, const guint8 *p_buf, gsize u_len) {
+   g_test_message("%s", c_what);
+   gchar  *c_path  = write_tmp(p_buf, u_len);
+   GFile  *p_file  = g_file_new_for_path(c_path);
+   GError *p_err   = NULL;
+   gint64  i_start = g_get_monotonic_time();
+   g_assert_null(loader_load(p_file, NULL, &p_err));
+   g_assert_error(p_err, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED);
+   g_clear_error(&p_err);
+   g_assert_null(loader_load_pixbuf_scaled(p_file, 128, NULL, &p_err));
+   g_assert_error(p_err, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED);
+   g_clear_error(&p_err);
+   g_assert_cmpfloat((g_get_monotonic_time() - i_start) / 1e6, <, 5.0);
+   g_object_unref(p_file);
+   unlink(c_path);
+   g_free(c_path);
+}
+
+/* The review's probe: a valid 10001x10001 1-bit PNG, 100 020 001 pixels,
+ * just over GGAZE_IMAGE_MAX_PIXELS with both sides far under the per-side
+ * cap. Pre-fix it loaded (and this test then pays for that decode once:
+ * some 700 MB, briefly). */
+static void
+test_oversized_png_refused(void) {
+   GByteArray *p_png = _build_png_1bit(10001, 10001);
+   g_assert_cmpuint(p_png->len, <, 64 * 1024);
+   _assert_over_cap("png 10001x10001", p_png->data, p_png->len);
+   g_byte_array_unref(p_png);
+
+   /* A side over the per-side cap with next to no pixels. */
+   p_png = _build_png_1bit(GGAZE_IMAGE_MAX_SIDE + 1, 1);
+   _assert_over_cap("png 32769x1", p_png->data, p_png->len);
+   g_byte_array_unref(p_png);
+}
+
+/* Negative: the cap is not an off-by-one on honest pictures. A PNG exactly
+ * GGAZE_IMAGE_MAX_SIDE wide (and one pixel high) is within both caps and
+ * loads at its size. */
+static void
+test_png_at_side_cap_loads(void) {
+   GByteArray *p_png = _build_png_1bit(GGAZE_IMAGE_MAX_SIDE, 1);
+   GError     *p_err = NULL;
+   GdkTexture *p_tex = load_bytes(p_png->data, p_png->len, &p_err);
+   g_byte_array_unref(p_png);
+   g_assert_no_error(p_err);
+   g_assert_nonnull(p_tex);
+   g_assert_cmpint(gdk_texture_get_width(p_tex), ==, GGAZE_IMAGE_MAX_SIDE);
+   g_assert_cmpint(gdk_texture_get_height(p_tex), ==, 1);
+   g_object_unref(p_tex);
+}
+
+/* The other headers the fallback reads a size from, each patched in a
+ * real 1x1 file (tests/helpers/tiny_images.h) to declare more than the
+ * cap: a GIF's logical screen, a lossy WebP's frame, a lossless WebP's.
+ * No gdk-pixbuf module is needed for a refusal. */
+static void
+test_oversized_gif_webp_refused(void) {
+   guint8 gif[sizeof(TINY_GIF)];
+   memcpy(gif, TINY_GIF, sizeof(gif));
+   gif[6] = 0x20; /* 20000 = 0x4E20, little-endian, twice */
+   gif[7] = 0x4E;
+   gif[8] = 0x20;
+   gif[9] = 0x4E;
+   _assert_over_cap("gif 20000x20000", gif, sizeof(gif));
+
+   guint8 lossy[sizeof(TINY_WEBP_LOSSY)];
+   memcpy(lossy, TINY_WEBP_LOSSY, sizeof(lossy));
+   g_assert_cmpmem(lossy + 12, 4, "VP8 ", 4);
+   lossy[26] = 0xFF; /* 14-bit width 16383, then height */
+   lossy[27] = 0x3F;
+   lossy[28] = 0xFF;
+   lossy[29] = 0x3F;
+   _assert_over_cap("webp lossy 16383x16383", lossy, sizeof(lossy));
+
+   guint8 lossless[sizeof(TINY_WEBP_LOSSLESS)];
+   memcpy(lossless, TINY_WEBP_LOSSLESS, sizeof(lossless));
+   g_assert_cmpmem(lossless + 12, 4, "VP8L", 4);
+   lossless[21] = 0xFF; /* width-1 and height-1, 14 bits each: 16384 */
+   lossless[22] = 0xFF;
+   lossless[23] = 0xFF;
+   lossless[24] |= 0x0F;
+   _assert_over_cap("webp lossless 16384x16384", lossless, sizeof(lossless));
+}
+
+/* A format the fallback reads no header of (BMP: gdk-pixbuf decodes it,
+ * detect.c does not know it): the decoded pixbuf's own size is checked
+ * before it is copied into a texture. 32769x1 is over the per-side cap and
+ * costs the decoder 4 KB. Pre-fix it came back as a 32769-pixel-wide
+ * texture. Skipped where gdk-pixbuf has no BMP module. */
+static void
+test_oversized_decoded_pixbuf_refused(void) {
+   if (!_pixbuf_module_usable("bmp")) {
+      g_test_skip("no gdk-pixbuf bmp module");
+      return;
+   }
+   const guint u_w      = GGAZE_IMAGE_MAX_SIDE + 1;
+   const guint u_row    = (((u_w + 7) / 8) + 3) & ~3u;
+   guint8      head[62] = {'B', 'M'};
+   guint32     u_le     = GUINT32_TO_LE((guint32)(sizeof(head) + u_row));
+   memcpy(head + 2, &u_le, 4);
+   head[10] = sizeof(head); /* pixel data offset */
+   head[14] = 40;           /* BITMAPINFOHEADER */
+   u_le     = GUINT32_TO_LE(u_w);
+   memcpy(head + 18, &u_le, 4);
+   head[22] = 1; /* height */
+   head[26] = 1; /* planes */
+   head[28] = 1; /* bits per pixel */
+   head[46] = 2; /* palette entries: black, then white */
+   head[58] = head[59] = head[60] = 0xFF;
+   GByteArray *p_bmp              = g_byte_array_new();
+   g_byte_array_append(p_bmp, head, sizeof(head));
+   g_byte_array_set_size(p_bmp, p_bmp->len + u_row);
+   memset(p_bmp->data + sizeof(head), 0, u_row);
+
+   GError     *p_err = NULL;
+   GdkTexture *p_tex = load_bytes(p_bmp->data, p_bmp->len, &p_err);
+   g_byte_array_unref(p_bmp);
+   g_assert_null(p_tex);
+   g_assert_error(p_err, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED);
+   g_error_free(p_err);
+}
+
+/* pixbuf_util_within_bounds(), the check behind the BMP case, at its
+ * edges -- on pixbufs that only CLAIM their size (gdk_pixbuf_new_from_data
+ * wraps a buffer nothing here reads), so 100 megapixels cost four bytes. */
+static void
+test_pixbuf_within_bounds(void) {
+   static guint8 px[4];
+   const struct {
+      int      i_w, i_h;
+      gboolean b_ok;
+   } cases[] = {{1, 1, TRUE},
+                {10000, 10000, TRUE},
+                {GGAZE_IMAGE_MAX_SIDE, 1, TRUE},
+                {10001, 10001, FALSE},
+                {GGAZE_IMAGE_MAX_SIDE + 1, 1, FALSE},
+                {1, GGAZE_IMAGE_MAX_SIDE + 1, FALSE}};
+   for (gsize u = 0; u < G_N_ELEMENTS(cases); u++) {
+      GdkPixbuf *p_pix =
+         gdk_pixbuf_new_from_data(px, GDK_COLORSPACE_RGB, TRUE, 8, cases[u].i_w,
+                                  cases[u].i_h, cases[u].i_w * 4, NULL, NULL);
+      GError *p_err = NULL;
+      g_test_message("%dx%d", cases[u].i_w, cases[u].i_h);
+      g_assert_cmpint(pixbuf_util_within_bounds(p_pix, &p_err), ==,
+                      cases[u].b_ok);
+      if (cases[u].b_ok) {
+         g_assert_no_error(p_err);
+      } else {
+         g_assert_error(p_err, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED);
+         g_clear_error(&p_err);
+         g_assert_false(pixbuf_util_within_bounds(p_pix, NULL));
+      }
+      g_object_unref(p_pix);
+   }
+}
+
 static void
 test_rgba_png(void) {
    /* 5x2 RGBA PNG -> exercises the has-alpha branch of texture_from_pixbuf. */
@@ -2020,6 +2252,16 @@ _add_fixture_tests(void) {
    g_test_add_func("/loader/pixbuf/missing_file", test_missing_file_errors);
    g_test_add_func("/loader/pixbuf/corrupt_jpeg", test_corrupt_jpeg);
    g_test_add_func("/loader/pixbuf/oversized_jpeg", test_oversized_jpeg);
+   g_test_add_func("/loader/pixbuf/oversized_png_refused",
+                   test_oversized_png_refused);
+   g_test_add_func("/loader/pixbuf/png_at_side_cap_loads",
+                   test_png_at_side_cap_loads);
+   g_test_add_func("/loader/pixbuf/oversized_gif_webp_refused",
+                   test_oversized_gif_webp_refused);
+   g_test_add_func("/loader/pixbuf/oversized_decoded_pixbuf_refused",
+                   test_oversized_decoded_pixbuf_refused);
+   g_test_add_func("/loader/pixbuf/pixbuf_within_bounds",
+                   test_pixbuf_within_bounds);
    g_test_add_func("/loader/pixbuf/load_async", test_load_async);
    g_test_add_func("/loader/pixbuf/cancelled_before_decode",
                    test_cancelled_before_decode);

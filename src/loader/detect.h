@@ -68,8 +68,10 @@ gboolean detect_reject_truncated(const guint8 *p_head, gsize u_len,
                                  GError **p_err);
 
 /* Per-dimension / total-pixel caps applied to EVERY decoder's declared or
- * reported dimensions before any allocation sized off them (JPEG header
- * peek, libjpeg output, libjxl basic info, libavif/libheif decoded planes).
+ * reported dimensions before any allocation sized off them (JPEG frame
+ * header, libjpeg output, libjxl basic info, libavif/libheif decoded
+ * planes, and for the GdkPixbuf fallback the size a PNG / GIF / WebP header
+ * declares plus the size of whatever pixbuf it hands back).
  * Defined once here, enforced by detect_dims_within_bounds() below, so the
  * backends cannot drift out of sync -- they used to carry three copies of
  * the same constants and the AVIF backend had no cap at all. 32768 per side
@@ -92,6 +94,34 @@ gboolean detect_reject_truncated(const guint8 *p_head, gsize u_len,
 gboolean detect_dims_within_bounds(const char *c_backend, guint64 u_w,
                                    guint64 u_h, gsize *p_rgba_len,
                                    GError **p_err);
+
+/* The pixel size a PNG, GIF or WebP declares in its first bytes, for the
+ * formats only the GdkPixbuf fallback decodes: a PNG's IHDR, a GIF's
+ * logical screen, a WebP's VP8X canvas or -- in a file without one -- its
+ * VP8 / VP8L frame. All of them sit inside the first
+ * GGAZE_DETECT_SNIFF_LEN bytes, so the loader's sniff buffer is enough.
+ * TRUE with *p_w and *p_h set when p_head is one of those formats and
+ * holds the whole field; FALSE (outputs untouched) for every other format
+ * and for a header cut short or without the structure the size lives in.
+ * Never reads past u_len. The size is the declared one, as untrusted as
+ * the file. */
+gboolean detect_header_dims(const guint8 *p_head, gsize u_len, guint32 *p_w,
+                            guint32 *p_h);
+
+/* The cap, applied to what detect_header_dims() reads: FALSE with a
+ * G_IO_ERROR_NOT_SUPPORTED (p_err may be NULL) when p_head declares a side
+ * over GGAZE_IMAGE_MAX_SIDE or more than GGAZE_IMAGE_MAX_PIXELS; TRUE
+ * otherwise -- including for a format it reads no size of and for a
+ * declared side of 0, which the decoder refuses on its own. It exists
+ * because gdk-pixbuf has no cap of its own that a caller can rely on: a
+ * 12 KB PNG declaring 10001x10001 decoded to 100 megapixels (task sn4),
+ * and on a glycin desktop a 43-byte GIF declaring 20000x20000 does not
+ * come back at all. A PNG whose first chunk is not IHDR is refused here
+ * too (G_IO_ERROR_INVALID_DATA): no decoder accepts one, and a size that
+ * cannot be read where every decoder reads it is not a small size (the
+ * lesson of rn4). */
+gboolean detect_header_within_bounds(const guint8 *p_head, gsize u_len,
+                                     GError **p_err);
 
 /* --- the JPEG frame-header walk -------------------------------------------
  *

@@ -462,7 +462,12 @@ loader_load_pixbuf_scaled(GFile *p_file, int i_max_px, GCancellable *p_cancel,
                   "cannot scale a non-local file");
       return (NULL);
    }
-   if (!_reject_oversized_jpeg_path(c_path, p_err)) {
+   /* The declared size, before gdk-pixbuf sizes its decode off it: a
+    * JPEG's frame header (a walk of the file) and a PNG / GIF / WebP's
+    * header field (in the sniff buffer already). gdk-pixbuf scales the
+    * result down to i_max_px, but only after decoding at full size. */
+   if (!_reject_oversized_jpeg_path(c_path, p_err) ||
+       !detect_header_within_bounds(head, (gsize)i_read, p_err)) {
       g_free(c_path);
       return (NULL);
    }
