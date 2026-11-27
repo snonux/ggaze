@@ -146,6 +146,36 @@ test_destinations_reject_bad(void) {
    settings_delete(p_s);
 }
 
+/* do4: the lists are validated when READ too. A value stored behind the
+ * setters' back (gsettings set ..., dconf-editor) used to reach the engines
+ * as it stood: a destination "rel/x" or "~/keep" is a path relative to the
+ * process's working directory for the mover. */
+static void
+test_lists_drop_invalid_on_read(void) {
+   Settings *p_s  = new_settings();
+   GVariant *p_in = g_variant_new_parsed(
+      "[('ok', '/tmp/x'), ('bad', 'rel/x'), ('tilde', '~/keep'), ('', '/y'),"
+      " ('empty', '')]");
+   g_assert_true(
+      g_settings_set_value(settings_get_gsettings(p_s), "destinations", p_in));
+   GPtrArray *p = settings_get_destinations(p_s);
+   g_assert_cmpuint(p->len, ==, 1);
+   g_assert_cmpstr(((const SettingsPair *)g_ptr_array_index(p, 0))->c_name, ==,
+                   "ok");
+   g_ptr_array_unref(p);
+
+   /* A command list has no path rule: only empty halves are dropped. */
+   p_in = g_variant_new_parsed("[('gimp', 'gimp %f'), ('', 'x'), ('y', '')]");
+   g_assert_true(
+      g_settings_set_value(settings_get_gsettings(p_s), "editors", p_in));
+   p = settings_get_editors(p_s);
+   g_assert_cmpuint(p->len, ==, 1);
+   g_assert_cmpstr(((const SettingsPair *)g_ptr_array_index(p, 0))->c_value, ==,
+                   "gimp %f");
+   g_ptr_array_unref(p);
+   settings_delete(p_s);
+}
+
 static void
 test_editors_scripts_presets(void) {
    Settings *p_s = new_settings();
@@ -200,6 +230,8 @@ main(int argc, char **argv) {
                    test_destinations_roundtrip);
    g_test_add_func("/settings/destinations_reject_bad",
                    test_destinations_reject_bad);
+   g_test_add_func("/settings/lists_drop_invalid_on_read",
+                   test_lists_drop_invalid_on_read);
    g_test_add_func("/settings/editors_scripts_presets",
                    test_editors_scripts_presets);
    g_test_add_func("/settings/get_gsettings", test_get_gsettings_nonnull);

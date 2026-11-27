@@ -22,9 +22,13 @@ _new_pair_array(void) {
 
 /* Read an a(ss) key into a fresh GPtrArray of SettingsPair*. The key is read
  * via g_settings_get_value so the variant type is exact; a missing/empty key
- * yields a zero-length array. */
+ * yields a zero-length array. Entries that settings_pair_valid refuses are
+ * left out, exactly as _set_pairs leaves them out when writing: the store
+ * can be edited behind the setters' back (gsettings set, dconf-editor), and
+ * an unchecked destination such as "~/keep" or "rel/x" would be taken by
+ * the mover as a path relative to the process's working directory. */
 static GPtrArray *
-_get_pairs(GSettings *p_gs, const char *c_key) {
+_get_pairs(GSettings *p_gs, const char *c_key, gboolean b_require_path) {
    GPtrArray   *p_out = _new_pair_array();
    GVariant    *p_v   = g_settings_get_value(p_gs, c_key);
    GVariantIter t_iter;
@@ -32,7 +36,9 @@ _get_pairs(GSettings *p_gs, const char *c_key) {
    const gchar *c_name;
    const gchar *c_value;
    while (g_variant_iter_next(&t_iter, "(ss)", &c_name, &c_value)) {
-      g_ptr_array_add(p_out, settings_pair_new(c_name, c_value));
+      if (settings_pair_valid(c_name, c_value, b_require_path)) {
+         g_ptr_array_add(p_out, settings_pair_new(c_name, c_value));
+      }
       g_free((gpointer)c_name);
       g_free((gpointer)c_value);
    }
@@ -84,7 +90,7 @@ _set_pairs(Settings *p_s, const char *c_key, const GPtrArray *p_pairs,
 Settings *
 settings_new(void) {
    GSettings *p_gs = g_settings_new(GGAZE_SETTINGS_SCHEMA_ID);
-   return settings_new_for_gsettings(p_gs);
+   return (settings_new_for_gsettings(p_gs));
 }
 
 Settings *
@@ -226,43 +232,43 @@ settings_set_enhance_preview_thumbnails(Settings *p_s, gboolean b_enabled) {
 GPtrArray *
 settings_get_destinations(Settings *p_s) {
    g_return_val_if_fail(p_s != NULL, _new_pair_array());
-   return _get_pairs(p_s->p_gs, "destinations");
+   return (_get_pairs(p_s->p_gs, "destinations", TRUE));
 }
 
 GPtrArray *
 settings_get_editors(Settings *p_s) {
    g_return_val_if_fail(p_s != NULL, _new_pair_array());
-   return _get_pairs(p_s->p_gs, "editors");
+   return (_get_pairs(p_s->p_gs, "editors", FALSE));
 }
 
 GPtrArray *
 settings_get_scripts(Settings *p_s) {
    g_return_val_if_fail(p_s != NULL, _new_pair_array());
-   return _get_pairs(p_s->p_gs, "scripts");
+   return (_get_pairs(p_s->p_gs, "scripts", FALSE));
 }
 
 GPtrArray *
 settings_get_enhance_presets(Settings *p_s) {
    g_return_val_if_fail(p_s != NULL, _new_pair_array());
-   return _get_pairs(p_s->p_gs, "enhance-presets");
+   return (_get_pairs(p_s->p_gs, "enhance-presets", FALSE));
 }
 
 guint
 settings_set_destinations(Settings *p_s, const GPtrArray *p_pairs) {
-   return _set_pairs(p_s, "destinations", p_pairs, TRUE);
+   return (_set_pairs(p_s, "destinations", p_pairs, TRUE));
 }
 
 guint
 settings_set_editors(Settings *p_s, const GPtrArray *p_pairs) {
-   return _set_pairs(p_s, "editors", p_pairs, FALSE);
+   return (_set_pairs(p_s, "editors", p_pairs, FALSE));
 }
 
 guint
 settings_set_scripts(Settings *p_s, const GPtrArray *p_pairs) {
-   return _set_pairs(p_s, "scripts", p_pairs, FALSE);
+   return (_set_pairs(p_s, "scripts", p_pairs, FALSE));
 }
 
 guint
 settings_set_enhance_presets(Settings *p_s, const GPtrArray *p_pairs) {
-   return _set_pairs(p_s, "enhance-presets", p_pairs, FALSE);
+   return (_set_pairs(p_s, "enhance-presets", p_pairs, FALSE));
 }
