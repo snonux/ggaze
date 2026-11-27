@@ -2,8 +2,40 @@
 # + app icon. `meson install` lays out the app, compiles the schema, and
 # refreshes the desktop database.
 
-install_data('org.buetow.ggaze.desktop',
-   install_dir : join_paths(get_option('datadir'), 'applications'))
+# The desktop entry claims the types this build can open, one per extension
+# the navigator lists (src/navigator.c IMAGE_EXTS), plus folders. JPEG XL is
+# the one type a build may be unable to open at all: without the jxl feature
+# the loader refuses it outright rather than hand it to GdkPixbuf
+# (src/loader/loader.c _refuse_unbuilt_format), so such a build must not
+# offer itself for it. AVIF / HEIF fall back to GdkPixbuf's own loaders.
+ggaze_mimetypes = [
+   'image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/tiff',
+   'image/bmp', 'image/svg+xml', 'image/vnd.microsoft.icon',
+   'image/avif', 'image/heif', 'image/heic',
+]
+if jxl_dep.found()
+   ggaze_mimetypes += ['image/jxl']
+endif
+ggaze_mimetypes += ['inode/directory']
+
+desktop_conf = configuration_data()
+desktop_conf.set('GGAZE_MIMETYPES', ';'.join(ggaze_mimetypes) + ';')
+ggaze_desktop = configure_file(
+   input : 'org.buetow.ggaze.desktop.in',
+   output : 'org.buetow.ggaze.desktop',
+   configuration : desktop_conf,
+   install : true,
+   install_dir : join_paths(get_option('datadir'), 'applications'),
+)
+
+# The entry must stay a valid desktop file whatever the feature set (the
+# tool is in desktop-file-utils, which the install step needs anyway).
+desktop_file_validate = find_program('desktop-file-validate', required : false)
+if desktop_file_validate.found()
+   test('desktop_entry', desktop_file_validate,
+      args : [ggaze_desktop],
+      suite : 'unit')
+endif
 
 install_data('org.buetow.ggaze.metainfo.xml',
    install_dir : join_paths(get_option('datadir'), 'metainfo'))

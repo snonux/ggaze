@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Name=ggaze
+GenericName=Image Viewer
+Comment=Fast native image viewer for culling camera shoots
+# %F: every selected file goes into ONE launch, so several files open the
+# first one's folder in the grid (with %f the file manager started one open
+# per file and the last one won). MimeType is filled in by data/meson.build
+# from the features this build has.
+Exec=ggaze %F
+Icon=ggaze
+Terminal=false
+StartupNotify=true
+Categories=Graphics;Viewer;Photography;
+MimeType=@GGAZE_MIMETYPES@
+Keywords=image;viewer;photo;camera;culling;
