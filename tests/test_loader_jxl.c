@@ -9,8 +9,10 @@
  *     ysize must be rejected (GError) before any allocation — the decoder
  *     rule: bad files never crash, never abort on OOM.
  * The oversized codestream is built in-test with a LSB-first bit writer so no
- * binary fixture is required for it. Only compiled/linked when the meson
- * feature `jxl` is enabled (jxl_dep.found()). No display needed.
+ * binary fixture is required for it. An animated JXL (encoded in-test with
+ * libjxl's encoder) must open as its first frame (task un4). Only
+ * compiled/linked when the meson feature `jxl` is enabled
+ * (jxl_dep.found()). No display needed.
  *
  * Copyright (c) 2026 ggaze contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -21,6 +23,8 @@
 #include <gdk/gdk.h>
 #include <gio/gio.h>
 #include <glib.h>
+#include <jxl/encode.h>
+#include <string.h>
 #include <unistd.h>
 
 /* --- LSB-first bit writer for crafting a JXL codestream header ------------ */
@@ -220,6 +224,108 @@ test_jxl_peek_dimensions(void) {
    }
 }
 
+/* --- animated JXL (task un4) ---------------------------------------------- */
+
+enum {
+   ANIM_SIDE   = 16,  /* the frames are ANIM_SIDE x ANIM_SIDE */
+   ANIM_GREY_0 = 40,  /* frame 0 is solid this grey ... */
+   ANIM_GREY_1 = 200, /* ... and frame 1 this one */
+};
+
+/* Queue the two solid grey frames of the animation on p_enc. */
+static void
+_anim_add_frames(JxlEncoder *p_enc) {
+   const guint8   a_grey[] = {ANIM_GREY_0, ANIM_GREY_1};
+   JxlPixelFormat st_fmt   = {3, JXL_TYPE_UINT8, JXL_NATIVE_ENDIAN, 0};
+   guint8         a_px[ANIM_SIDE * ANIM_SIDE * 3];
+   for (guint u = 0; u < G_N_ELEMENTS(a_grey); u++) {
+      JxlFrameHeader st_head;
+      JxlEncoderInitFrameHeader(&st_head);
+      st_head.duration = 5;
+
+      JxlEncoderFrameSettings *p_fs =
+         JxlEncoderFrameSettingsCreate(p_enc, NULL);
+      g_assert_cmpint(JxlEncoderSetFrameHeader(p_fs, &st_head), ==,
+                      JXL_ENC_SUCCESS);
+      memset(a_px, a_grey[u], sizeof(a_px));
+      g_assert_cmpint(
+         JxlEncoderAddImageFrame(p_fs, &st_fmt, a_px, sizeof(a_px)), ==,
+         JXL_ENC_SUCCESS);
+   }
+   JxlEncoderCloseInput(p_enc);
+}
+
+/* Encode a two-frame animated JXL (ANIM_SIDE square, frame 0 solid
+ * ANIM_GREY_0, frame 1 solid ANIM_GREY_1) with libjxl's own encoder, which
+ * the library the backend links always carries. (transfer full) */
+static GByteArray *
+_build_animated_jxl(void) {
+   JxlEncoder *p_enc = JxlEncoderCreate(NULL);
+   g_assert_nonnull(p_enc);
+   JxlBasicInfo st_info;
+   JxlEncoderInitBasicInfo(&st_info);
+   st_info.xsize                     = ANIM_SIDE;
+   st_info.ysize                     = ANIM_SIDE;
+   st_info.have_animation            = JXL_TRUE;
+   st_info.animation.tps_numerator   = 10;
+   st_info.animation.tps_denominator = 1;
+   st_info.uses_original_profile     = JXL_FALSE;
+   g_assert_cmpint(JxlEncoderSetBasicInfo(p_enc, &st_info), ==,
+                   JXL_ENC_SUCCESS);
+   JxlColorEncoding st_color;
+   JxlColorEncodingSetToSRGB(&st_color, JXL_FALSE);
+   g_assert_cmpint(JxlEncoderSetColorEncoding(p_enc, &st_color), ==,
+                   JXL_ENC_SUCCESS);
+   _anim_add_frames(p_enc);
+
+   GByteArray      *p_out = g_byte_array_new();
+   JxlEncoderStatus e_st  = JXL_ENC_NEED_MORE_OUTPUT;
+   while (e_st == JXL_ENC_NEED_MORE_OUTPUT) {
+      guint8  a_buf[4096];
+      guint8 *p_next  = a_buf;
+      size_t  u_avail = sizeof(a_buf);
+      e_st            = JxlEncoderProcessOutput(p_enc, &p_next, &u_avail);
+      g_byte_array_append(p_out, a_buf, (guint)(sizeof(a_buf) - u_avail));
+   }
+   g_assert_cmpint(e_st, ==, JXL_ENC_SUCCESS);
+   JxlEncoderDestroy(p_enc);
+   return (p_out);
+}
+
+/* An animated JXL is shown as its first frame, like every format ggaze does
+ * not play. Pre-fix the backend kept driving the decoder after frame 0,
+ * libjxl asked for an output buffer for frame 1 and the load failed with
+ * "jxl: unexpected decoder status 5": no picture, and no dimensions for the
+ * info card either. The pixels must be frame 0's, not the last frame's. */
+static void
+test_jxl_animated_first_frame(void) {
+   GByteArray *p_jxl = _build_animated_jxl();
+   gchar      *c_tmp = _write_tmp(p_jxl->data, p_jxl->len);
+   g_byte_array_unref(p_jxl);
+   GFile      *p_file = g_file_new_for_path(c_tmp);
+   GError     *p_err  = NULL;
+   GdkTexture *p_tex  = loader_load(p_file, NULL, &p_err);
+   g_assert_no_error(p_err);
+   g_assert_nonnull(p_tex);
+   g_assert_cmpint(gdk_texture_get_width(p_tex), ==, ANIM_SIDE);
+   g_assert_cmpint(gdk_texture_get_height(p_tex), ==, ANIM_SIDE);
+   guchar a_px[ANIM_SIDE * ANIM_SIDE * 4];
+   gdk_texture_download(p_tex, a_px, ANIM_SIDE * 4);
+   const gsize u_mid = (ANIM_SIDE / 2 * ANIM_SIDE + ANIM_SIDE / 2) * 4;
+   for (guint u = 0; u < 3; u++) { /* lossy: near frame 0's grey */
+      g_assert_cmpint(a_px[u_mid + u], >, ANIM_GREY_0 - 20);
+      g_assert_cmpint(a_px[u_mid + u], <, ANIM_GREY_0 + 20);
+   }
+   int i_w = 0, i_h = 0;
+   g_assert_true(loader_peek_dimensions(p_file, &i_w, &i_h));
+   g_assert_cmpint(i_w, ==, ANIM_SIDE);
+   g_assert_cmpint(i_h, ==, ANIM_SIDE);
+   g_object_unref(p_tex);
+   g_object_unref(p_file);
+   unlink(c_tmp);
+   g_free(c_tmp);
+}
+
 int
 main(int i_argc, char **c_argv) {
    g_test_init(&i_argc, &c_argv, NULL);
@@ -228,5 +334,7 @@ main(int i_argc, char **c_argv) {
    g_test_add_func("/loader/jxl/oversized", test_jxl_oversized);
    g_test_add_func("/loader/jxl/cancelled", test_jxl_cancelled);
    g_test_add_func("/loader/jxl/peek_dimensions", test_jxl_peek_dimensions);
+   g_test_add_func("/loader/jxl/animated_first_frame",
+                   test_jxl_animated_first_frame);
    return (g_test_run());
 }

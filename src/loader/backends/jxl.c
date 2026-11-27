@@ -6,6 +6,8 @@
  * container's orientation itself by default, so the texture is upright --
  * but JxlBasicInfo's xsize/ysize are the PRE-orientation dimensions, so for
  * the transposing orientations (5-8) the texture is declared ysize x xsize.
+ * An animated JXL is shown as a still of its first frame (ggaze plays only
+ * GIF and WebP): the decode stops at the first complete frame.
  * Compiled only when meson feature `jxl` is enabled.
  *
  * Safety: the decoder is treated as untrusted input. Declared xsize/ysize
@@ -107,22 +109,34 @@ _jxl_on_basic_info(JxlDecoder *p_dec, JxlState *p_st, GError **p_err) {
    return (TRUE);
 }
 
-/* Drive the decoder to JXL_DEC_SUCCESS. Returns FALSE with a GError on a
- * decode error, truncated input, or any status we did not subscribe to. */
+/* Drive the decoder to its first JXL_DEC_FULL_IMAGE and stop there: the
+ * output buffer then holds the whole first frame, which is all ggaze shows
+ * of a JXL. Driving on to JXL_DEC_SUCCESS is not an option for an animated
+ * file -- libjxl asks for an output buffer for the next frame
+ * (JXL_DEC_NEED_IMAGE_OUT_BUFFER), none was registered, and the load used
+ * to fail on that status, so an animated JXL could not be opened at all.
+ * Frames are coalesced by default, so the first full image is the first
+ * frame as displayed. Returns FALSE with a GError on a decode error,
+ * truncated input, a stream that ends without an image, or any status we
+ * did not subscribe to. */
 static gboolean
 _jxl_process(JxlDecoder *p_dec, JxlState *p_st, GError **p_err) {
    for (;;) {
       JxlDecoderStatus e_st = JxlDecoderProcessInput(p_dec);
       switch (e_st) {
-      case JXL_DEC_SUCCESS:
-         return (p_st->p_pixels != NULL);
+      case JXL_DEC_FULL_IMAGE:
+         return (TRUE); /* the buffer set at BASIC_INFO is filled */
       case JXL_DEC_BASIC_INFO:
          if (!_jxl_on_basic_info(p_dec, p_st, p_err)) {
             return (FALSE);
          }
          break;
-      case JXL_DEC_FULL_IMAGE:
-         break; /* pixels are filled; continue to SUCCESS */
+      case JXL_DEC_SUCCESS:
+         /* The stream ended and no frame was ever completed: whatever the
+          * buffer holds, it is not a picture. */
+         g_set_error(p_err, G_IO_ERROR, G_IO_ERROR_FAILED,
+                     "jxl: no image in the stream");
+         return (FALSE);
       case JXL_DEC_ERROR:
       case JXL_DEC_NEED_MORE_INPUT:
          g_set_error(p_err, G_IO_ERROR, G_IO_ERROR_FAILED,
