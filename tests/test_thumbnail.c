@@ -349,15 +349,18 @@ test_oversized_jpeg(void) {
    g_free(c_tmp);
 }
 
+/* The first 64 KiB of a JPEG were all the loader's size guard used to read
+ * (detect.h's former GGAZE_JPEG_PEEK_LEN); the padded files below put the
+ * frame header past it. */
+#define GGAZE_OLD_JPEG_PEEK_PREFIX 65536u
+
 /* Prepend a maximal-length (65533-byte, the largest a JPEG marker segment may
  * legally declare) filler APP0 segment ahead of p_src's SOI+rest, pushing
- * whatever follows (here, an already huge-patched SOF0) past
- * GGAZE_JPEG_PEEK_LEN. Mirrors tests/test_detect.c's direct-unit version of
- * this same construction. Returns a newly g_malloc'd buffer (caller frees
- * with g_free) via *p_out_len. */
+ * whatever follows (p_src's frame header, huge-patched or honest) past
+ * GGAZE_OLD_JPEG_PEEK_PREFIX. Returns a newly g_malloc'd buffer (caller
+ * frees with g_free) via *p_out_len. */
 static guint8 *
-_build_padded_oversized_jpeg(const guint8 *p_src, gsize u_src_len,
-                             gsize *p_out_len) {
+_build_padded_jpeg(const guint8 *p_src, gsize u_src_len, gsize *p_out_len) {
    const guint16 u_fill_seglen = 0xFFFD; /* max length, incl. itself */
    GByteArray   *p_out         = g_byte_array_new();
    const guint8  soi[]         = {0xFF, 0xD8};
@@ -375,15 +378,48 @@ _build_padded_oversized_jpeg(const guint8 *p_src, gsize u_src_len,
    return (g_byte_array_free(p_out, FALSE));
 }
 
-/* mu0 review round 3: the CRITICAL bypass. detect_jpeg_peek_dims_from_path()
- * only scans a bounded GGAZE_JPEG_PEEK_LEN (64KB) prefix; a filler marker
- * segment ahead of the huge-patched SOF0 pushes it past that prefix, so the
- * scan used to come back as plain "no SOF found" and
- * _thumb_reject_if_oversized_jpeg() treated that the same as "not a JPEG,
- * safe to proceed" -- reintroducing the exact ~28-30s GdkPixbuf stall this
- * task exists to close. Exercises the REAL public entry point
- * (thumbnail_get_async()) and asserts the fixed fail-closed behavior: a fast
- * G_IO_ERROR, not a multi-second stall. */
+/* Negative of the test below (task rn4): an HONEST 6x3 frame header behind
+ * the same filler -- which is what a camera JPEG with a full-size EXIF
+ * preview looks like -- gets its thumbnail. While the guard read a fixed
+ * 64 KiB prefix it could not see this frame header, failed closed and the
+ * grid cell stayed empty in a build without the jpeg backend (101 of the
+ * 601 JPEGs in the local corpus). */
+static void
+test_padded_past_prefix_small_jpeg(void) {
+   char  *c_src = g_build_filename(GGAZE_FX_DIR, "plain.jpg", NULL);
+   gchar *p_buf = NULL;
+   gsize  u_len = 0;
+   g_assert_true(g_file_get_contents(c_src, &p_buf, &u_len, NULL));
+   g_free(c_src);
+   gsize   u_padded_len;
+   guint8 *p_padded = _build_padded_jpeg((guint8 *)p_buf, u_len, &u_padded_len);
+   g_free(p_buf);
+   g_assert_cmpuint(u_padded_len, >, GGAZE_OLD_JPEG_PEEK_PREFIX);
+   gchar *c_tmp = _write_tmp_bytes("ggaze-thumb-padded-small-XXXXXX", p_padded,
+                                   u_padded_len);
+   g_free(p_padded);
+
+   GFile      *p_file = g_file_new_for_path(c_tmp);
+   GdkTexture *p_tex  = _get_thumb_fresh(p_file, 128);
+   g_assert_nonnull(p_tex);
+   g_assert_cmpint(gdk_texture_get_width(p_tex), ==,
+                   2 * gdk_texture_get_height(p_tex)); /* 6x3's aspect */
+   g_object_unref(p_tex);
+   g_object_unref(p_file);
+   unlink(c_tmp);
+   g_free(c_tmp);
+}
+
+/* mu0 review round 3: the CRITICAL bypass. The size guard only scanned a
+ * bounded 64 KiB prefix then; a filler marker segment ahead of the
+ * huge-patched SOF0 pushes it past that prefix, so the scan used to come
+ * back as plain "no SOF found" and the thumbnail path treated that the same
+ * as "not a JPEG, safe to proceed" -- reintroducing the exact ~28-30s
+ * GdkPixbuf stall the guard exists to close. Since rn4 the guard walks the
+ * segments to the frame header wherever it is, so this file is refused for
+ * the size it declares. Exercises the REAL public entry point
+ * (thumbnail_get_async()) and asserts a fast G_IO_ERROR, not a multi-second
+ * stall. */
 static void
 test_padded_past_prefix_oversized_jpeg(void) {
    char  *c_src = g_build_filename(GGAZE_FX_DIR, "plain.jpg", NULL);
@@ -394,10 +430,9 @@ test_padded_past_prefix_oversized_jpeg(void) {
    _patch_sof_dims_huge((guint8 *)p_buf, u_len);
 
    gsize   u_padded_len;
-   guint8 *p_padded =
-      _build_padded_oversized_jpeg((guint8 *)p_buf, u_len, &u_padded_len);
+   guint8 *p_padded = _build_padded_jpeg((guint8 *)p_buf, u_len, &u_padded_len);
    g_free(p_buf);
-   g_assert_cmpuint(u_padded_len, >, GGAZE_JPEG_PEEK_LEN);
+   g_assert_cmpuint(u_padded_len, >, GGAZE_OLD_JPEG_PEEK_PREFIX);
    gchar *c_tmp = _write_tmp_bytes("ggaze-thumb-padded-oversized-XXXXXX",
                                    p_padded, u_padded_len);
    g_free(p_padded);
@@ -1319,6 +1354,8 @@ _add_cache_tests(void) {
 static void
 _add_gate_tests(void) {
    g_test_add_func("/thumbnail/oversized_jpeg", test_oversized_jpeg);
+   g_test_add_func("/thumbnail/padded_past_prefix_small_jpeg",
+                   test_padded_past_prefix_small_jpeg);
    g_test_add_func("/thumbnail/padded_past_prefix_oversized_jpeg",
                    test_padded_past_prefix_oversized_jpeg);
    g_test_add_func("/thumbnail/truncated_jxl_fails_fast",

@@ -154,8 +154,10 @@ gboolean loader_sniff_bytes_for_fallback(const guint8 *p_bytes, gsize u_len,
  * JXL and spawns a sandbox for a valid one. FALSE when they cannot be
  * determined, including for an empty, truncated or not-built-in file (never
  * handed to gdk-pixbuf) and for a JPEG whose declared size is over the cap
- * or whose SOF lies past the scanned prefix (fails closed like the thumbnail
- * path, without asking gdk-pixbuf). A JPEG declaring a zero side
+ * or that has no frame header the decoders would agree on (detect.h; fails
+ * closed like the load and thumbnail paths, without asking gdk-pixbuf).
+ * The frame header is found wherever it lies, however much EXIF a camera
+ * put ahead of it. A JPEG declaring a zero side
  * (DNL-deferred height) is never reported as sized. Callers gathering info
  * for arbitrary files should run in a worker (the decode path). */
 gboolean loader_peek_dimensions(GFile *p_file, int *p_w, int *p_h);

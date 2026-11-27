@@ -56,6 +56,7 @@
 
 #include "ggaze-config.h"
 #include "loader/animation.h"
+#include "jpeg_layouts.h"
 #include "loader/detect.h"
 #include "mem_file.h"
 #include "open_counter.h"
@@ -186,14 +187,17 @@ static void
 test_corrupt_jpeg(void) {
    /* Corrupt JPEG: SOI + APP0 marker, then zeros instead of image data.
     * Padded to 64 bytes so it clears the truncation gate (25 bytes for a
-    * JPEG) and it is really GdkPixbuf that produces the error. */
+    * JPEG). It has no frame header, and since rn4 that is the loader's own
+    * refusal in every build -- a JPEG whose size cannot be read is not
+    * handed to a decoder to find out -- not GdkPixbuf's error any more:
+    * INVALID_DATA, like the gate's, but naming the frame header. */
    guint8      h[64] = {0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 'J', 'F',
                         'I',  'F',  0,    1,    1,    0,    0,   0};
    GError     *p_err = NULL;
    GdkTexture *p_tex = load_bytes(h, G_N_ELEMENTS(h), &p_err);
    g_assert_null(p_tex);
-   g_assert_nonnull(p_err);
-   g_assert_false(g_error_matches(p_err, G_IO_ERROR, G_IO_ERROR_INVALID_DATA));
+   g_assert_error(p_err, G_IO_ERROR, G_IO_ERROR_INVALID_DATA);
+   g_assert_nonnull(strstr(p_err->message, "frame header"));
    g_error_free(p_err);
 }
 
@@ -807,17 +811,20 @@ _build_sof_jpeg(guint8 *p_out, guint16 u_w, guint16 u_h) {
    p_out[10] = (guint8)(u_w & 0xFF);
 }
 
-/* detect_jpeg_peek_dims_from_path() must read min(file, 64 KB), not
+/* detect_jpeg_peek_dims_from_path() must read the bytes the file has, not
  * "whatever the first read() returned", for the same reason as the sniff:
  * with a single g_input_stream_read() a 10-byte first chunk was scanned as
  * the whole file, its SOF payload was cut off, the peek reported NOT_JPEG
  * and loader_peek_dimensions() fell through to gdk-pixbuf's header parse
  * -- a third open, the very sandbox spawn the SOF peek exists to avoid,
  * and the wrong verdict for a FIFO, a pipe or a GVFS stream that happens
- * to deliver in pieces. With read_all the oversized header is seen whole
- * in session two and refused there: FALSE, and exactly two sessions
- * (sniff + SOF peek). Reverting detect.c to a single read makes this
- * assert 3. */
+ * to deliver in pieces. The walk's reads are read_alls over a buffered
+ * stream (streamread_exact), so the frame header cut by the first chunk
+ * is completed from the second and the oversized size refused there:
+ * FALSE, and exactly two sessions (sniff + walk). A walk that took the
+ * short first read for the end of the file would report no frame header
+ * -- also FALSE in two sessions since rn4, which is why the size-reporting
+ * twin of this case is test_fifo_two_chunk_jpeg_peek_sized below. */
 static void
 test_fifo_two_chunk_jpeg_peek(void) {
    guint8 jpg[GGAZE_SOF_JPEG_LEN];
@@ -832,6 +839,28 @@ test_fifo_two_chunk_jpeg_peek(void) {
    gboolean b_ok    = loader_peek_dimensions(p_file, &i_w, &i_h);
    guint    u_opens = _fifo_finish(&s_writer);
    g_assert_false(b_ok);
+   g_assert_cmpuint(u_opens, ==, 2);
+   g_object_unref(p_file);
+}
+
+/* The same two-chunk delivery of an honest 6x3 frame header: the first
+ * chunk ends one byte into the width, so only a walk that reads on into
+ * the second chunk can report 6x3 -- TRUE, in two sessions. */
+static void
+test_fifo_two_chunk_jpeg_peek_sized(void) {
+   guint8 jpg[GGAZE_SOF_JPEG_LEN];
+   _build_sof_jpeg(jpg, 6, 3);
+   FifoWriter s_writer = {
+      .p_img = jpg, .u_len = sizeof(jpg), .u_first_chunk = 10};
+   _fifo_start(&s_writer);
+
+   GFile   *p_file = g_file_new_for_path(s_writer.c_fifo);
+   int      i_w = -1, i_h = -1;
+   gboolean b_ok    = loader_peek_dimensions(p_file, &i_w, &i_h);
+   guint    u_opens = _fifo_finish(&s_writer);
+   g_assert_true(b_ok);
+   g_assert_cmpint(i_w, ==, 6);
+   g_assert_cmpint(i_h, ==, 3);
    g_assert_cmpuint(u_opens, ==, 2);
    g_object_unref(p_file);
 }
@@ -916,52 +945,119 @@ test_zero_height_jpeg_peek_is_false(void) {
    g_assert_cmpuint(u_opens, ==, 3);
 }
 
-/* A JPEG with no SOF at all (SOI, an APP0, then zero fill to the end of
- * the file): detect's scan reaches the end of the WHOLE file without a
- * frame header, a definitive "nothing to size here" that cannot hide a
- * large declared size, so the peek defers to gdk-pixbuf's header parse
- * (third open) -- the same courtesy loader_load_pixbuf_scaled() extends to
- * such a file -- which then fails it. Distinct from the padded case below,
- * where the scan ran out of PREFIX, not file. */
+/* A JPEG with no frame header at all (SOI, an APP0, then zero fill to the
+ * end of the file): the walk ends without a size, and the peek refuses it
+ * WITHOUT asking gdk-pixbuf -- exactly two opens (sniff + walk). Before
+ * rn4 this deferred to gdk-pixbuf's header parse (a third open), on the
+ * theory that a file without a frame header cannot hide a large one; the
+ * crafted layouts showed "no frame header found" is precisely what a
+ * hidden one looks like, so the loader refuses such a file everywhere and
+ * the info card does not size what the loader will not load. */
 static void
-test_sofless_jpeg_peek_defers_to_pixbuf(void) {
+test_sofless_jpeg_peek_refused_without_pixbuf(void) {
    guint8 jpg[64] = {0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 'J', 'F',
                      'I',  'F',  0,    1,    1,    0,    0,   0};
    guint  u_opens = 0;
    g_assert_false(_peek_counting_opens(jpg, sizeof(jpg), &u_opens));
-   g_assert_cmpuint(u_opens, ==, 3);
+   g_assert_cmpuint(u_opens, ==, 2);
 }
 
-/* A SOF pushed past the 64 KB peek prefix by a maximal filler segment:
- * detect reports GGAZE_JPEG_PEEK_INCONCLUSIVE, and the peek fails closed
- * (FALSE, fast) like the thumbnail path does for the same file, instead of
- * handing the file to gdk-pixbuf to find the SOF for it. The declared size
- * behind the filler is a perfectly acceptable 6x3, so a fall-through would
- * show up as TRUE here -- but only if gdk-pixbuf's header parse got past
- * the filler, which is a decoder's choice; the open count is not: exactly
- * two (sniff + SOF peek), so gdk-pixbuf was never asked, whatever it
- * would have said. */
-static void
-test_padded_past_prefix_jpeg_peek_refused(void) {
-   const guint16 u_seglen   = 0xFFFD; /* max marker segment length */
-   GByteArray   *p_buf      = g_byte_array_new();
-   const guint8  soi_app0[] = {0xFF,
-                               0xD8,
-                               0xFF,
-                               0xE0,
-                               (guint8)(u_seglen >> 8),
-                               (guint8)(u_seglen & 0xFF)};
-   g_byte_array_append(p_buf, soi_app0, sizeof(soi_app0));
-   g_byte_array_set_size(p_buf, p_buf->len + u_seglen - 2); /* zero fill */
-   guint8 tail[64];
-   _build_sof_jpeg(tail, 6, 3);
-   g_byte_array_append(p_buf, tail + 2, sizeof(tail) - 2); /* skip its SOI */
-   g_assert_cmpuint(p_buf->len, >, GGAZE_JPEG_PEEK_LEN);
+/* loader_peek_dimensions() on a temp file holding p_jpg (consumed): the
+ * verdict, with the size in *p_w and *p_h and the open count in *p_opens.
+ * Like _peek_counting_opens(), which discards the size. */
+static gboolean
+_peek_dims_counting_opens(GByteArray *p_jpg, int *p_w, int *p_h,
+                          guint *p_opens) {
+   OpenCounter s_counter;
+   _open_counter_start(&s_counter, p_jpg->data, p_jpg->len);
+   g_byte_array_unref(p_jpg);
+   GFile   *p_file = g_file_new_for_path(s_counter.c_path);
+   gboolean b_ok   = loader_peek_dimensions(p_file, p_w, p_h);
+   *p_opens        = _open_counter_finish(&s_counter);
+   g_object_unref(p_file);
+   return (b_ok);
+}
 
+/* A frame header behind 80 KiB of APPn segments -- the layout of a camera
+ * JPEG with a full-size EXIF preview, failure path C of rn4 -- is sized:
+ * 6x3, by the walk alone (two opens: sniff + walk, no gdk-pixbuf). The old
+ * peek read a 64 KiB prefix, called this "inconclusive" and refused it, and
+ * this test pinned that refusal; 101 of the 601 JPEGs in the local corpus
+ * showed "Size unknown (not decodable)" on the info card because of it. */
+static void
+test_padded_jpeg_peek_is_sized(void) {
+   int   i_w = -1, i_h = -1;
    guint u_opens = 0;
-   g_assert_false(_peek_counting_opens(p_buf->data, p_buf->len, &u_opens));
+   g_assert_true(_peek_dims_counting_opens(ggtest_jpeg_layout_padded_small(),
+                                           &i_w, &i_h, &u_opens));
+   g_assert_cmpint(i_w, ==, 6);
+   g_assert_cmpint(i_h, ==, 3);
    g_assert_cmpuint(u_opens, ==, 2);
-   g_byte_array_unref(p_buf);
+}
+
+/* The guard behind the same padding: a huge frame header there is refused
+ * for what it declares, still without asking gdk-pixbuf. So are the
+ * crafted layouts that used to get a decoy past the peek (A: FF 00; a
+ * restart marker ahead of the frame header) or to make it shrug (B: a COM
+ * of length 0). */
+static void
+test_crafted_jpeg_peek_refused(void) {
+   GByteArray *p_cases[] = {
+      ggtest_jpeg_layout_padded_huge(),
+      ggtest_jpeg_layout_ff00_hop(),
+      ggtest_jpeg_layout_marker_hop(0xD0),
+      ggtest_jpeg_layout_short_len(0xFE, 0),
+   };
+   for (gsize u = 0; u < G_N_ELEMENTS(p_cases); u++) {
+      int   i_w = -1, i_h = -1;
+      guint u_opens = 0;
+      g_test_message("case %" G_GSIZE_FORMAT, u);
+      g_assert_false(
+         _peek_dims_counting_opens(p_cases[u], &i_w, &i_h, &u_opens));
+      g_assert_cmpuint(u_opens, ==, 2);
+   }
+}
+
+/* The same files through the thumbnail decode: the honest padded photo
+ * comes back as a picture, each crafted one is refused with a G_IO_ERROR before
+ * gdk-pixbuf's at-scale decode is reached (budget). In a build with the
+ * jpeg backend that is jpeg.c's guard on the loaded bytes, without it
+ * loader.c's on the path: one verdict either way. */
+static void
+test_crafted_jpeg_scaled(void) {
+   GByteArray *p_cases[] = {
+      ggtest_jpeg_layout_padded_small(),
+      ggtest_jpeg_layout_padded_huge(),
+      ggtest_jpeg_layout_ff00_hop(),
+      ggtest_jpeg_layout_marker_hop(0xD0),
+      ggtest_jpeg_layout_short_len(0xFE, 0),
+   };
+   for (gsize u = 0; u < G_N_ELEMENTS(p_cases); u++) {
+      gchar *c_path = write_tmp(p_cases[u]->data, p_cases[u]->len);
+      g_byte_array_unref(p_cases[u]);
+      GFile     *p_file  = g_file_new_for_path(c_path);
+      GError    *p_err   = NULL;
+      gint64     i_start = g_get_monotonic_time();
+      GdkPixbuf *p_pix   = loader_load_pixbuf_scaled(p_file, 128, NULL, &p_err);
+      gdouble    d_secs  = (g_get_monotonic_time() - i_start) / 1e6;
+      g_test_message("case %" G_GSIZE_FORMAT, u);
+      if (u == 0) {
+         g_assert_no_error(p_err);
+         g_assert_nonnull(p_pix);
+         g_assert_cmpint(gdk_pixbuf_get_width(p_pix), ==,
+                         2 * gdk_pixbuf_get_height(p_pix)); /* 6x3's aspect */
+         g_object_unref(p_pix);
+      } else {
+         g_assert_null(p_pix);
+         g_assert_nonnull(p_err);
+         g_assert_cmpuint(p_err->domain, ==, (guint)G_IO_ERROR);
+         g_clear_error(&p_err);
+      }
+      g_assert_cmpfloat(d_secs, <, 5.0);
+      g_object_unref(p_file);
+      unlink(c_path);
+      g_free(c_path);
+   }
 }
 
 /* --- the pixbuf backend on a GFile served from memory ------------------ */
@@ -1961,14 +2057,20 @@ _add_peek_tests(void) {
                    test_fifo_two_chunk_read);
    g_test_add_func("/loader/pixbuf/fifo_two_chunk_jpeg_peek",
                    test_fifo_two_chunk_jpeg_peek);
+   g_test_add_func("/loader/pixbuf/fifo_two_chunk_jpeg_peek_sized",
+                   test_fifo_two_chunk_jpeg_peek_sized);
    g_test_add_func("/loader/pixbuf/oversized_jpeg_peek_skips_pixbuf",
                    test_oversized_jpeg_peek_skips_pixbuf);
    g_test_add_func("/loader/pixbuf/zero_height_jpeg_peek_is_false",
                    test_zero_height_jpeg_peek_is_false);
-   g_test_add_func("/loader/pixbuf/sofless_jpeg_peek_defers_to_pixbuf",
-                   test_sofless_jpeg_peek_defers_to_pixbuf);
-   g_test_add_func("/loader/pixbuf/padded_past_prefix_jpeg_peek_refused",
-                   test_padded_past_prefix_jpeg_peek_refused);
+   g_test_add_func("/loader/pixbuf/sofless_jpeg_peek_refused_without_pixbuf",
+                   test_sofless_jpeg_peek_refused_without_pixbuf);
+   g_test_add_func("/loader/pixbuf/padded_jpeg_peek_is_sized",
+                   test_padded_jpeg_peek_is_sized);
+   g_test_add_func("/loader/pixbuf/crafted_jpeg_peek_refused",
+                   test_crafted_jpeg_peek_refused);
+   g_test_add_func("/loader/pixbuf/crafted_jpeg_scaled",
+                   test_crafted_jpeg_scaled);
    g_test_add_func("/loader/pixbuf/peek_dimensions_unknown_cases",
                    test_peek_dimensions_unknown_cases);
 }

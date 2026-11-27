@@ -44,11 +44,14 @@ streamread_skip(GInputStream *p_in, gsize u_len, GError **p_err) {
 
 /* One byte of the marker search, counted against the padding cap: past
  * it the "padding" is no padding (a file of junk after its SOI) and the
- * walk stops instead of reading the whole file a byte at a time. */
+ * walk stops instead of reading the whole file a byte at a time. *pu_pad
+ * is the padding consumed before this search began plus every byte this
+ * search has read; the marker's own two bytes (FF, code) are read through
+ * here as well, hence the + 2. */
 static StreamReadStatus
-_marker_byte(GInputStream *p_in, guint8 *p_byte, gsize *pu_seen,
+_marker_byte(GInputStream *p_in, guint8 *p_byte, gsize *pu_pad,
              GError **p_err) {
-   if (++*pu_seen > STREAMREAD_JPEG_MAX_PAD + 2) {
+   if (++*pu_pad > STREAMREAD_JPEG_MAX_PAD + 2) {
       g_set_error(p_err, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
                   "JPEG: no marker within %u bytes",
                   (unsigned)STREAMREAD_JPEG_MAX_PAD);
@@ -58,23 +61,33 @@ _marker_byte(GInputStream *p_in, guint8 *p_byte, gsize *pu_seen,
 }
 
 StreamReadStatus
-streamread_jpeg_marker(GInputStream *p_in, guint8 *p_code, GError **p_err) {
+streamread_jpeg_marker_budgeted(GInputStream *p_in, guint8 *p_code,
+                                gsize *pu_pad, GError **p_err) {
    g_return_val_if_fail(G_IS_INPUT_STREAM(p_in), STREAMREAD_ERROR);
+   g_return_val_if_fail(pu_pad != NULL, STREAMREAD_ERROR);
    guint8           u_byte = 0;
-   gsize            u_seen = 0;
    StreamReadStatus e_rd   = STREAMREAD_OK;
    do {
       /* Anything up to the next 0xFF is padding (libjpeg skips it). */
       do {
-         e_rd = _marker_byte(p_in, &u_byte, &u_seen, p_err);
+         e_rd = _marker_byte(p_in, &u_byte, pu_pad, p_err);
       } while (e_rd == STREAMREAD_OK && u_byte != 0xFF);
       /* Then any run of 0xFF fill bytes, up to the code. */
       while (e_rd == STREAMREAD_OK && u_byte == 0xFF) {
-         e_rd = _marker_byte(p_in, &u_byte, &u_seen, p_err);
+         e_rd = _marker_byte(p_in, &u_byte, pu_pad, p_err);
       }
    } while (e_rd == STREAMREAD_OK && u_byte == 0x00); /* FF 00: no marker */
    *p_code = u_byte;
+   if (e_rd == STREAMREAD_OK) {
+      *pu_pad -= 2; /* the marker itself is no padding */
+   }
    return (e_rd);
+}
+
+StreamReadStatus
+streamread_jpeg_marker(GInputStream *p_in, guint8 *p_code, GError **p_err) {
+   gsize u_pad = 0; /* a budget of its own: the cap is per marker */
+   return (streamread_jpeg_marker_budgeted(p_in, p_code, &u_pad, p_err));
 }
 
 /* --- CRC-32 (see streamread.h) ------------------------------------------ */

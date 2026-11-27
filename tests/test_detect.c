@@ -1,9 +1,12 @@
 /*:*
  * ggaze — format detection unit test
  *
- * Feeds magic-byte buffers to detect_format() and asserts the result. No I/O,
- * no display. Covers every format plus edge cases (empty, too-short, garbage),
- * the JPEG header peek, the shared dimension cap, and the per-signature
+ * Feeds magic-byte buffers to detect_format() and asserts the result. No
+ * display. Covers every format plus edge cases (empty, too-short, garbage),
+ * the JPEG frame-header walk (fixtures, the crafted layouts of
+ * tests/helpers/jpeg_layouts.h that split it from the decoders in task rn4,
+ * its bounds, and -- when present -- the local camera corpus), the shared
+ * dimension cap, and the per-signature
  * minimum file length behind detect_reject_truncated() (task tb2): pinned
  * per rule, and proven not to over-tighten against the smallest real 1x1
  * file of every format (tests/helpers/tiny_images.h).
@@ -19,6 +22,8 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "jpeg_layouts.h"
+#include "streamread.h"
 #include "tiny_images.h"
 
 /* Locate the baseline SOF0 marker (0xFF 0xC0) in a JPEG byte buffer and
@@ -118,25 +123,27 @@ test_empty_and_short(void) {
    g_assert_cmpint(detect_format(h, 1), ==, GGAZE_FMT_UNKNOWN);
 }
 
-/* detect_jpeg_peek_dims(): real-file coverage using the committed fixtures,
- * plus the crafted-oversized-header case that motivated adding it (mu0
- * review: GdkPixbuf stalls ~28s on this exact input instead of failing
- * fast, so backends must reject it before decoding). */
+/* The in-memory walk's verdict on p_jpg (consumes it). */
+static GgazeJpegPeekStatus
+_peek_bytes(GByteArray *p_jpg, guint32 *p_w, guint32 *p_h) {
+   GgazeJpegPeekStatus e_status =
+      detect_jpeg_peek_dims_from_bytes(p_jpg->data, p_jpg->len, p_w, p_h);
+   g_byte_array_unref(p_jpg);
+   return (e_status);
+}
+
+/* detect_jpeg_peek_dims_from_bytes(): real-file coverage using the
+ * committed fixtures, plus the crafted-oversized-header case that
+ * motivated adding it (mu0 review: GdkPixbuf stalls ~28s on this exact
+ * input instead of failing fast, so backends must reject it before
+ * decoding). */
 static void
 test_jpeg_peek_dims_plain(void) {
-   const gchar *c_dir = g_getenv("GGAZE_FIXTURES_DIR");
-   g_assert_nonnull(c_dir);
-   gchar  *c_path = g_build_filename(c_dir, "plain.jpg", NULL);
-   guint8 *p_buf  = NULL;
-   gsize   u_len  = 0;
-   g_assert_true(g_file_get_contents(c_path, (gchar **)&p_buf, &u_len, NULL));
-   g_free(c_path);
-
    guint32 u_w = 0, u_h = 0;
-   g_assert_true(detect_jpeg_peek_dims(p_buf, u_len, &u_w, &u_h));
+   g_assert_cmpint(_peek_bytes(ggtest_jpeg_fixture("plain.jpg"), &u_w, &u_h),
+                   ==, GGAZE_JPEG_PEEK_OK);
    g_assert_cmpuint(u_w, ==, 6);
    g_assert_cmpuint(u_h, ==, 3);
-   g_free(p_buf);
 }
 
 static void
@@ -144,61 +151,64 @@ test_jpeg_peek_dims_rotated_uses_raw_dims(void) {
    /* rot6.jpg is 8x4 as declared by its SOF0 (EXIF Orientation=6 rotates it
     * to 4x8 only once a decoder applies the tag); the header-only peek must
     * report the raw, undecoded 8x4. */
-   const gchar *c_dir = g_getenv("GGAZE_FIXTURES_DIR");
-   g_assert_nonnull(c_dir);
-   gchar  *c_path = g_build_filename(c_dir, "rot6.jpg", NULL);
-   guint8 *p_buf  = NULL;
-   gsize   u_len  = 0;
-   g_assert_true(g_file_get_contents(c_path, (gchar **)&p_buf, &u_len, NULL));
-   g_free(c_path);
-
    guint32 u_w = 0, u_h = 0;
-   g_assert_true(detect_jpeg_peek_dims(p_buf, u_len, &u_w, &u_h));
+   g_assert_cmpint(_peek_bytes(ggtest_jpeg_fixture("rot6.jpg"), &u_w, &u_h), ==,
+                   GGAZE_JPEG_PEEK_OK);
    g_assert_cmpuint(u_w, ==, 8);
    g_assert_cmpuint(u_h, ==, 4);
-   g_free(p_buf);
 }
 
 static void
 test_jpeg_peek_dims_oversized(void) {
-   const gchar *c_dir = g_getenv("GGAZE_FIXTURES_DIR");
-   g_assert_nonnull(c_dir);
-   gchar  *c_path = g_build_filename(c_dir, "plain.jpg", NULL);
-   guint8 *p_buf  = NULL;
-   gsize   u_len  = 0;
-   g_assert_true(g_file_get_contents(c_path, (gchar **)&p_buf, &u_len, NULL));
-   g_free(c_path);
-
-   _patch_sof_dims_huge(p_buf, u_len);
    guint32 u_w = 0, u_h = 0;
-   g_assert_true(detect_jpeg_peek_dims(p_buf, u_len, &u_w, &u_h));
+   g_assert_cmpint(_peek_bytes(ggtest_jpeg_plain_huge(), &u_w, &u_h), ==,
+                   GGAZE_JPEG_PEEK_OK);
    g_assert_cmpuint(u_w, ==, 65500);
    g_assert_cmpuint(u_h, ==, 65500);
    g_assert_cmpuint((guint64)u_w * u_h, >, GGAZE_JPEG_MAX_PIXELS);
-   g_free(p_buf);
 }
 
+/* No SOI, no opinion: the caller's next check or decoder judges the bytes.
+ * That includes FF D8's absence in a buffer too short to hold it. */
 static void
 test_jpeg_peek_dims_not_jpeg(void) {
-   const guint8 h[] = {'h', 'e', 'l', 'l', 'o', ' ', 'w', 'o', 'r', 'l', 'd'};
+   const guint8 h[]   = {'h', 'e', 'l', 'l', 'o', ' ', 'w', 'o', 'r', 'l', 'd'};
+   const guint8 one[] = {0xFF};
    guint32      u_w = 0xdeadbeef, u_h = 0xdeadbeef;
-   g_assert_false(detect_jpeg_peek_dims(h, G_N_ELEMENTS(h), &u_w, &u_h));
+   g_assert_cmpint(
+      detect_jpeg_peek_dims_from_bytes(h, G_N_ELEMENTS(h), &u_w, &u_h), ==,
+      GGAZE_JPEG_PEEK_NOT_JPEG);
+   g_assert_cmpint(detect_jpeg_peek_dims_from_bytes(one, 1, &u_w, &u_h), ==,
+                   GGAZE_JPEG_PEEK_NOT_JPEG);
+   g_assert_cmpint(detect_jpeg_peek_dims_from_bytes(NULL, 0, &u_w, &u_h), ==,
+                   GGAZE_JPEG_PEEK_NOT_JPEG);
+   g_assert_cmpint(detect_jpeg_peek_dims_from_bytes(h, 0, &u_w, &u_h), ==,
+                   GGAZE_JPEG_PEEK_NOT_JPEG);
+   g_assert_cmpuint(u_w, ==, 0xdeadbeef);
+   g_assert_cmpuint(u_h, ==, 0xdeadbeef);
 }
 
+/* An SOI and then the file ends -- at once, inside a segment, or inside
+ * the frame header itself: a JPEG with no frame header, which is NOT the
+ * "go ahead" answer above (libjpeg, reading from memory, fakes an EOI at
+ * the end of its input and reads a cut frame header's size out of that). */
 static void
 test_jpeg_peek_dims_truncated(void) {
-   /* SOI + start of an APP0 marker, no SOF, no scan data. */
-   const guint8 h[] = {0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 'J', 'F', 'I', 'F'};
-   guint32      u_w = 0, u_h = 0;
-   g_assert_false(detect_jpeg_peek_dims(h, G_N_ELEMENTS(h), &u_w, &u_h));
-}
-
-static void
-test_jpeg_peek_dims_null_and_empty(void) {
-   guint32 u_w = 0, u_h = 0;
-   g_assert_false(detect_jpeg_peek_dims(NULL, 0, &u_w, &u_h));
-   const guint8 h[] = {0xFF, 0xD8};
-   g_assert_false(detect_jpeg_peek_dims(h, G_N_ELEMENTS(h), &u_w, &u_h));
+   const guint8 soi[]  = {0xFF, 0xD8};
+   const guint8 app0[] = {0xFF, 0xD8, 0xFF, 0xE0, 0x00,
+                          0x10, 'J',  'F',  'I',  'F'};
+   const guint8 sof[]  = {0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x11, 0x08, 0x00, 0x03};
+   guint32      u_w = 0xdeadbeef, u_h = 0xdeadbeef;
+   g_assert_cmpint(detect_jpeg_peek_dims_from_bytes(soi, 2, &u_w, &u_h), ==,
+                   GGAZE_JPEG_PEEK_NO_FRAME);
+   g_assert_cmpint(
+      detect_jpeg_peek_dims_from_bytes(app0, sizeof(app0), &u_w, &u_h), ==,
+      GGAZE_JPEG_PEEK_NO_FRAME);
+   g_assert_cmpint(
+      detect_jpeg_peek_dims_from_bytes(sof, sizeof(sof), &u_w, &u_h), ==,
+      GGAZE_JPEG_PEEK_NO_FRAME);
+   g_assert_cmpuint(u_w, ==, 0xdeadbeef);
+   g_assert_cmpuint(u_h, ==, 0xdeadbeef);
 }
 
 /* Write p_data (u_len bytes) to a unique temp file; caller frees the
@@ -304,54 +314,274 @@ test_jpeg_peek_dims_from_path_failed_read(void) {
    g_assert_cmpuint(u_h, ==, 0xdeadbeef);
 }
 
-/* mu0 review round 3: the CRITICAL bypass. A JPEG marker segment can legally
- * declare a length up to 65533 bytes; prefixing the real (huge-patched) SOF0
- * with one maximal-length filler APP0 segment pushes the SOF past
- * GGAZE_JPEG_PEEK_LEN (64KB). The bounded scan must recognize it ran out of
- * prefix mid-header and report GGAZE_JPEG_PEEK_INCONCLUSIVE, not silently
- * come back as "no JPEG here" -- the latter is what let thumbnail.c/info.c
- * proceed straight to the unguarded ~28-30s GdkPixbuf stall. */
-static void
-test_jpeg_peek_dims_from_path_padded_past_prefix_inconclusive(void) {
-   const gchar *c_dir = g_getenv("GGAZE_FIXTURES_DIR");
-   g_assert_nonnull(c_dir);
-   gchar  *c_path = g_build_filename(c_dir, "plain.jpg", NULL);
-   guint8 *p_buf  = NULL;
-   gsize   u_len  = 0;
-   g_assert_true(g_file_get_contents(c_path, (gchar **)&p_buf, &u_len, NULL));
-   g_free(c_path);
-   _patch_sof_dims_huge(p_buf, u_len);
+/* --- the frame-header walk against crafted layouts (task rn4) ------------
+ *
+ * tests/helpers/jpeg_layouts.h builds the files; what is asserted here is
+ * the one property the size guard stands on: the walk reports the frame
+ * header the DECODERS read, or no frame header at all -- never a smaller
+ * one they do not read, and never "not a JPEG, go ahead". */
 
-   /* Build SOI + one maximal-length APP0 filler segment (0xFFFD = 65533,
-    * including the 2-byte length field itself) + the rest of the original
-    * (SOI-prefixed, now huge-SOF0) file appended after it, minus its own
-    * leading SOI so the stream stays well-formed. Total filler pushes the
-    * original SOF far past GGAZE_JPEG_PEEK_LEN (64KB). */
-   const guint16 u_fill_seglen = 0xFFFD;
-   GByteArray   *p_out         = g_byte_array_new();
-   const guint8  soi[]         = {0xFF, 0xD8};
-   g_byte_array_append(p_out, soi, (guint)sizeof(soi));
-   const guint8 app0_hdr[] = {0xFF, 0xE0, (guint8)(u_fill_seglen >> 8),
-                              (guint8)(u_fill_seglen & 0xFF)};
-   g_byte_array_append(p_out, app0_hdr, (guint)sizeof(app0_hdr));
-   guint   u_fill_payload = (guint)u_fill_seglen - 2;
-   guint8 *p_zeros        = g_new0(guint8, u_fill_payload);
-   g_byte_array_append(p_out, p_zeros, u_fill_payload);
-   g_free(p_zeros);
-   /* Skip the original file's own 2-byte SOI before appending. */
-   g_byte_array_append(p_out, p_buf + 2, (guint)(u_len - 2));
-   g_free(p_buf);
-
-   g_assert_cmpuint(p_out->len, >, GGAZE_JPEG_PEEK_LEN);
-   gchar *c_tmp = _write_tmp(p_out->data, p_out->len);
-   g_byte_array_unref(p_out);
-
-   guint32 u_w = 0xdeadbeef, u_h = 0xdeadbeef;
-   g_assert_cmpint(detect_jpeg_peek_dims_from_path(c_tmp, &u_w, &u_h), ==,
-                   GGAZE_JPEG_PEEK_INCONCLUSIVE);
-
+/* The walk's verdict on p_jpg, read from a temp file the way the thumbnail
+ * and info paths read it (consumes p_jpg). The in-memory entry point the
+ * backends use is asked about the same bytes and must give the same
+ * answer, status and size: two guards that disagree are a way around one
+ * of them. */
+static GgazeJpegPeekStatus
+_peek_file(GByteArray *p_jpg, guint32 *p_w, guint32 *p_h) {
+   gchar              *c_tmp = _write_tmp(p_jpg->data, p_jpg->len);
+   GgazeJpegPeekStatus e_status =
+      detect_jpeg_peek_dims_from_path(c_tmp, p_w, p_h);
    unlink(c_tmp);
    g_free(c_tmp);
+   guint32 u_mem_w = *p_w, u_mem_h = *p_h;
+   g_assert_cmpint(detect_jpeg_peek_dims_from_bytes(p_jpg->data, p_jpg->len,
+                                                    &u_mem_w, &u_mem_h),
+                   ==, e_status);
+   g_assert_cmpuint(u_mem_w, ==, *p_w);
+   g_assert_cmpuint(u_mem_h, ==, *p_h);
+   g_byte_array_unref(p_jpg);
+   return (e_status);
+}
+
+/* Failure path A: FF 00 is a stuffed zero, not a segment. The old scan read
+ * the two bytes behind it as a length, hopped over the real 65500x65500
+ * frame header and reported the 6x3 decoy; libjpeg and glycin read the
+ * real one, 60 s and 488 MB later. */
+static void
+test_jpeg_walk_ff00_is_not_a_segment(void) {
+   guint32 u_w = 0, u_h = 0;
+   g_assert_cmpint(_peek_file(ggtest_jpeg_layout_ff00_hop(), &u_w, &u_h), ==,
+                   GGAZE_JPEG_PEEK_OK);
+   g_assert_cmpuint(u_w, ==, GGTEST_JPEG_HUGE_SIDE);
+   g_assert_cmpuint(u_h, ==, GGTEST_JPEG_HUGE_SIDE);
+   g_assert_false(detect_jpeg_dims_within_bounds(u_w, u_h, NULL));
+}
+
+/* Failure path B: a COM (or APPn, or table) segment declaring length 0 or
+ * 1. libjpeg takes a COM / APPn like that for an empty segment and reads
+ * on to the huge frame header; the old scan called the file "not a JPEG",
+ * which every caller read as "go ahead". The walk must not give that
+ * answer for anything behind an SOI. */
+static void
+test_jpeg_walk_short_segment_length_is_no_frame(void) {
+   const struct {
+      guint8 u_code;
+      guint  u_seglen;
+   } cases[] = {{0xFE, 0}, {0xFE, 1}, {0xE3, 0}, {0xDB, 1}};
+   for (gsize u = 0; u < G_N_ELEMENTS(cases); u++) {
+      guint32 u_w = 0xdeadbeef, u_h = 0xdeadbeef;
+      g_test_message("FF %02X, length %u", cases[u].u_code, cases[u].u_seglen);
+      GgazeJpegPeekStatus e_status = _peek_file(
+         ggtest_jpeg_layout_short_len(cases[u].u_code, cases[u].u_seglen), &u_w,
+         &u_h);
+      g_assert_cmpint(e_status, ==, GGAZE_JPEG_PEEK_NO_FRAME);
+      g_assert_cmpuint(u_w, ==, 0xdeadbeef);
+   }
+}
+
+/* The markers the decoders DISAGREE on, ahead of the frame header: a
+ * restart marker, TEM and a second SOI carry no length for libjpeg (the
+ * SOI is an error there), while glycin's zune-jpeg skips each as a
+ * length-prefixed segment (measured, glycin-loaders 2.2.6) -- so with a
+ * 6x3 stream first and the huge one behind the "length", libjpeg reads
+ * 6x3 and glycin 65500x65500. No single answer is right for both: there is
+ * no frame header to report. The old scan said 6x3. */
+static void
+test_jpeg_walk_ambiguous_marker_is_no_frame(void) {
+   const guint8 codes[] = {0xD0, 0xD7, 0x01, 0xD8};
+   for (gsize u = 0; u < G_N_ELEMENTS(codes); u++) {
+      guint32 u_w = 0xdeadbeef, u_h = 0xdeadbeef;
+      g_test_message("FF %02X", codes[u]);
+      GgazeJpegPeekStatus e_status =
+         _peek_file(ggtest_jpeg_layout_marker_hop(codes[u]), &u_w, &u_h);
+      g_assert_cmpint(e_status, ==, GGAZE_JPEG_PEEK_NO_FRAME);
+      g_assert_cmpuint(u_w, ==, 0xdeadbeef);
+   }
+}
+
+/* Failure path C: a camera JPEG with a full-size EXIF APP1 and an APP2
+ * ahead of the frame header puts it past 80 KiB. The old scan read a fixed
+ * 64 KiB prefix, called that "inconclusive" and the callers refused the
+ * photo (101 of the 601 JPEGs in the local corpus). The walk follows the
+ * segments instead of a byte budget, so it gets there. */
+static void
+test_jpeg_walk_padded_small_is_sized(void) {
+   GByteArray *p_jpg = ggtest_jpeg_layout_padded_small();
+   g_assert_cmpuint(p_jpg->len, >, 2 * GGTEST_JPEG_PAD_PAYLOAD);
+   guint32 u_w = 0, u_h = 0;
+   g_assert_cmpint(_peek_file(p_jpg, &u_w, &u_h), ==, GGAZE_JPEG_PEEK_OK);
+   g_assert_cmpuint(u_w, ==, 6);
+   g_assert_cmpuint(u_h, ==, 3);
+   g_assert_true(detect_jpeg_dims_within_bounds(u_w, u_h, NULL));
+}
+
+/* ... and the guard still holds behind the same padding: the huge frame
+ * header is read as such (mu0 review round 3 pinned "inconclusive" for
+ * this file; it is refused for what it declares now, not for where). */
+static void
+test_jpeg_walk_padded_huge_is_oversized(void) {
+   guint32 u_w = 0, u_h = 0;
+   g_assert_cmpint(_peek_file(ggtest_jpeg_layout_padded_huge(), &u_w, &u_h), ==,
+                   GGAZE_JPEG_PEEK_OK);
+   g_assert_cmpuint(u_w, ==, GGTEST_JPEG_HUGE_SIDE);
+   g_assert_cmpuint(u_h, ==, GGTEST_JPEG_HUGE_SIDE);
+   g_assert_false(detect_jpeg_dims_within_bounds(u_w, u_h, NULL));
+}
+
+/* SOI, p_lead (u_lead bytes, may be none), then a 7x5 frame header: the
+ * walk's verdict on it, with the size checked when there is one. */
+static GgazeJpegPeekStatus
+_peek_behind(const guint8 *p_lead, guint u_lead) {
+   GByteArray *p_jpg = ggtest_jpeg_new_soi();
+   if (u_lead > 0) {
+      g_byte_array_append(p_jpg, p_lead, u_lead);
+   }
+   ggtest_jpeg_append_sof_sos(p_jpg, 7, 5);
+   guint32             u_w = 0xdeadbeef, u_h = 0xdeadbeef;
+   GgazeJpegPeekStatus e_status = _peek_file(p_jpg, &u_w, &u_h);
+   g_assert_cmpuint(u_w, ==, e_status == GGAZE_JPEG_PEEK_OK ? 7 : 0xdeadbeef);
+   g_assert_cmpuint(u_h, ==, e_status == GGAZE_JPEG_PEEK_OK ? 5 : 0xdeadbeef);
+   return (e_status);
+}
+
+/* What libjpeg reads past ahead of a marker is read past here too: FF fill
+ * bytes, stray bytes, and FF 00 among the stray bytes. Measured with these
+ * sequences ahead of a real stream: libjpeg and glycin read the frame
+ * header behind them (glycin does not recognise a file whose third byte is
+ * not FF, which is a refusal, not a different size). A walk refusing these
+ * would refuse files the decoders show. */
+static void
+test_jpeg_walk_reads_past_padding(void) {
+   const guint8 fill[]    = {0xFF, 0xFF, 0xFF};
+   const guint8 stray[]   = {0x00, 0x12, 0x34};
+   const guint8 stuffed[] = {0x00, 0xFF, 0x00, 0xFF, 0x00, 0x07};
+   const guint8 com[]     = {0xFF, 0xFE, 0x00, 0x04, 'h', 'i', 0x00, 0x00};
+   g_assert_cmpint(_peek_behind(NULL, 0), ==, GGAZE_JPEG_PEEK_OK);
+   g_assert_cmpint(_peek_behind(fill, sizeof(fill)), ==, GGAZE_JPEG_PEEK_OK);
+   g_assert_cmpint(_peek_behind(stray, sizeof(stray)), ==, GGAZE_JPEG_PEEK_OK);
+   g_assert_cmpint(_peek_behind(stuffed, sizeof(stuffed)), ==,
+                   GGAZE_JPEG_PEEK_OK);
+   g_assert_cmpint(_peek_behind(com, sizeof(com)), ==, GGAZE_JPEG_PEEK_OK);
+}
+
+/* No frame header before the walk's end: an SOS or EOI first, a frame
+ * header whose length cannot hold its fixed part, and a segment that runs
+ * past the end of the file (its length is honoured as a seek on disk, so
+ * the EOF shows at the next read rather than as a size). */
+static void
+test_jpeg_walk_no_frame(void) {
+   const guint8 sos[]       = {0xFF, 0xDA, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00};
+   const guint8 eoi[]       = {0xFF, 0xD9};
+   const guint8 short_sof[] = {0xFF, 0xC0, 0x00, 0x07, 0x08,
+                               0x00, 0x05, 0x00, 0x07};
+   const guint8 past_eof[]  = {0xFF, 0xE0, 0xFF, 0xFD, 'J', 'F'};
+   g_assert_cmpint(_peek_behind(sos, sizeof(sos)), ==,
+                   GGAZE_JPEG_PEEK_NO_FRAME);
+   g_assert_cmpint(_peek_behind(eoi, sizeof(eoi)), ==,
+                   GGAZE_JPEG_PEEK_NO_FRAME);
+   g_assert_cmpint(_peek_behind(short_sof, sizeof(short_sof)), ==,
+                   GGAZE_JPEG_PEEK_NO_FRAME);
+   g_assert_cmpint(_peek_behind(past_eof, sizeof(past_eof)), ==,
+                   GGAZE_JPEG_PEEK_NO_FRAME);
+}
+
+/* The walk follows GGAZE_JPEG_PEEK_MAX_SEGMENTS markers and no more: a
+ * frame header that is the last of them is read, one marker further it is
+ * not -- however small the file (these are 4 KiB), so a chain of segments
+ * cannot keep a worker walking to the end of a file of any size. */
+static void
+test_jpeg_walk_segment_cap(void) {
+   for (guint u_extra = 0; u_extra < 2; u_extra++) {
+      GByteArray *p_jpg = ggtest_jpeg_new_soi();
+      guint       u_n   = GGAZE_JPEG_PEEK_MAX_SEGMENTS - 1 + u_extra;
+      for (guint u = 0; u < u_n; u++) {
+         ggtest_jpeg_append_segment(p_jpg, 0xFE, 0);
+      }
+      ggtest_jpeg_append_sof_sos(p_jpg, 7, 5);
+      guint32 u_w = 0, u_h = 0;
+      g_assert_cmpint(_peek_file(p_jpg, &u_w, &u_h), ==,
+                      u_extra == 0 ? GGAZE_JPEG_PEEK_OK
+                                   : GGAZE_JPEG_PEEK_NO_FRAME);
+   }
+}
+
+/* The stray-byte budget is the WALK's, not each marker's: two runs of
+ * padding that are each well under STREAMREAD_JPEG_MAX_PAD are refused
+ * once they exceed it together, and admitted when they add up to it
+ * exactly. With a budget per marker, a file padding each of a thousand
+ * segments would be read through a byte at a time. */
+static void
+test_jpeg_walk_padding_budget_is_total(void) {
+   const guint u_half = STREAMREAD_JPEG_MAX_PAD / 2;
+   for (guint u_extra = 0; u_extra < 2; u_extra++) {
+      GByteArray *p_jpg = ggtest_jpeg_new_soi();
+      ggtest_jpeg_append_fill(p_jpg, 0x00, u_half + u_extra);
+      ggtest_jpeg_append_segment(p_jpg, 0xFE, 0);
+      ggtest_jpeg_append_fill(p_jpg, 0x00, STREAMREAD_JPEG_MAX_PAD - u_half);
+      ggtest_jpeg_append_sof_sos(p_jpg, 7, 5);
+      guint32 u_w = 0, u_h = 0;
+      g_assert_cmpint(_peek_file(p_jpg, &u_w, &u_h), ==,
+                      u_extra == 0 ? GGAZE_JPEG_PEEK_OK
+                                   : GGAZE_JPEG_PEEK_NO_FRAME);
+   }
+}
+
+/* detect_jpeg_peek_admits(): the verdict the three call sites share. A
+ * size within the caps and "not a JPEG" proceed; an oversized frame header
+ * and "no frame header" are refused, each with its own error code. */
+static void
+test_jpeg_peek_admits(void) {
+   GError *p_err = NULL;
+   g_assert_true(detect_jpeg_peek_admits(GGAZE_JPEG_PEEK_OK, 6, 3, &p_err));
+   g_assert_true(
+      detect_jpeg_peek_admits(GGAZE_JPEG_PEEK_NOT_JPEG, 0, 0, &p_err));
+   g_assert_no_error(p_err);
+   g_assert_false(
+      detect_jpeg_peek_admits(GGAZE_JPEG_PEEK_OK, 65500, 65500, &p_err));
+   g_assert_error(p_err, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED);
+   g_clear_error(&p_err);
+   /* The size arguments mean nothing without a frame header: even an
+    * acceptable-looking one does not admit the file. */
+   g_assert_false(
+      detect_jpeg_peek_admits(GGAZE_JPEG_PEEK_NO_FRAME, 6, 3, &p_err));
+   g_assert_error(p_err, G_IO_ERROR, G_IO_ERROR_INVALID_DATA);
+   g_clear_error(&p_err);
+   g_assert_false(
+      detect_jpeg_peek_admits(GGAZE_JPEG_PEEK_NO_FRAME, 0, 0, NULL));
+}
+
+/* Every JPEG of the local camera corpus (./sample-images, optional and
+ * read-only) is sized by the walk and within the caps: the old 64 KiB
+ * prefix refused 101 of the 601. Skips when the corpus is absent. */
+static void
+test_jpeg_walk_sizes_sample_corpus(void) {
+   const gchar *c_dir = g_getenv("GGAZE_SAMPLE_DIR");
+   GDir        *p_dir = (c_dir != NULL) ? g_dir_open(c_dir, 0, NULL) : NULL;
+   if (p_dir == NULL) {
+      g_test_skip("GGAZE_SAMPLE_DIR unset/absent (./sample-images)");
+      return;
+   }
+   guint        u_jpegs = 0;
+   const gchar *c_name;
+   while ((c_name = g_dir_read_name(p_dir)) != NULL) {
+      gchar *c_lower = g_ascii_strdown(c_name, -1);
+      if (g_str_has_suffix(c_lower, ".jpg") ||
+          g_str_has_suffix(c_lower, ".jpeg")) {
+         gchar  *c_path = g_build_filename(c_dir, c_name, NULL);
+         guint32 u_w = 0, u_h = 0;
+         g_test_message("%s", c_name);
+         g_assert_cmpint(detect_jpeg_peek_dims_from_path(c_path, &u_w, &u_h),
+                         ==, GGAZE_JPEG_PEEK_OK);
+         g_assert_cmpuint(u_w, >, 0);
+         g_assert_cmpuint(u_h, >, 0);
+         g_assert_true(detect_jpeg_dims_within_bounds(u_w, u_h, NULL));
+         g_free(c_path);
+         u_jpegs++;
+      }
+      g_free(c_lower);
+   }
+   g_dir_close(p_dir);
+   g_test_message("%u JPEGs sized", u_jpegs);
 }
 
 /* detect_jpeg_dims_within_bounds() (mu0 review round 2): the bound
@@ -634,8 +864,6 @@ _add_jpeg_peek_tests(void) {
                    test_jpeg_peek_dims_not_jpeg);
    g_test_add_func("/detect/jpeg_peek_dims/truncated",
                    test_jpeg_peek_dims_truncated);
-   g_test_add_func("/detect/jpeg_peek_dims/null_and_empty",
-                   test_jpeg_peek_dims_null_and_empty);
    g_test_add_func("/detect/jpeg_peek_dims_from_path/plain",
                    test_jpeg_peek_dims_from_path_plain);
    g_test_add_func("/detect/jpeg_peek_dims_from_path/oversized",
@@ -646,9 +874,6 @@ _add_jpeg_peek_tests(void) {
                    test_jpeg_peek_dims_from_path_null_and_empty);
    g_test_add_func("/detect/jpeg_peek_dims_from_path/failed_read",
                    test_jpeg_peek_dims_from_path_failed_read);
-   g_test_add_func(
-      "/detect/jpeg_peek_dims_from_path/padded_past_prefix_inconclusive",
-      test_jpeg_peek_dims_from_path_padded_past_prefix_inconclusive);
    g_test_add_func("/detect/jpeg_dims_within_bounds/ok",
                    test_jpeg_dims_within_bounds);
    g_test_add_func("/detect/jpeg_dims_within_bounds/oversized_sets_error",
@@ -657,11 +882,35 @@ _add_jpeg_peek_tests(void) {
                    test_jpeg_dims_within_bounds_null_err_ok);
 }
 
+static void
+_add_jpeg_walk_tests(void) {
+   g_test_add_func("/detect/jpeg_walk/ff00_is_not_a_segment",
+                   test_jpeg_walk_ff00_is_not_a_segment);
+   g_test_add_func("/detect/jpeg_walk/short_segment_length_is_no_frame",
+                   test_jpeg_walk_short_segment_length_is_no_frame);
+   g_test_add_func("/detect/jpeg_walk/ambiguous_marker_is_no_frame",
+                   test_jpeg_walk_ambiguous_marker_is_no_frame);
+   g_test_add_func("/detect/jpeg_walk/padded_small_is_sized",
+                   test_jpeg_walk_padded_small_is_sized);
+   g_test_add_func("/detect/jpeg_walk/padded_huge_is_oversized",
+                   test_jpeg_walk_padded_huge_is_oversized);
+   g_test_add_func("/detect/jpeg_walk/reads_past_padding",
+                   test_jpeg_walk_reads_past_padding);
+   g_test_add_func("/detect/jpeg_walk/no_frame", test_jpeg_walk_no_frame);
+   g_test_add_func("/detect/jpeg_walk/segment_cap", test_jpeg_walk_segment_cap);
+   g_test_add_func("/detect/jpeg_walk/padding_budget_is_total",
+                   test_jpeg_walk_padding_budget_is_total);
+   g_test_add_func("/detect/jpeg_walk/sizes_sample_corpus",
+                   test_jpeg_walk_sizes_sample_corpus);
+   g_test_add_func("/detect/jpeg_peek_admits", test_jpeg_peek_admits);
+}
+
 int
 main(int i_argc, char **c_argv) {
    g_test_init(&i_argc, &c_argv, NULL);
    _add_format_tests();
    _add_min_len_tests();
    _add_jpeg_peek_tests();
+   _add_jpeg_walk_tests();
    return (g_test_run());
 }

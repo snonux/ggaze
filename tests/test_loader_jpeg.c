@@ -16,7 +16,7 @@
  * maximum-dimension declared header, but it does stall ~28s (pre-allocating
  * a huge sparse memfd off the declared size before its own internal cap
  * rejects it) -- a real, reachable unbounded-latency DoS. jpeg.c now peeks
- * the declared dimensions (detect_jpeg_peek_dims(), no decoder invoked)
+ * the declared dimensions (detect.h's frame-header walk, no decoder invoked)
  * before either phase runs; test_progressive_oversized below exercises that
  * fix through loader_load_async(), the actual public API window.c calls.
  *
@@ -31,6 +31,9 @@
 #include <gio/gio.h>
 #include <glib.h>
 #include <unistd.h>
+
+#include "jpeg_layouts.h"
+#include "wait_until.h"
 
 /* tests/fixtures/plain.jpg's SOF dimensions. */
 #define PLAIN_JPG_W 6
@@ -355,6 +358,112 @@ test_jpeg_truncated_scan(void) {
    g_free(c_tmp);
 }
 
+/* --- crafted marker layouts (task rn4) ------------------------------------
+ *
+ * The size guard reads a JPEG's frame header before any decoder does; these
+ * are the files whose header it used to read differently from the decoders
+ * (tests/helpers/jpeg_layouts.h, tests/test_detect.c for the walk itself).
+ * Here they go through the two public loads the window makes. */
+
+/* How long a refusal may take. The guard is a header walk over a few
+ * hundred bytes; what it replaces took 3 s of CPU for the 8188x8188 partial
+ * of failure path B and 60 s for path A. Scaled like every wait budget in
+ * the suites (sanitizer lanes, GGAZE_TEST_TIMEOUT_SCALE). */
+#define GGAZE_REFUSAL_BUDGET_S 1.0
+
+/* loader_load() of p_jpg (the prefetch and the enhancer's load) and the
+ * visible load with a progress callback must both fail with a G_IO_ERROR
+ * within the budget, and the visible one must not hand out a partial: a
+ * partial means libjpeg already decoded the picture at 1/8 scale (consumes
+ * p_jpg). */
+static void
+_assert_refused_before_decode(GByteArray *p_jpg) {
+   gchar *c_tmp = _write_tmp(p_jpg->data, p_jpg->len);
+   g_byte_array_unref(p_jpg);
+   GFile  *p_file   = g_file_new_for_path(c_tmp);
+   gdouble d_budget = GGAZE_REFUSAL_BUDGET_S * ggtest_wait_scale();
+
+   GError     *p_err   = NULL;
+   gint64      i_start = g_get_monotonic_time();
+   GdkTexture *p_tex   = loader_load(p_file, NULL, &p_err);
+   gdouble     d_secs  = (g_get_monotonic_time() - i_start) / 1e6;
+   g_assert_null(p_tex);
+   g_assert_nonnull(p_err);
+   g_assert_cmpuint(p_err->domain, ==, (guint)G_IO_ERROR);
+   g_clear_error(&p_err);
+   g_assert_cmpfloat(d_secs, <, d_budget);
+
+   g_progress_fired = 0;
+   g_result         = NULL;
+   g_last_err       = NULL;
+   g_loop           = g_main_loop_new(NULL, FALSE);
+   i_start          = g_get_monotonic_time();
+   loader_load_async(p_file, NULL, progress_cb, NULL, finish_err_cb, NULL);
+   g_main_loop_run(g_loop);
+   g_main_loop_unref(g_loop);
+   g_loop = NULL;
+   d_secs = (g_get_monotonic_time() - i_start) / 1e6;
+   g_assert_null(g_result);
+   g_assert_nonnull(g_last_err);
+   g_assert_cmpuint(g_last_err->domain, ==, (guint)G_IO_ERROR);
+   g_clear_error(&g_last_err);
+   g_assert_cmpint(g_atomic_int_get(&g_progress_fired), ==, 0);
+   g_assert_cmpfloat(d_secs, <, d_budget);
+
+   g_object_unref(p_file);
+   unlink(c_tmp);
+   g_free(c_tmp);
+}
+
+/* Failure path A: FF 00 ahead of the real 65500x65500 frame header, a 6x3
+ * decoy behind it. The guard used to read the decoy and let the load run:
+ * 60 s in an uncancellable worker. */
+static void
+test_ff00_hop_refused(void) {
+   _assert_refused_before_decode(ggtest_jpeg_layout_ff00_hop());
+}
+
+/* Failure path B: a COM of length 0 ahead of the huge frame header. The
+ * guard used to call that "no frame header, go ahead"; libjpeg reads past
+ * it, and the progress callback got an 8188x8188 partial of garbage (3 s of
+ * CPU, 488 MB). An APPn of length 1 is the same file to libjpeg. */
+static void
+test_short_segment_length_refused(void) {
+   _assert_refused_before_decode(ggtest_jpeg_layout_short_len(0xFE, 0));
+   _assert_refused_before_decode(ggtest_jpeg_layout_short_len(0xE3, 1));
+}
+
+/* A restart marker, TEM or a second SOI ahead of the frame header: libjpeg
+ * and glycin read different frame headers behind it (jpeg_layouts.h), so
+ * with the huge one where glycin looks, the guard's 6x3 let the full decode
+ * stall. */
+static void
+test_ambiguous_marker_refused(void) {
+   _assert_refused_before_decode(ggtest_jpeg_layout_marker_hop(0xD0));
+   _assert_refused_before_decode(ggtest_jpeg_layout_marker_hop(0x01));
+   _assert_refused_before_decode(ggtest_jpeg_layout_marker_hop(0xD8));
+}
+
+/* Negative: the camera layout of failure path C -- two 40 KiB APPn ahead
+ * of an honest 6x3 frame header -- is an ordinary photo and loads. */
+static void
+test_padded_small_loads(void) {
+   GByteArray *p_jpg = ggtest_jpeg_layout_padded_small();
+   gchar      *c_tmp = _write_tmp(p_jpg->data, p_jpg->len);
+   g_byte_array_unref(p_jpg);
+   GFile      *p_file = g_file_new_for_path(c_tmp);
+   GError     *p_err  = NULL;
+   GdkTexture *p_tex  = loader_load(p_file, NULL, &p_err);
+   g_assert_no_error(p_err);
+   g_assert_nonnull(p_tex);
+   g_assert_cmpint(gdk_texture_get_width(p_tex), ==, PLAIN_JPG_W);
+   g_assert_cmpint(gdk_texture_get_height(p_tex), ==, PLAIN_JPG_H);
+   g_object_unref(p_tex);
+   g_object_unref(p_file);
+   unlink(c_tmp);
+   g_free(c_tmp);
+}
+
 /* A load whose cancellable is already cancelled must fail with
  * G_IO_ERROR_CANCELLED before the (expensive) decode runs: the window's
  * one-active-load cancel relies on every backend honouring it. */
@@ -391,5 +500,11 @@ main(int i_argc, char **c_argv) {
    g_test_add_func("/loader/jpeg/progressive_oversized",
                    test_progressive_oversized);
    g_test_add_func("/loader/jpeg/truncated_scan", test_jpeg_truncated_scan);
+   g_test_add_func("/loader/jpeg/ff00_hop_refused", test_ff00_hop_refused);
+   g_test_add_func("/loader/jpeg/short_segment_length_refused",
+                   test_short_segment_length_refused);
+   g_test_add_func("/loader/jpeg/ambiguous_marker_refused",
+                   test_ambiguous_marker_refused);
+   g_test_add_func("/loader/jpeg/padded_small_loads", test_padded_small_loads);
    return (g_test_run());
 }

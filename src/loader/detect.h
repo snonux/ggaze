@@ -93,76 +93,85 @@ gboolean detect_dims_within_bounds(const char *c_backend, guint64 u_w,
                                    guint64 u_h, gsize *p_rgba_len,
                                    GError **p_err);
 
-/* Bounded prefix read by detect_jpeg_peek_dims_from_path() below. Generous
- * enough for real-world APPn/EXIF/ICC segments ahead of the SOF marker while
- * staying far cheaper than reading a whole multi-megabyte photo just to peek
- * its declared dimensions. */
-#define GGAZE_JPEG_PEEK_LEN 65536
+/* --- the JPEG frame-header walk -------------------------------------------
+ *
+ * A JPEG's frame header (SOFn) declares up to 65535x65535 in a few bytes,
+ * and the decoders behind ggaze size their work off it before they look at
+ * the scan: gdk-pixbuf's glycin loader pre-allocates and stalls for tens of
+ * seconds with no cancellable (mu0 review), libjpeg decodes an 8188x8188
+ * partial of garbage at 1/8 scale. So every JPEG-decoding call site reads
+ * the frame header first, with the walk below, and refuses the file when
+ * the declared size is over the caps (detect_jpeg_peek_admits()).
+ *
+ * That guard is only as good as the walk's agreement with the decoders: a
+ * walk that reads a DIFFERENT frame header than the decoder does protects
+ * nothing. It therefore follows the marker stream the way libjpeg's
+ * next_marker() does (streamread_jpeg_marker_budgeted(): stray bytes and FF
+ * fill bytes ahead of a marker are skipped, FF 00 is a stuffed zero and no
+ * marker), and it stops with NO frame header wherever the decoders part
+ * ways or a real decoder would give up:
+ *   - SOS or EOI before any SOFn (nothing to size);
+ *   - a restart marker (FF D0-D7), TEM (FF 01) or a second SOI: libjpeg
+ *     takes these for markers without a length, glycin's zune-jpeg skips
+ *     them as length-prefixed segments (measured, glycin-loaders 2.2.6),
+ *     so the bytes behind one are two different files to the two decoders;
+ *   - a segment length under 2 (a length counts itself): libjpeg reads a
+ *     COM / APPn like that as empty, zune-jpeg fails;
+ *   - the end of the file, a read error, or a segment that runs past it;
+ *   - more stray bytes in total than STREAMREAD_JPEG_MAX_PAD, or more
+ *     segments than GGAZE_JPEG_PEEK_MAX_SEGMENTS.
+ * Every other marker (APPn, COM, DQT, DHT, DAC, DRI, DNL, the reserved
+ * ones) is a segment skipped by its declared length, which both decoders
+ * do too for the ones they accept at all. Task rn4: the previous scan took
+ * FF 00 for a segment (and hopped over the real frame header to a decoy),
+ * called a length under 2 "not a JPEG" (which every caller read as "go
+ * ahead"), and looked at a fixed 64 KiB prefix only (which refused every
+ * camera JPEG with a full-size EXIF preview ahead of its frame header: 101
+ * of the 601 in the local corpus).
+ *
+ * The walk is bounded by segments, not bytes: a segment is skipped with a
+ * seek, so its cost is one read per segment however far in the frame
+ * header lies. */
 
-/* Scan a JPEG byte buffer (from its start, FF D8 SOI) for the first SOF0-
- * SOF15 frame marker and extract its declared width/height, without
- * decoding any pixel data. APPn/EXIF/quantization/Huffman segments ahead of
- * the SOF are skipped via their own declared segment length, so this never
- * touches entropy-coded scan data -- it is exactly the header parsing a real
- * JPEG decoder performs to size its output buffers, minus the decode.
- * Callers use it to reject an oversized declared header before handing the
- * buffer to a real decoder: GdkPixbuf's own JPEG loader (glycin, gdk-pixbuf
- * >=2.42) was found to pre-allocate off the declared size before validating
- * against real scan data, so an unbounded declared size is a multi-second
- * latency stall even though GdkPixbuf itself does not crash (mu0 review).
- * Returns TRUE and stores the dimensions in *p_w and *p_h if a well-formed SOF
- * marker is found within p_buf; FALSE (dims left untouched) if none is
- * found, the buffer is truncated, or it does not start with a JPEG SOI --
- * callers should then let the real decoder produce the real error. */
-gboolean detect_jpeg_peek_dims(const guint8 *p_buf, gsize u_len, guint32 *p_w,
-                               guint32 *p_h);
+/* More marker segments ahead of the frame header than any real file has:
+ * an ICC profile may span 255 APP2 segments and extended XMP as many APP1
+ * ones; a camera file has a dozen. Past this the walk gives up (no frame
+ * header) instead of following a crafted chain to the end of the file. */
+#define GGAZE_JPEG_PEEK_MAX_SEGMENTS 1024
 
-/* Tri-state result of detect_jpeg_peek_dims_from_path() below. A plain
- * gboolean cannot express this function's key distinction: unlike
- * detect_jpeg_peek_dims() (which scans a buffer already known to hold the
- * whole file, so "no SOF found" is a definitive answer), this function scans
- * only a bounded prefix of a file it has not fully read -- so "no SOF found
- * within the prefix" can mean either "this file has no SOF" (safe) or "the
- * SOF is further in than we looked" (unsafe to assume small). Conflating
- * those two would recreate the exact stall-DoS this API exists to close: a
- * marker segment can legally declare a length up to 65533 bytes, and a chain
- * of such segments ahead of the real SOF can push it arbitrarily far past
- * any fixed-size prefix, so simply enlarging GGAZE_JPEG_PEEK_LEN cannot close
- * this gap (mu0 review round 3). */
 typedef enum {
-   GGAZE_JPEG_PEEK_OK,       /* SOF marker found within the prefix; *p_w and
-                              * *p_h are the declared dimensions. */
-   GGAZE_JPEG_PEEK_NOT_JPEG, /* Definitive: the file could not be opened/read,
-                              * does not start with a JPEG SOI, or the marker
-                              * stream is provably malformed or reaches scan
-                              * data (SOS) with no SOF ever seen -- none of
-                              * these can hide a large declared size, so it is
-                              * safe to fall through to the real decoder,
-                              * which will fail at least as fast. */
-   GGAZE_JPEG_PEEK_INCONCLUSIVE /* The bounded prefix was exhausted (or a SOF
-                                 * segment's payload was cut off by it) before
-                                 * reaching a SOF, EOI, or other terminal
-                                 * condition. Dimensions are simply unknown --
-                                 * callers MUST treat this the same as an
-                                 * oversized header (reject/skip the fast
-                                 * decode), not the same as
-                                 * GGAZE_JPEG_PEEK_NOT_JPEG, or a padded file
-                                 * bypasses the size guard entirely. */
+   GGAZE_JPEG_PEEK_OK,       /* The first frame header was reached; *p_w and
+                              * *p_h are the size it declares (either may be
+                              * 0, or over the caps: the caller judges). */
+   GGAZE_JPEG_PEEK_NOT_JPEG, /* No SOI (FF D8) at the start, or nothing to
+                              * read at all (NULL, empty, unopenable, a read
+                              * that fails before the SOI): not a JPEG as
+                              * far as this guard can tell, so it has
+                              * nothing to say and the caller's next check
+                              * or the real decoder judges the bytes. */
+   GGAZE_JPEG_PEEK_NO_FRAME  /* An SOI, but no frame header the decoders
+                              * would agree on (the list above). The
+                              * declared size is unknown and may be
+                              * anything: callers MUST refuse the file like
+                              * an oversized one, never proceed as for
+                              * GGAZE_JPEG_PEEK_NOT_JPEG. */
 } GgazeJpegPeekStatus;
 
-/* Same as detect_jpeg_peek_dims(), but for a file on disk that has not
- * already been read into memory: opens c_path and scans only a bounded
- * prefix (GGAZE_JPEG_PEEK_LEN), never the whole file. Used by call sites that
- * pass a path straight to a decoder (thumbnail.c, info.c) rather than
- * loading bytes themselves first (mu0 review round 2). See
- * GgazeJpegPeekStatus above for what each return value means and,
- * critically, that GGAZE_JPEG_PEEK_INCONCLUSIVE must be handled like an
- * oversized header, not like GGAZE_JPEG_PEEK_NOT_JPEG (mu0 review round 3:
- * a prior version of this function returned a plain FALSE for both cases,
- * which let a crafted file with a large filler marker segment ahead of its
- * real SOF push the SOF past the prefix and bypass the size guard
- * entirely). *p_w and *p_h are only valid when the return is
- * GGAZE_JPEG_PEEK_OK. */
+/* Walk p_buf (a whole JPEG file in memory) to its first frame header. No
+ * decoder is involved and nothing but the buffer is read. *p_w and *p_h
+ * are written for GGAZE_JPEG_PEEK_OK only. */
+GgazeJpegPeekStatus detect_jpeg_peek_dims_from_bytes(const guint8 *p_buf,
+                                                     gsize u_len, guint32 *p_w,
+                                                     guint32 *p_h);
+
+/* The same walk over the file at c_path, for the call sites that hand a
+ * path to a decoder (the thumbnail and info paths, through loader.c)
+ * instead of loading the bytes first. Reads the segment headers only: the
+ * payloads are seeked over, so a frame header megabytes into the file
+ * costs a few reads, not the file. A path that is not a regular file and
+ * cannot seek (a FIFO) is walked as far as its buffered reads reach and
+ * fails closed (GGAZE_JPEG_PEEK_NO_FRAME) at the first segment larger than
+ * the buffer. *p_w and *p_h are written for GGAZE_JPEG_PEEK_OK only. */
 GgazeJpegPeekStatus detect_jpeg_peek_dims_from_path(const char *c_path,
                                                     guint32 *p_w, guint32 *p_h);
 
@@ -171,9 +180,22 @@ GgazeJpegPeekStatus detect_jpeg_peek_dims_from_path(const char *c_path,
  * within bounds. On an oversized violation, returns FALSE and (if p_err is
  * non-NULL) sets *p_err to a G_IO_ERROR describing the limit -- callers that
  * don't propagate a GError (e.g. info.c, which simply omits dimensions on
- * any failure) may pass NULL. */
+ * any failure) may pass NULL. A zero side is within bounds: a height of 0
+ * is legal JPEG (a DNL marker supplies it later), which the decoders here
+ * refuse on their own and promptly. */
 gboolean detect_jpeg_dims_within_bounds(guint32 u_w, guint32 u_h,
                                         GError **p_err);
+
+/* The guard itself, on a walk's result: may a decoder see this file? TRUE
+ * for a frame header within the caps and for GGAZE_JPEG_PEEK_NOT_JPEG (not
+ * this guard's file). FALSE with p_err set (may be NULL) for an oversized
+ * frame header (G_IO_ERROR_NOT_SUPPORTED) and for GGAZE_JPEG_PEEK_NO_FRAME
+ * (G_IO_ERROR_INVALID_DATA): a JPEG whose frame header cannot be read the
+ * way the decoders read it is refused, not waved through. One function so
+ * the three call sites (jpeg.c, pixbuf.c, loader.c) cannot drift apart on
+ * what "no frame header" means -- that drift was failure path B of rn4. */
+gboolean detect_jpeg_peek_admits(GgazeJpegPeekStatus e_status, guint32 u_w,
+                                 guint32 u_h, GError **p_err);
 
 G_END_DECLS
 

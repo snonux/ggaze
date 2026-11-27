@@ -14,8 +14,9 @@
  * huge sparse memfd sized off a JPEG's declared-but-unvalidated SOF header
  * dimensions and stall ~28s before its own internal cap rejects an oversized
  * file (no crash, but an unbounded-latency DoS). _pixbuf_load() therefore
- * peeks a JPEG's declared dimensions with detect_jpeg_peek_dims() (no
- * decoder invoked) and rejects an oversized one up front, mirroring jpeg.c's
+ * reads a JPEG's declared dimensions with detect.h's frame-header walk (no
+ * decoder invoked) and rejects an oversized one -- or one with no frame
+ * header the walk can vouch for -- up front, mirroring jpeg.c's
  * _jpeg_reject_if_oversized() for its own GdkPixbuf call site. With `jpeg`
  * on this guard is unreachable -- jpeg.c claims every JPEG at dispatch, and
  * one that arrives here anyway (the file changed after the sniff) is
@@ -90,22 +91,21 @@
 #include "../pixbuf-util.h"
 
 /* Reject p_buf/u_len (the full file, already read into memory) if it is a
- * JPEG whose declared header dimensions exceed GGAZE_JPEG_MAX_SIDE/
- * GGAZE_JPEG_MAX_PIXELS, before handing it to GdkPixbufLoader. Non-JPEG
- * input and JPEGs with no parseable SOF marker pass through untouched (the
- * real loader below produces whatever error is appropriate). See this
- * file's top-of-file comment for why this check exists. */
+ * JPEG whose frame header declares more than GGAZE_JPEG_MAX_SIDE/
+ * GGAZE_JPEG_MAX_PIXELS -- or has no frame header the decoders would agree
+ * on (detect.h, task rn4) -- before handing it to GdkPixbufLoader. "A
+ * JPEG" is anything that begins with an SOI (FF D8), which is what
+ * gdk-pixbuf's own libjpeg module goes by: the sniffer's three-byte
+ * FF D8 FF would let FF D8 00 ... through to it unchecked. Everything else
+ * passes untouched. See this file's top-of-file comment for why this check
+ * exists. */
 static gboolean
 _pixbuf_reject_if_oversized_jpeg(const guint8 *p_buf, gsize u_len,
                                  GError **p_err) {
-   if (detect_format(p_buf, u_len) != GGAZE_FMT_JPEG) {
-      return (TRUE);
-   }
-   guint32 u_w, u_h;
-   if (!detect_jpeg_peek_dims(p_buf, u_len, &u_w, &u_h)) {
-      return (TRUE);
-   }
-   return (detect_jpeg_dims_within_bounds(u_w, u_h, p_err));
+   guint32             u_w = 0, u_h = 0;
+   GgazeJpegPeekStatus e_status =
+      detect_jpeg_peek_dims_from_bytes(p_buf, u_len, &u_w, &u_h);
+   return (detect_jpeg_peek_admits(e_status, u_w, u_h, p_err));
 }
 
 /* The fallback accepts everything the specific backends did not claim --

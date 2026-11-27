@@ -8,12 +8,15 @@
  * "skip this many bytes" -- with EOF told apart from an I/O error, because
  * the walkers treat them differently: EOF before the structure they look
  * for simply means "not there" (or "truncated"), while an I/O error is
- * reported as such. Shared by icc.c (the embedded-profile walk) and
- * loader/intact.c (the completeness check); each used to carry its own
- * copy -- of these and of the JPEG marker step below, which is here for
- * the same reason: two walkers that must agree with libjpeg on where the
- * next marker is -- and of the CRC-32 PNG chunks carry, which both check
- * (intact.c the critical chunks', icc.c the iCCP's).
+ * reported as such. Shared by icc.c (the embedded-profile walk),
+ * loader/intact.c (the completeness check) and loader/detect.c (the
+ * frame-header walk behind the JPEG size guard); the first two used to
+ * carry their own copy -- of these and of the JPEG marker step below, which
+ * is here for the same reason: walkers that must agree with libjpeg on
+ * where the next marker is (detect.c's had a third reading of its own
+ * until task rn4, and a crafted file told the two apart) -- and of the
+ * CRC-32 PNG chunks carry, which two of them check (intact.c the critical
+ * chunks', icc.c the iCCP's).
  *
  * Copyright (c) 2026 ggaze contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -55,6 +58,18 @@ StreamReadStatus streamread_skip(GInputStream *p_in, gsize u_len,
 
 StreamReadStatus streamread_jpeg_marker(GInputStream *p_in, guint8 *p_code,
                                         GError **p_err);
+
+/* The same step with the padding counted against a budget the CALLER
+ * owns: *pu_pad (start it at 0) is the padding every earlier call skipped,
+ * and comes back with this call's added, so STREAMREAD_JPEG_MAX_PAD bounds
+ * the stray bytes of a whole walk instead of each marker's. That is what a
+ * walk over an untrusted file's header needs (loader/detect.c): with a cap
+ * per marker, a file padding every one of its segments to the cap gets
+ * read through a byte at a time, megabytes of it. *pu_pad is meaningful
+ * after STREAMREAD_OK only. */
+StreamReadStatus streamread_jpeg_marker_budgeted(GInputStream *p_in,
+                                                 guint8 *p_code, gsize *pu_pad,
+                                                 GError **p_err);
 
 /* The CRC-32 (ISO 3309) a PNG chunk carries over its type and data, as a
  * running value: start with STREAMREAD_CRC32_INIT, feed every block, and
