@@ -2,7 +2,8 @@
  * ggaze — local ./Trash bin
  *
  * Implements the lazy .Trash folder, collision-suffixed binning, permanent
- * delete, and one-level restore. Plain-C.
+ * delete, and the restore: a bounded stack of batches, walked back one
+ * batch per call. Plain-C.
  *
  * Copyright (c) 2026 ggaze contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -14,10 +15,19 @@
 
 struct Trash {
    GFile *p_dir; /* the shoot dir; .Trash = p_dir/.Trash */
-   /* The last batch binned, for the undo: GFile* pairs (owned refs), the
-    * original path at 2n and the .Trash path at 2n+1, in bin order. One
-    * file for a plain trash_bin; trash_bin_more adds to it. */
-   GPtrArray *p_last;
+   /* The undo stack: one GPtrArray (owned) per batch, the OLDEST at index 0
+    * and the next one to restore last; at most GGAZE_TRASH_UNDO_MAX of
+    * them. A batch is GFile* pairs (owned refs), the original path at 2n
+    * and the .Trash path at 2n+1, in bin order: one pair for a plain
+    * trash_bin, more when trash_bin_more added to it. It used to be ONE
+    * batch that every trash_bin replaced, so of `d d d` only the last file
+    * could be brought back, whatever each status line promised. */
+   GPtrArray *p_batches;
+   /* The newest batch is the one the last trash_bin started, and
+    * trash_bin_more may add to it. FALSE once a restore or an Empty Trash
+    * has changed the stack: the batch then on top is an OLDER `d`'s, and
+    * must not grow. */
+   gboolean b_open;
 };
 
 static GFile *
@@ -28,9 +38,10 @@ _trash_dir(Trash *p_t) {
 Trash *
 trash_new(GFile *p_shoot_dir) {
    g_return_val_if_fail(G_IS_FILE(p_shoot_dir), NULL);
-   Trash *p_t  = g_new(Trash, 1);
-   p_t->p_dir  = (GFile *)g_object_ref(p_shoot_dir);
-   p_t->p_last = g_ptr_array_new_with_free_func((GDestroyNotify)g_object_unref);
+   GDestroyNotify fn_free = (GDestroyNotify)g_ptr_array_unref; /* a batch */
+   Trash         *p_t     = g_new0(Trash, 1);
+   p_t->p_dir             = (GFile *)g_object_ref(p_shoot_dir);
+   p_t->p_batches         = g_ptr_array_new_with_free_func(fn_free);
    return (p_t);
 }
 
@@ -39,13 +50,37 @@ trash_delete(Trash *p_t) {
    if (p_t == NULL) {
       return;
    }
-   g_clear_pointer(&p_t->p_last, g_ptr_array_unref);
+   g_clear_pointer(&p_t->p_batches, g_ptr_array_unref);
    g_clear_object(&p_t->p_dir);
    g_free(p_t);
 }
 
-/* Move p_file into .Trash and add it to the undo batch, which b_more keeps
- * and extends; without it a successful move starts a new batch. */
+/* Note that p_orig is now at p_binned (transfer full) in the undo stack: as
+ * one more pair of the newest batch for b_more while that batch is still
+ * open, else as a new batch on top. The stack is bounded, so a new batch
+ * past the cap pushes the OLDEST one out: its files stay in .Trash, only
+ * the undo no longer reaches them. */
+static void
+_record(Trash *p_t, GFile *p_orig, GFile *p_binned, gboolean b_more) {
+   GPtrArray *p_all   = p_t->p_batches;
+   GPtrArray *p_batch = NULL;
+   if (b_more && p_t->b_open && p_all->len > 0) {
+      p_batch = (GPtrArray *)g_ptr_array_index(p_all, p_all->len - 1);
+   } else {
+      if (p_all->len >= GGAZE_TRASH_UNDO_MAX) {
+         g_ptr_array_remove_index(p_all, 0);
+      }
+      p_batch = g_ptr_array_new_with_free_func((GDestroyNotify)g_object_unref);
+      g_ptr_array_add(p_all, p_batch);
+      p_t->b_open = TRUE;
+   }
+   g_ptr_array_add(p_batch, g_object_ref(p_orig));
+   g_ptr_array_add(p_batch, p_binned);
+}
+
+/* Move p_file into .Trash and add it to the undo stack: to the batch the
+ * last trash_bin started for b_more, else as a new batch. A file that will
+ * not move changes nothing about the stack. */
 static gboolean
 _bin(Trash *p_t, GFile *p_file, gboolean b_more, GError **p_err) {
    g_return_val_if_fail(p_t != NULL, FALSE);
@@ -74,11 +109,7 @@ _bin(Trash *p_t, GFile *p_file, gboolean b_more, GError **p_err) {
    gboolean b_ok = g_file_move(p_file, p_dst, G_FILE_COPY_NOFOLLOW_SYMLINKS,
                                NULL, NULL, NULL, p_err);
    if (b_ok) {
-      if (!b_more) {
-         g_ptr_array_set_size(p_t->p_last, 0);
-      }
-      g_ptr_array_add(p_t->p_last, g_object_ref(p_file));
-      g_ptr_array_add(p_t->p_last, p_dst); /* take ownership */
+      _record(p_t, p_file, p_dst, b_more); /* takes p_dst */
    } else {
       g_object_unref(p_dst);
    }
@@ -116,25 +147,48 @@ _move_back(GFile *p_binned, GFile *p_orig, GError **p_err) {
    return (FALSE);
 }
 
+/* Move every file of p_batch back that will go: newest first, and EVERY
+ * pair is tried -- returning at the first file that would not go back left
+ * the ones binned before it in .Trash behind it, on every press of `u`,
+ * until an Empty Trash deleted them. A pair that is back leaves the batch
+ * and its original path is prepended to *p_back (so that list ends up in
+ * bin order); the others stay in the batch, in bin order. Returns how many
+ * stayed, with p_err set to the first failure. */
+static guint
+_restore_batch(GPtrArray *p_batch, GList **p_back, GError **p_err) {
+   guint u_fail = 0;
+   for (guint u_i = p_batch->len; u_i >= 2; u_i -= 2) {
+      GFile *p_orig   = (GFile *)g_ptr_array_index(p_batch, u_i - 2);
+      GFile *p_binned = (GFile *)g_ptr_array_index(p_batch, u_i - 1);
+      if (_move_back(p_binned, p_orig, (u_fail == 0) ? p_err : NULL)) {
+         *p_back = g_list_prepend(*p_back, g_object_ref(p_orig));
+         g_ptr_array_remove_range(p_batch, u_i - 2, 2);
+      } else {
+         u_fail++;
+      }
+   }
+   return (u_fail);
+}
+
 gboolean
 trash_restore_last(Trash *p_t, GList **p_restored, guint *p_failed,
                    GError **p_err) {
    g_return_val_if_fail(p_t != NULL, FALSE);
-   GList *p_back = NULL;
-   guint  u_fail = 0;
-   /* Newest first, and EVERY pair is tried: returning at the first file
-    * that would not go back left the ones binned before it in .Trash
-    * behind it, on every press of `u`, until an Empty Trash deleted them.
-    * A pair that is back leaves the batch; the others stay in it, in bin
-    * order, so a later undo retries exactly those. */
-   for (guint u_i = p_t->p_last->len; u_i >= 2; u_i -= 2) {
-      GFile *p_orig   = (GFile *)g_ptr_array_index(p_t->p_last, u_i - 2);
-      GFile *p_binned = (GFile *)g_ptr_array_index(p_t->p_last, u_i - 1);
-      if (_move_back(p_binned, p_orig, (u_fail == 0) ? p_err : NULL)) {
-         p_back = g_list_prepend(p_back, g_object_ref(p_orig));
-         g_ptr_array_remove_range(p_t->p_last, u_i - 2, 2);
+   GPtrArray *p_all  = p_t->p_batches;
+   GList     *p_back = NULL;
+   guint      u_fail = 0;
+   if (p_all->len > 0) {
+      GPtrArray *p_batch = g_ptr_array_steal_index(p_all, p_all->len - 1);
+
+      p_t->b_open = FALSE; /* whatever is on top now is an older `d`'s */
+      u_fail      = _restore_batch(p_batch, &p_back, p_err);
+      if (u_fail > 0) {
+         /* What would not go back steps aside, to the BOTTOM of the stack:
+          * left on top it was retried on every later call and the batches
+          * under it were never reached. It is retried when they are done. */
+         g_ptr_array_insert(p_all, 0, p_batch);
       } else {
-         u_fail++;
+         g_ptr_array_unref(p_batch);
       }
    }
    gboolean b_ok = (p_back != NULL && u_fail == 0);
@@ -224,8 +278,9 @@ trash_empty(Trash *p_t, guint *p_deleted, GError **p_err) {
    }
    g_clear_object(&p_e);
    g_object_unref(p_td);
-   /* Whatever was restorable is gone now. */
-   g_ptr_array_set_size(p_t->p_last, 0);
+   /* Whatever was restorable is gone now: every batch of the stack. */
+   g_ptr_array_set_size(p_t->p_batches, 0);
+   p_t->b_open = FALSE;
    if (p_deleted != NULL) {
       *p_deleted = u_done;
    }
@@ -235,5 +290,5 @@ trash_empty(Trash *p_t, guint *p_deleted, GError **p_err) {
 gboolean
 trash_can_undo(Trash *p_t) {
    g_return_val_if_fail(p_t != NULL, FALSE);
-   return (p_t->p_last->len > 0);
+   return (p_t->p_batches->len > 0);
 }

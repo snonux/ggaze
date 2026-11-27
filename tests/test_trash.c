@@ -534,10 +534,201 @@ test_restore_skips_a_blocked_file(void) {
    ggtest_cleanup_temp_dir(c_dir);
 }
 
+/* --- the undo stack (ho4) ---------------------------------------------------
+ */
+
+/* Restore the newest batch and return how many files came back. */
+static guint
+restore_count(Trash *p_t, gboolean b_expect) {
+   GList  *p_back = NULL;
+   GError *p_err  = NULL;
+   g_assert_true(trash_restore_last(p_t, &p_back, NULL, &p_err) == b_expect);
+   g_assert_no_error(p_err);
+   guint u_n = g_list_length(p_back);
+   g_list_free_full(p_back, g_object_unref);
+   return (u_n);
+}
+
+/* ho4: `d d` then `u u`. Each trash_bin replaced the one undo batch, so the
+ * second restore found nothing and a.jpg stayed in a dot-folder the grid
+ * never lists. The batches are a stack: the newest comes back first, then
+ * the one before it. */
+static void
+test_restore_walks_back_batch_by_batch(void) {
+   char   *c_dir  = make_temp_dir();
+   GFile  *p_a    = write_file(c_dir, "a.jpg");
+   GFile  *p_b    = write_file(c_dir, "b.jpg");
+   GFile  *p_c    = write_file(c_dir, "c.jpg");
+   GFile  *p_dirf = g_file_new_for_path(c_dir);
+   Trash  *p_t    = trash_new(p_dirf);
+   GError *p_err  = NULL;
+   g_assert_true(trash_bin(p_t, p_a, &p_err));      /* batch 1: a */
+   g_assert_true(trash_bin(p_t, p_b, &p_err));      /* batch 2: b, c */
+   g_assert_true(trash_bin_more(p_t, p_c, &p_err)); /* ... */
+   g_assert_no_error(p_err);
+
+   g_assert_cmpuint(restore_count(p_t, TRUE), ==, 2);
+   g_assert_true(g_file_query_exists(p_b, NULL));
+   g_assert_true(g_file_query_exists(p_c, NULL));
+   g_assert_false(g_file_query_exists(p_a, NULL)); /* the batch before */
+   g_assert_true(trash_can_undo(p_t));
+
+   g_assert_cmpuint(restore_count(p_t, TRUE), ==, 1);
+   g_assert_true(g_file_query_exists(p_a, NULL));
+   g_assert_false(trash_can_undo(p_t));
+   g_assert_cmpuint(restore_count(p_t, FALSE), ==, 0);
+   g_assert_cmpuint(trash_count(p_t), ==, 0);
+
+   trash_delete(p_t);
+   g_object_unref(p_a);
+   g_object_unref(p_b);
+   g_object_unref(p_c);
+   g_object_unref(p_dirf);
+   ggtest_cleanup_temp_dir(c_dir);
+}
+
+/* The stack is bounded: past GGAZE_TRASH_UNDO_MAX batches the OLDEST is
+ * forgotten (its files stay in .Trash), never the newest. */
+static void
+test_undo_stack_is_bounded(void) {
+   char   *c_dir  = make_temp_dir();
+   GFile  *p_dirf = g_file_new_for_path(c_dir);
+   Trash  *p_t    = trash_new(p_dirf);
+   GError *p_err  = NULL;
+   guint   u_n    = GGAZE_TRASH_UNDO_MAX + 2;
+   for (guint u = 0; u < u_n; u++) {
+      char  *c_name = g_strdup_printf("f%03u.jpg", u);
+      GFile *p_f    = write_file(c_dir, c_name);
+      g_assert_true(trash_bin(p_t, p_f, &p_err));
+      g_assert_no_error(p_err);
+      g_object_unref(p_f);
+      g_free(c_name);
+   }
+   for (guint u = 0; u < GGAZE_TRASH_UNDO_MAX; u++) {
+      g_assert_cmpuint(restore_count(p_t, TRUE), ==, 1);
+   }
+   g_assert_false(trash_can_undo(p_t));
+   g_assert_cmpuint(restore_count(p_t, FALSE), ==, 0);
+   g_assert_cmpuint(trash_count(p_t), ==, 2); /* the two oldest */
+   GFile *p_old = g_file_get_child(p_dirf, "f001.jpg");
+   GFile *p_new = g_file_get_child(p_dirf, "f002.jpg");
+   g_assert_false(g_file_query_exists(p_old, NULL));
+   g_assert_true(g_file_query_exists(p_new, NULL));
+   g_object_unref(p_old);
+   g_object_unref(p_new);
+
+   trash_delete(p_t);
+   g_object_unref(p_dirf);
+   ggtest_cleanup_temp_dir(c_dir);
+}
+
+/* A batch that cannot be put back completely steps aside: what is left of
+ * it becomes the OLDEST batch, so the next undo goes on with the batch
+ * before it instead of failing on the same file for ever -- and comes back
+ * to the leftover last. */
+static void
+test_blocked_batch_does_not_hide_older_ones(void) {
+   char   *c_dir  = make_temp_dir();
+   GFile  *p_a    = write_file(c_dir, "a.jpg");
+   GFile  *p_b    = write_file(c_dir, "b.jpg");
+   GFile  *p_dirf = g_file_new_for_path(c_dir);
+   Trash  *p_t    = trash_new(p_dirf);
+   GError *p_err  = NULL;
+   g_assert_true(trash_bin(p_t, p_a, &p_err));
+   g_assert_true(trash_bin(p_t, p_b, &p_err));
+   g_object_unref(write_file(c_dir, "b.jpg")); /* b's name is taken again */
+
+   guint u_failed = 0;
+   g_assert_false(trash_restore_last(p_t, NULL, &u_failed, &p_err));
+   g_assert_error(p_err, G_IO_ERROR, G_IO_ERROR_EXISTS);
+   g_clear_error(&p_err);
+   g_assert_cmpuint(u_failed, ==, 1);
+
+   g_assert_cmpuint(restore_count(p_t, TRUE), ==, 1); /* a, the older one */
+   g_assert_true(g_file_query_exists(p_a, NULL));
+   g_assert_true(trash_can_undo(p_t)); /* b is still to come */
+
+   g_assert_true(g_file_delete(p_b, NULL, NULL));
+   g_assert_cmpuint(restore_count(p_t, TRUE), ==, 1);
+   g_assert_false(trash_can_undo(p_t));
+   g_assert_cmpuint(trash_count(p_t), ==, 0);
+
+   trash_delete(p_t);
+   g_object_unref(p_a);
+   g_object_unref(p_b);
+   g_object_unref(p_dirf);
+   ggtest_cleanup_temp_dir(c_dir);
+}
+
+/* trash_bin_more extends the batch the last trash_bin started -- not an
+ * OLDER batch that an undo in between has brought to the top. */
+static void
+test_bin_more_after_a_restore_is_a_new_batch(void) {
+   char   *c_dir  = make_temp_dir();
+   GFile  *p_a    = write_file(c_dir, "a.jpg");
+   GFile  *p_b    = write_file(c_dir, "b.jpg");
+   GFile  *p_c    = write_file(c_dir, "c.jpg");
+   GFile  *p_dirf = g_file_new_for_path(c_dir);
+   Trash  *p_t    = trash_new(p_dirf);
+   GError *p_err  = NULL;
+   g_assert_true(trash_bin(p_t, p_a, &p_err));
+   g_assert_true(trash_bin(p_t, p_b, &p_err));
+   g_assert_cmpuint(restore_count(p_t, TRUE), ==, 1); /* b; a's batch on top */
+   g_assert_true(trash_bin_more(p_t, p_c, &p_err));
+   g_assert_no_error(p_err);
+
+   g_assert_cmpuint(restore_count(p_t, TRUE), ==, 1); /* c alone */
+   g_assert_true(g_file_query_exists(p_c, NULL));
+   g_assert_false(g_file_query_exists(p_a, NULL));
+   g_assert_cmpuint(restore_count(p_t, TRUE), ==, 1); /* then a */
+   g_assert_true(g_file_query_exists(p_a, NULL));
+
+   trash_delete(p_t);
+   g_object_unref(p_a);
+   g_object_unref(p_b);
+   g_object_unref(p_c);
+   g_object_unref(p_dirf);
+   ggtest_cleanup_temp_dir(c_dir);
+}
+
+/* Empty Trash takes every batch with it: nothing is left to walk back to. */
+static void
+test_empty_clears_every_batch(void) {
+   char   *c_dir  = make_temp_dir();
+   GFile  *p_a    = write_file(c_dir, "a.jpg");
+   GFile  *p_b    = write_file(c_dir, "b.jpg");
+   GFile  *p_dirf = g_file_new_for_path(c_dir);
+   Trash  *p_t    = trash_new(p_dirf);
+   GError *p_err  = NULL;
+   g_assert_true(trash_bin(p_t, p_a, &p_err));
+   g_assert_true(trash_bin(p_t, p_b, &p_err));
+   guint u_done = 0;
+   g_assert_true(trash_empty(p_t, &u_done, &p_err));
+   g_assert_no_error(p_err);
+   g_assert_cmpuint(u_done, ==, 2);
+   g_assert_false(trash_can_undo(p_t));
+   g_assert_cmpuint(restore_count(p_t, FALSE), ==, 0);
+
+   trash_delete(p_t);
+   g_object_unref(p_a);
+   g_object_unref(p_b);
+   g_object_unref(p_dirf);
+   ggtest_cleanup_temp_dir(c_dir);
+}
+
 static void
 add_restore_tests(void) {
    g_test_add_func("/trash/restore_skips_a_blocked_file",
                    test_restore_skips_a_blocked_file);
+   g_test_add_func("/trash/restore_walks_back_batch_by_batch",
+                   test_restore_walks_back_batch_by_batch);
+   g_test_add_func("/trash/undo_stack_is_bounded", test_undo_stack_is_bounded);
+   g_test_add_func("/trash/blocked_batch_does_not_hide_older_ones",
+                   test_blocked_batch_does_not_hide_older_ones);
+   g_test_add_func("/trash/bin_more_after_a_restore_is_a_new_batch",
+                   test_bin_more_after_a_restore_is_a_new_batch);
+   g_test_add_func("/trash/empty_clears_every_batch",
+                   test_empty_clears_every_batch);
 }
 
 static void

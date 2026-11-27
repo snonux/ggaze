@@ -6,7 +6,9 @@
  * trash advances only when the victim was current and reports with the
  * undo hint; a vanished target is refused out loud; delete reports; a move
  * dims what moved, records the undo and reports partial failures; undo
- * picks the most recent engine and says "Nothing to undo" otherwise.
+ * picks the most recent engine, walks the trash batches back one `u` at a
+ * time naming what it restored, and says "Nothing to undo" (or how many
+ * earlier files are still in .Trash) otherwise.
  *
  * `d` and `D` are driven the way the window drives them -- the background
  * jobs (fileops_trash_async / fileops_delete_files_async), applied by
@@ -160,7 +162,7 @@ test_async_trash_and_delete(void) {
    fileops_trash_async(fx.p_fo, &t_b);
    fileops_undo(fx.p_fo); /* flushes, then restores b.jpg */
    g_assert_true(exists(fx.c_dir, "b.jpg"));
-   g_assert_cmpstr(fx.c_last, ==, "Restored from Trash");
+   g_assert_cmpstr(fx.c_last, ==, "Restored b.jpg from Trash");
    g_assert_false(navigator_is_removed(fx.p_nav, p_b));
 
    /* A multi-selection goes to the bin as one batch: every file dimmed,
@@ -375,8 +377,12 @@ test_trash_advances_and_reports(void) {
 
    fileops_undo(fx.p_fo); /* restores c.jpg (most recent) */
    g_assert_true(exists(fx.c_dir, "c.jpg"));
-   g_assert_false(exists(fx.c_dir, "a.jpg")); /* an older batch: stays */
-   g_assert_cmpstr(fx.c_last, ==, "Restored from Trash");
+   g_assert_false(exists(fx.c_dir, "a.jpg")); /* an older batch: next */
+   g_assert_cmpstr(fx.c_last, ==, "Restored c.jpg from Trash");
+   fileops_undo(fx.p_fo);
+   g_assert_cmpstr(fx.c_last, ==, "Restored a.jpg from Trash");
+   g_assert_true(exists(fx.c_dir, "a.jpg"));
+   g_assert_false(navigator_is_removed(fx.p_nav, p_a));
    g_object_unref(p_a);
    g_object_unref(p_c);
    fx_teardown(&fx);
@@ -631,7 +637,7 @@ test_trash_batch_partial_failure(void) {
    g_assert_cmpint(navigator_get_current_index(fx.p_nav), ==, 1); /* b.jpg */
 
    fileops_undo(fx.p_fo);
-   g_assert_cmpstr(fx.c_last, ==, "Restored from Trash");
+   g_assert_cmpstr(fx.c_last, ==, "Restored 2 images from Trash");
    g_assert_true(exists(fx.c_dir, "a.jpg"));
    g_assert_true(exists(fx.c_dir, "c.jpg"));
    g_assert_cmpuint(navigator_get_removed_count(fx.p_nav), ==, 0);
@@ -646,7 +652,8 @@ test_trash_batch_partial_failure(void) {
 /* The job's FIRST file fails: the undo batch must then start with the first
  * file that does reach the bin -- a fresh batch, not an extension of the
  * previous `d`'s -- so `u` restores this selection's files and leaves the
- * earlier one in the Trash. A lone failing file reports by name. */
+ * earlier one in the Trash for the NEXT `u` (ho4: the batches are a stack).
+ * A lone failing file reports by name. */
 static void
 test_trash_batch_starts_after_a_first_failure(void) {
    Fx fx = {0};
@@ -670,10 +677,13 @@ test_trash_batch_starts_after_a_first_failure(void) {
    g_assert_cmpuint(trash_count(fx.p_trash), ==, 3);
 
    fileops_undo(fx.p_fo);
-   g_assert_cmpstr(fx.c_last, ==, "Restored from Trash");
+   g_assert_cmpstr(fx.c_last, ==, "Restored 2 images from Trash");
    g_assert_true(exists(fx.c_dir, "a.jpg"));
    g_assert_true(exists(fx.c_dir, "c.jpg"));
-   g_assert_false(exists(fx.c_dir, "b.jpg")); /* the earlier batch is spent */
+   g_assert_false(exists(fx.c_dir, "b.jpg")); /* the earlier batch: not yet */
+   fileops_undo(fx.p_fo);
+   g_assert_cmpstr(fx.c_last, ==, "Restored b.jpg from Trash");
+   g_assert_true(exists(fx.c_dir, "b.jpg"));
    fileops_undo(fx.p_fo);
    g_assert_cmpstr(fx.c_last, ==, "Nothing to undo");
    g_list_free_full(p_t, g_object_unref);
@@ -723,7 +733,7 @@ test_undo_failure_is_reported_and_retried(void) {
    g_assert_cmpuint(trash_count(fx.p_trash), ==, 1); /* still binned */
    unlink_in(fx.c_dir, "a.jpg");
    fileops_undo(fx.p_fo);
-   g_assert_cmpstr(fx.c_last, ==, "Restored from Trash");
+   g_assert_cmpstr(fx.c_last, ==, "Restored a.jpg from Trash");
    g_assert_true(exists(fx.c_dir, "a.jpg"));
 
    GList t_c = {nav_file(&fx, 2), NULL, NULL};
@@ -761,14 +771,15 @@ test_undo_restores_what_it_can(void) {
    g_assert_true(exists(fx.c_dir, "a.jpg"));
    g_assert_true(exists(fx.c_dir, "b.jpg"));
    g_assert_nonnull(fx.c_last);
-   g_assert_true(g_str_has_prefix(fx.c_last, "Restored 2, 1 failed: c.jpg: "));
+   g_assert_true(g_str_has_prefix(
+      fx.c_last, "Restored 2 images from Trash, 1 failed: c.jpg: "));
    g_assert_false(navigator_is_removed(fx.p_nav, G_FILE(p_t->data)));
    g_assert_cmpuint(navigator_get_remaining(fx.p_nav), ==, 3);
    g_assert_cmpuint(trash_count(fx.p_trash), ==, 1); /* c's binned copy */
 
    unlink_in(fx.c_dir, "c.jpg");
    fileops_undo(fx.p_fo); /* the one left over, now that its name is free */
-   g_assert_cmpstr(fx.c_last, ==, "Restored from Trash");
+   g_assert_cmpstr(fx.c_last, ==, "Restored c.jpg from Trash");
    g_assert_cmpuint(trash_count(fx.p_trash), ==, 0);
    g_list_free_full(p_t, g_object_unref);
    fx_teardown(&fx);
@@ -798,9 +809,162 @@ test_failed_undo_does_not_hide_the_other_engine(void) {
 
    unlink_in(fx.c_dir, "a.jpg");
    fileops_undo(fx.p_fo);
-   g_assert_cmpstr(fx.c_last, ==, "Restored from Trash");
+   g_assert_cmpstr(fx.c_last, ==, "Restored a.jpg from Trash");
    g_assert_cmpuint(trash_count(fx.p_trash), ==, 0);
    fx_teardown(&fx);
+}
+
+/* --- repeated `u` (ho4) -----------------------------------------------------
+ */
+
+/* ho4: `d d d`, the documented culling rhythm, then `u u u`. Every toast
+ * promised "u to undo", and only the last `d` could be: "Restored from
+ * Trash" (which file?), then "Nothing to undo" twice with two files left
+ * in a folder the grid never lists. Each `u` walks one batch back and
+ * names what came back. */
+static void
+test_repeated_undo_walks_back_and_names(void) {
+   Fx fx = {0};
+   fx_setup(&fx);
+   trash_now(&fx, nav_file(&fx, 0));
+   trash_now(&fx, nav_file(&fx, 1));
+   trash_now(&fx, nav_file(&fx, 2));
+   g_assert_cmpuint(trash_count(fx.p_trash), ==, 3);
+
+   fileops_undo(fx.p_fo);
+   g_assert_cmpstr(fx.c_last, ==, "Restored c.jpg from Trash");
+   fileops_undo(fx.p_fo);
+   g_assert_cmpstr(fx.c_last, ==, "Restored b.jpg from Trash");
+   g_assert_false(exists(fx.c_dir, "a.jpg"));
+   fileops_undo(fx.p_fo);
+   g_assert_cmpstr(fx.c_last, ==, "Restored a.jpg from Trash");
+   g_assert_cmpuint(navigator_get_remaining(fx.p_nav), ==, 3);
+   g_assert_cmpuint(trash_count(fx.p_trash), ==, 0);
+   fileops_undo(fx.p_fo);
+   g_assert_cmpstr(fx.c_last, ==, "Nothing to undo");
+   fx_teardown(&fx);
+}
+
+/* What reopening the folder does to the undo: a new Trash engine for the
+ * same folder (the window frees the old one) and a reset coordinator. The
+ * files binned so far stay in .Trash. */
+static void
+fx_fresh_trash(Fx *p_fx) {
+   fileops_set_folder(p_fx->p_fo, NULL, NULL);
+   trash_delete(p_fx->p_trash);
+   p_fx->p_trash = trash_new(p_fx->p_dir);
+   undo_reset(p_fx->p_undo);
+   fileops_set_folder(p_fx->p_fo, p_fx->p_nav, p_fx->p_trash);
+}
+
+/* Nothing left to walk back to, but .Trash is not empty: files binned
+ * before this folder was opened (a fresh Trash engine, as after a reopen).
+ * "Nothing to undo" alone hid them; the status says they are there, in the
+ * singular and the plural. */
+static void
+test_nothing_more_to_undo_counts_the_trash(void) {
+   Fx fx = {0};
+   fx_setup(&fx);
+   trash_now(&fx, nav_file(&fx, 0));
+   fx_fresh_trash(&fx);
+
+   fileops_undo(fx.p_fo);
+   g_assert_cmpstr(fx.c_last, ==,
+                   "Nothing more to undo — 1 earlier file is still in .Trash");
+
+   trash_now(&fx, nav_file(&fx, 1));
+   trash_now(&fx, nav_file(&fx, 2));
+   fileops_undo(fx.p_fo);
+   fileops_undo(fx.p_fo);
+   g_assert_cmpstr(fx.c_last, ==, "Restored b.jpg from Trash");
+   fileops_undo(fx.p_fo);
+   g_assert_cmpstr(fx.c_last, ==,
+                   "Nothing more to undo — 1 earlier file is still in .Trash");
+
+   touch(fx.c_dir, "a.jpg"); /* a second a.jpg joins the first in .Trash */
+   navigator_rescan(fx.p_nav);
+   trash_now(&fx, nav_file(&fx, 0));
+   fx_fresh_trash(&fx);
+   fileops_undo(fx.p_fo);
+   g_assert_cmpstr(
+      fx.c_last, ==,
+      "Nothing more to undo — 2 earlier files are still in .Trash");
+   fx_teardown(&fx);
+}
+
+/* The unified choice across both engines, newest first: move b, `d` a,
+ * `d` c -- both trash batches are newer than the move, so `u` restores c,
+ * then a, and only then takes the move back. One level of trash undo used
+ * to end after c; and "move first whenever it can" would have undone the
+ * move before a. */
+static void
+test_undo_order_trash_batches_then_older_move(void) {
+   Fx fx = {0};
+   fx_setup(&fx);
+   GList t_b = {nav_file(&fx, 1), NULL, NULL};
+   g_assert_true(fileops_move(fx.p_fo, 0, &t_b)); /* b.jpg -> keep */
+   trash_now(&fx, nav_file(&fx, 0));
+   trash_now(&fx, nav_file(&fx, 2));
+
+   fileops_undo(fx.p_fo);
+   g_assert_cmpstr(fx.c_last, ==, "Restored c.jpg from Trash");
+   fileops_undo(fx.p_fo);
+   g_assert_cmpstr(fx.c_last, ==, "Restored a.jpg from Trash");
+   g_assert_true(exists(fx.c_dest, "b.jpg"));
+   fileops_undo(fx.p_fo);
+   g_assert_cmpstr(fx.c_last, ==, "Move undone");
+   g_assert_true(exists(fx.c_dir, "b.jpg"));
+   fileops_undo(fx.p_fo);
+   g_assert_cmpstr(fx.c_last, ==, "Nothing to undo");
+   fx_teardown(&fx);
+}
+
+/* And with the move in the middle: `d` c, move b, `d` on a marked set of
+ * three undo as the set, the move, c. The set is ONE step in that order --
+ * the record is per batch, not per file: counted per file, two "newer"
+ * trash steps would be left after the set came back and c would be
+ * restored before the move was undone. */
+static void
+test_undo_order_move_between_trash_batches(void) {
+   Fx fx = {0};
+   fx_setup(&fx);
+   touch(fx.c_dir, "d.jpg");
+   touch(fx.c_dir, "e.jpg");
+   navigator_rescan(fx.p_nav);
+   trash_now(&fx, nav_file(&fx, 2)); /* c.jpg */
+   GList t_b = {nav_file(&fx, 1), NULL, NULL};
+   g_assert_true(fileops_move(fx.p_fo, 0, &t_b)); /* b.jpg -> keep */
+   GList *p_set = NULL;                           /* a, d, e as one `d` */
+   p_set        = g_list_append(p_set, g_object_ref(nav_file(&fx, 0)));
+   p_set        = g_list_append(p_set, g_object_ref(nav_file(&fx, 3)));
+   p_set        = g_list_append(p_set, g_object_ref(nav_file(&fx, 4)));
+   fileops_trash_async(fx.p_fo, p_set);
+   fileops_flush(fx.p_fo);
+   g_list_free_full(p_set, g_object_unref);
+   g_assert_cmpstr(fx.c_last, ==, "Trashed 3 files — u to undo");
+
+   fileops_undo(fx.p_fo);
+   g_assert_cmpstr(fx.c_last, ==, "Restored 3 images from Trash");
+   fileops_undo(fx.p_fo);
+   g_assert_cmpstr(fx.c_last, ==, "Move undone");
+   g_assert_false(exists(fx.c_dir, "c.jpg"));
+   fileops_undo(fx.p_fo);
+   g_assert_cmpstr(fx.c_last, ==, "Restored c.jpg from Trash");
+   fileops_undo(fx.p_fo);
+   g_assert_cmpstr(fx.c_last, ==, "Nothing to undo");
+   fx_teardown(&fx);
+}
+
+static void
+add_repeated_undo_tests(void) {
+   g_test_add_func("/fileops/repeated_undo_walks_back_and_names",
+                   test_repeated_undo_walks_back_and_names);
+   g_test_add_func("/fileops/nothing_more_to_undo_counts_the_trash",
+                   test_nothing_more_to_undo_counts_the_trash);
+   g_test_add_func("/fileops/undo_order_trash_batches_then_older_move",
+                   test_undo_order_trash_batches_then_older_move);
+   g_test_add_func("/fileops/undo_order_move_between_trash_batches",
+                   test_undo_order_move_between_trash_batches);
 }
 
 /* Leaving the folder with a `d` still in flight: fileops_set_folder waits
@@ -896,5 +1060,6 @@ main(int i_argc, char **c_argv) {
                    test_move_that_moves_nothing_keeps_the_undo);
    g_test_add_func("/fileops/no_folder_is_noop", test_no_folder_is_noop);
    add_failure_branch_tests();
+   add_repeated_undo_tests();
    return (g_test_run());
 }

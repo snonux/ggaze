@@ -164,7 +164,7 @@ drift from the live bindings.
 | `s`            | save an edited copy (GEGL); no auto-save |
 | `S` / `F5`     | start / stop slideshow (large view; any navigation key, a swipe and a navigate-mode wheel notch stop it) |
 | `i`            | toggle info overlay |
-| `d` / `Delete` | move the marked images (else the current one) to `.Trash` (status line offers `u`), then next; `u` restores the whole batch |
+| `d` / `Delete` | move the marked images (else the current one) to `.Trash` (status line offers `u`), then next; `u` restores the whole batch, another `u` the `d` before it |
 | `D` / `Shift+Delete` | delete permanently (no trash), then next; no undo |
 | `E`            | empty this folder's `.Trash` (confirm dialog; no undo) |
 | `Ctrl+r`       | refresh the folder: re-read it and drop the grey placeholders of trashed / deleted images, so the grid closes up |
@@ -180,7 +180,7 @@ drift from the live bindings.
 | `r`            | straighten tool (GEGL; opens the edit panel first): horizon drag / `h` `l` nudge ±0.5°, `a` auto-crop; `Enter` / `Esc` |
 | `]` / `[`      | rotate 90° clockwise / counter-clockwise (GEGL, one-shot; opens the edit panel first; repeat for 180°/270°) |
 | `x`            | revert every edit — presets and transform (edit panel open, large view; with it closed or in the grid a status line says where it works) |
-| `u` / `Ctrl+z` | undo last `d` / `m` (restore from `.Trash` or move back) — **with the edit panel open and on screen, undo the last edit step instead** (see "Undo / redo of edit steps") |
+| `u` / `Ctrl+z` | undo the last `d` / `m` (restore from `.Trash` or move back); press again to walk back through the earlier `d`s, newest first — **with the edit panel open and on screen, undo the last edit step instead** (see "Undo / redo of edit steps") |
 | `U` / `Ctrl+Shift+Z` | redo the edit step undone last (edit panel open, large view only; elsewhere nothing) |
 | `o` / `Ctrl+o` | open image dialog (image filter) |
 | `O` / `Ctrl+Shift+o` | open folder dialog |
@@ -463,15 +463,25 @@ image's histogram.
   still takes that one back.
 - **Undo**: `u` undoes the last `d` (restore from `.Trash`) **or** the last
   `m` (move the set back to their original paths), whichever happened more
-  recently. One level of undo per engine to start. Reopening a folder gives
-  both trash and move a fresh undo state for that folder, so `u` never reaches
-  back into a folder you've since navigated away from. An undo puts back
-  **every file that will go back**: one that will not (its name is taken
-  again, its copy is gone) does not stop the others, is named in the status
-  line ("Restored 2, 1 failed: c.jpg: …", "Undo failed: c.jpg: …") and stays
-  undoable — and after such a failure the next `u` goes to the other engine
-  first, so a stuck trash undo never hides a move undo behind it (or the
-  other way round).
+  recently — and **repeated `u` walks back**: every `d` of this folder
+  session is a step (a marked set binned with one `d` is one step), so
+  `d d d` then `u u u` brings all three back, newest first. The status line
+  names what came back: "Restored IMG_0003.jpg from Trash", "Restored 5
+  images from Trash", "Move undone". Trash undo is a stack of at most 64
+  steps; **move undo is one level** (a new move replaces the record of the
+  one before). A move sits in that order where it happened: `d` · `m` · `d`
+  undoes as trash, move, trash. Reopening a folder gives both trash and move
+  a fresh undo state for that folder, so `u` never reaches back into a
+  folder you've since navigated away from, and Empty Trash clears the trash
+  steps. With nothing left, `u` says "Nothing to undo" — or, when `.Trash`
+  still holds files it cannot reach (binned before the folder was opened, or
+  more than 64 steps ago), "Nothing more to undo — N earlier files are still
+  in .Trash". An undo puts back **every file that will go back**: one that
+  will not (its name is taken again, its copy is gone) does not stop the
+  others and is named in the status line ("Restored 2 images from Trash, 1
+  failed: c.jpg: …", "Undo failed: c.jpg: …"). It stays undoable but steps
+  aside: the next `u` goes on with the earlier steps and the other engine,
+  and retries it last — so one stuck file never hides the rest behind it.
 
 ## Copy to clipboard
 
@@ -1000,7 +1010,9 @@ If a user can't tell what a key or button does by looking, that's a bug.
 ## Culling workflow notes
 - `d` moves the file to `<folder>/.Trash/` (created lazily), advancing to the
   next image automatically, so `d d d` clears a run of rejects without
-  re-aiming. A transient toast confirms and offers **Undo** (`u`).
+  re-aiming. A transient toast confirms and offers **Undo** (`u`), and it
+  means it for each of them: `u u u` brings the three back one by one,
+  newest first, each named in the status line.
 - `D` permanently deletes (unlinks) — fast path for obvious garbage; **no
   undo**, so the toast warns and the grid badge marks it. Deleting **>1 marked**
   image asks for a confirm dialog first. Only pressing **Delete** on that

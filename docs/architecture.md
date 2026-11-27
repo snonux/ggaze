@@ -149,8 +149,11 @@ together.
   re-read is kept as a removed placeholder instead of being dropped.
 - **trash** — moves a file to `<dir>/.Trash/` (creating it lazily), preserving
   relative path uniqueness (suffix `-1`, `-2`… on collision). `D` calls
-  `g_file_delete` instead. Tracks the last trashed item for `u` undo/restore.
-  Never touches the system trash.
+  `g_file_delete` instead. Keeps a bounded stack (64) of the batches binned
+  — one batch per `d`, a file or a whole marked set — so repeated `u`
+  restores walk back batch by batch; a batch that cannot be put back
+  completely keeps its leftover files as the oldest batch. Never touches the
+  system trash.
 - **mover** — owns the configured destination list (loaded from settings) and
   performs `g_file_move` for a set of `GFile*` into a chosen destination, with
   collision suffixing. Records the last move (paths + dest) so `u` can move
@@ -269,9 +272,11 @@ key '2' → mover_move(marked_paths, dests[1], &err)
         → grid dims the cells; large advances; counter updates
         → mover records the move for 'u' undo
 no marks? → move acts on navigator.current instead
-'u' undo → whichever of the last trash or the last move happened more
-           recently; falls back to whichever engine can still undo within
-           the SAME folder session (e.g. move, then trash, then undo twice)
+'u' undo → one step per press, most recent first: the trash batches binned
+           after the last move, that move (one level), then the trash
+           batches from before it (undo.c counts the batches newer than the
+           move; the engines say what they can still undo) within the SAME
+           folder session (e.g. trash, move, trash, then undo three times)
            → reopening a folder resets both engines' undo state together,
            so a stale record from a folder no longer open is never reachable
 ```

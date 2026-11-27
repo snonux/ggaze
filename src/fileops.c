@@ -196,6 +196,7 @@ typedef struct {
    Trash      *p_trash;  /* borrowed; NULL for a permanent delete */
    GList      *p_files;  /* GFile* (owned refs), in order */
    GHashTable *p_set;    /* the same files as a set (borrowed from p_files) */
+   gboolean    b_noted;  /* main thread: this job's undo batch is recorded */
    gboolean    b_binned; /* worker: a file of this job is in the Trash's
                           * undo batch already (the next one joins it) */
    guint u_failed;       /* main thread: files that could not be removed */
@@ -353,8 +354,12 @@ _job_apply(FileOps *p_fo, JobDone *p_d) {
       if (b_was_current) {
          _leave_removed_current(p_fo, p_job);
       }
-      if (p_job->p_trash != NULL) {
+      /* Once per job: its files are ONE batch on the Trash's undo stack,
+       * and the coordinator counts batches. Recorded per file, a marked
+       * set of three counted as three steps newer than an earlier move. */
+      if (p_job->p_trash != NULL && !p_job->b_noted) {
          undo_record_trash(p_fo->p_undo);
+         p_job->b_noted = TRUE;
       }
    }
    if (p_d->b_last) {
@@ -596,18 +601,18 @@ fileops_move(FileOps *p_fo, guint u_dest_idx, GList *p_files) {
 /* --- undo -------------------------------------------------------------------
  */
 
-/* An undo that could not put every file back: u_back files are back (c_verb
- * says what happened to them: "Restored", "Moved back"), u_failed are not,
- * and p_err is the first failure, which names its file. Both numbers are
- * said: "Undo failed: ..." alone, for a batch of which all but one file had
- * come back, hid the files that were restored. */
+/* An undo that could not put every file back. c_done says what DID come
+ * back ("Restored a.jpg from Trash", "Moved 2 back"; NULL when nothing
+ * did), u_failed files did not, and p_err is the first failure, which names
+ * its file. Both are said: "Undo failed: ..." alone, for a batch of which
+ * all but one file had come back, hid the files that were restored. */
 static void
-_report_undo_failure(FileOps *p_fo, const char *c_verb, guint u_back,
-                     guint u_failed, const GError *p_err) {
+_report_undo_failure(FileOps *p_fo, const char *c_done, guint u_failed,
+                     const GError *p_err) {
    const char *c_why = p_err != NULL ? p_err->message : "?";
    g_message("ggaze: undo failed for %u file(s): %s", u_failed, c_why);
-   if (u_back > 0) {
-      _reportf(p_fo, "%s %u, %u failed: %s", c_verb, u_back, u_failed, c_why);
+   if (c_done != NULL) {
+      _reportf(p_fo, "%s, %u failed: %s", c_done, u_failed, c_why);
    } else if (u_failed > 1) {
       _reportf(p_fo, "Undo failed for %u files: %s", u_failed, c_why);
    } else {
@@ -615,9 +620,30 @@ _report_undo_failure(FileOps *p_fo, const char *c_verb, guint u_back,
    }
 }
 
-/* Restore the Trash's undo batch. The folder is re-read whenever a file is
- * back -- after a partial failure too, or the restored files would stay
- * dimmed placeholders next to a status line saying they are back. */
+/* What a trash undo brought back, for the status line (owned; NULL for
+ * nothing): "Restored IMG_0003.jpg from Trash" for one file, "Restored 5
+ * images from Trash" for a batch. By name, because `u` walks back through
+ * one trash after the other now, and "Restored from Trash" did not say
+ * which of them had just come back. */
+static char *
+_restored_text(GList *p_back) {
+   guint u_n = g_list_length(p_back);
+   if (u_n == 0) {
+      return (NULL);
+   }
+   if (u_n > 1) {
+      return (g_strdup_printf("Restored %u images from Trash", u_n));
+   }
+   char *c_name = g_file_get_basename(G_FILE(p_back->data));
+   char *c_text = g_strdup_printf("Restored %s from Trash", c_name);
+   g_free(c_name);
+   return (c_text);
+}
+
+/* Restore the newest batch on the Trash's undo stack; the next `u` gets the
+ * one before it. The folder is re-read whenever a file is back -- after a
+ * partial failure too, or the restored files would stay dimmed placeholders
+ * next to a status line saying they are back. */
 static void
 _undo_trash(FileOps *p_fo) {
    Trash  *p_trash  = p_fo->p_trash;
@@ -626,16 +652,17 @@ _undo_trash(FileOps *p_fo) {
    guint   u_failed = 0;
 
    gboolean b_ok   = trash_restore_last(p_trash, &p_back, &u_failed, &p_err);
-   guint    u_back = g_list_length(p_back);
-   if (u_back > 0) {
+   char    *c_done = _restored_text(p_back);
+   if (p_back != NULL) {
       navigator_rescan(p_fo->p_nav); /* re-list; restored files un-removed */
    }
    undo_note_done(p_fo->p_undo, GGAZE_UNDO_TRASH, b_ok);
    if (b_ok) {
-      _report(p_fo, "Restored from Trash");
+      _report(p_fo, c_done);
    } else {
-      _report_undo_failure(p_fo, "Restored", u_back, u_failed, p_err);
+      _report_undo_failure(p_fo, c_done, u_failed, p_err);
    }
+   g_free(c_done);
    g_clear_error(&p_err);
    g_list_free_full(p_back, (GDestroyNotify)g_object_unref);
 }
@@ -657,11 +684,33 @@ _undo_move(FileOps *p_fo) {
    if (b_ok) {
       _report(p_fo, "Move undone");
    } else {
-      _report_undo_failure(p_fo, "Moved back", u_back, u_failed, p_err);
+      char *c_done =
+         (u_back > 0) ? g_strdup_printf("Moved %u back", u_back) : NULL;
+      _report_undo_failure(p_fo, c_done, u_failed, p_err);
+      g_free(c_done);
    }
    g_clear_error(&p_err);
 }
 
+/* Neither engine has anything left to undo. That is not the same as an
+ * empty .Trash: files binned before the folder was (re)opened, or pushed
+ * out of the bounded undo stack, are still in it -- a dot-folder the grid
+ * never lists. A bare "Nothing to undo" after `u u u` read as "everything
+ * is back"; the count says what is not. */
+static void
+_report_nothing_to_undo(FileOps *p_fo) {
+   guint u_left = (p_fo->p_trash != NULL) ? trash_count(p_fo->p_trash) : 0;
+   if (u_left == 0) {
+      _report(p_fo, "Nothing to undo");
+      return;
+   }
+   _reportf(p_fo, "Nothing more to undo — %u earlier file%s still in .Trash",
+            u_left, u_left == 1 ? " is" : "s are");
+}
+
+/* One step back per call, most recent first across both engines
+ * (undo_choose): every trash batch still on the Trash's stack, and the one
+ * move the mover holds. */
 void
 fileops_undo(FileOps *p_fo) {
    g_return_if_fail(p_fo != NULL);
@@ -679,7 +728,7 @@ fileops_undo(FileOps *p_fo) {
       _undo_trash(p_fo);
       break;
    default:
-      _report(p_fo, "Nothing to undo");
+      _report_nothing_to_undo(p_fo);
       break;
    }
 }
