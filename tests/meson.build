@@ -1,7 +1,7 @@
 # ggaze tests — two tracks (see docs/IMPLEMENTATION.md "Two test tracks").
 #
-#   unit        plain-C module tests, no display needed (>=80% coverage gate,
-#               warn until M10 then fail).
+#   unit        plain-C module tests, no display needed (>=80% line
+#               coverage per module, gated in CI's coverage lane).
 #   integration cross-module flows with real temp dirs and REAL GTK on a REAL
 #               display. Nothing here is offscreen and GTK4 offers no headless
 #               backend: each main() returns 77 (meson SKIP) when
@@ -13,9 +13,8 @@
 #
 # Run one track:   meson test -C build --suite unit
 #                  meson test -C build --suite integration
-# Coverage:        meson setup -Db_coverage=true build
-#                  meson test -C build
-#                  ninja -C build coverage   (needs lcov + genhtml)
+# Coverage:        see AGENTS.md "Build / test / coverage":
+#                  build-aux/coverage-gate.sh <cov-build-dir>   (needs gcovr)
 #
 # Fixture dirs are passed to tests via env vars:
 #   GGAZE_FIXTURES_DIR  committed tests/fixtures/ (CI-portable baseline)

@@ -110,13 +110,14 @@ Enable optional backends with the matching feature option (`auto` by default):
 meson setup build -Dgegl=enabled
 ```
 
-Coverage (plain-C modules, ≥80% target):
+Coverage (every plain-C module ≥80% of its lines, gated in CI; needs
+`gcovr` and the full feature set — details in `AGENTS.md`):
 
 ```sh
 meson setup -Db_coverage=true build-cov
 ninja -C build-cov
 meson test -C build-cov
-ninja -C build-cov coverage     # needs lcov + genhtml
+build-aux/coverage-gate.sh build-cov
 ```
 
 ## Dependencies (Fedora)

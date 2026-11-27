@@ -114,7 +114,7 @@ mouse — header-bar buttons for the common ones, the `F10` menu for the rest.
 
 ## Quality & testing
 
-- ≥80% unit-test coverage on plain-C modules (gcov/lcov), gated in CI.
+- ≥80% line coverage on every plain-C module (gcov/gcovr), gated in CI's `coverage` lane.
 - Run the `auditing-code-quality` skill at each milestone boundary and before
   release — for C: `c-best-practices` + `find-code-bugs` + `solid-principles`
   + `beyond-solid-principles`, findings tracked as tasks via
@@ -135,7 +135,7 @@ mouse — header-bar buttons for the common ones, the `F10` menu for the rest.
 | Image proc.  | GEGL + babl (optional, feature-gated) — enhance, ICC, export copy |
 | Thumbnails   | freedesktop TMS, `~/.cache/thumbnails/` |
 | Packaging    | Fedora RPM + AppStream                  |
-| Testing      | `meson test` + gcov/lcov; ≥80% on plain-C modules |
+| Testing      | `meson test` + gcov/gcovr; ≥80% per plain-C module, gated in CI |
 | Quality audit | `auditing-code-quality` skill at milestones (C: c-best-practices + find-code-bugs + SOLID + beyond-SOLID) |
 
 See [tech-stack.md](tech-stack.md).
@@ -156,7 +156,7 @@ See [tech-stack.md](tech-stack.md).
 | M7  | Thumbnail cache + grid view | shipped (v0.1) | TMS cache + `gridview`, dim trashed items |
 | M8  | Selection, move, open-external & scripts | shipped (v0.1) | marks, `m`/`e`/`!` popups, `mover`/`opener`/`runner`, `Ctrl+c` clipboard, destinations+editors+scripts `a(ss)`, prefs |
 | M9  | GEGL quick-enhance, crop/straighten/rotate (optional) | enhance done (tu0); crop/straighten/rotate done (wb2); ICC done (xb2) | `enhancer`, `a` side panel (layered presets) + hold-`Space` compare + non-destructive async preview + `s` save copy (no auto-save, prompt on navigate/trash/delete/move/open/quit) done; `c` crop / `R` straighten / `[` `]` rotate 90° tools on the same preview graph (`croprect`, `transform`, `tool-ctrl`; decision #35 order) done; edit-UX redesign part 1 (6i2, decision #49: one edit panel, modal edit keys routed by `edit-mode`, `r` straighten, `x` revert, `Esc` never discards, key-hint bar) done; part 2 (7i2, decision #50: `u` / `U` undo / redo of edit steps in the panel, `edit-history`) done; part 3 (8i2, decision #51: adjustable preset strength -- `{s:…}` placeholders, `j`/`k` card selection, `h`/`l` and a slider, `preset-strength`) done; ICC colour management on the enhance/export path (decision #45: GEGL ICC-aware PNG/JPEG decode, preview converted to sRGB, profile kept on PNG/JPEG export) + the `i` card's colour-space line done (xb2); the live preview renders at display resolution (8l2, decision #53: a per-image scaled source, `preview-scale`, `logical-size`, cards after the preview, a *Rendering…* indicator) done |
-| M10 | Polish & packaging         | shipped (v0.2: RPM spec, man page, AppStream metainfo, Preferences); the coverage gate in CI is task zo4 | AppStream, RPM, man page, settings, keyboard-completeness audit, ≥80% coverage gate |
+| M10 | Polish & packaging         | shipped (v0.2: RPM spec, man page, AppStream metainfo, Preferences); the coverage gate runs in CI's `coverage` lane (zo4) | AppStream, RPM, man page, settings, keyboard-completeness audit, ≥80% coverage gate |
 
 ---
 

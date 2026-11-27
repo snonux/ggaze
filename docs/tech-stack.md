@@ -15,7 +15,7 @@
 | Image proc.  | GEGL + babl *(optional, feature-gated)* | quick enhance, color mgmt, export copy; see [gegl.md](gegl.md) |
 | Clipboard    | GdkClipboard + GdkContentProvider        | `image/png` (pixels) and `text/uri-list` (files) for `Ctrl+c` |
 ://| Folder watch | GFileMonitor (GIO)                       | live auto-refresh of the current dir (external adds/deletes) |
-| Testing      | `meson test` + gcov/lcov                  | ≥80% on plain-C modules; see Testing below |
+| Testing      | `meson test` + gcov/gcovr                 | ≥80% per plain-C module, gated in CI; see Testing below |
 | Quality audit | `auditing-code-quality` skill            | at milestones (C: c-best-practices + find-code-bugs + SOLID + beyond-SOLID) |
 
 ## Image decode
@@ -464,7 +464,7 @@ behind libadwaita and without libexif.)
 - Unit tests for the plain-C modules — `navigator`, `detect`, `thumbnail`,
   `mover`, `opener`, `runner`, `enhancer`, `trash`, `settings` (no GTK/display
   needed); run with `meson test`.
-- **Coverage target ≥80%** on those modules, measured with `gcov`/`lcov`
+- **Coverage target ≥80%** on those modules, measured with `gcov`/`gcovr` and gated per module in CI (`build-aux/coverage-gate.sh`, AGENTS.md "The coverage gate")
   (`meson setup -Db_coverage=true && meson test && ninja -C build coverage`).
   A coverage gate in CI rejects drops below 80%.
 - GTK-side: `gtk-test`-style smoke tests where useful; mostly manual.
