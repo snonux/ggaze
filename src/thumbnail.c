@@ -3,7 +3,11 @@
  *
  * freedesktop TMS: ~/.cache/thumbnails/{normal(128), large(256)} + a custom
  * x-large bucket (512) for >256 (decision #37/T). Caches PNG keyed by md5(URI),
- * stores Thumb::URI/MTime/Size, verifies mtime. Async decode via GTask.
+ * stores Thumb::URI/MTime/Size and verifies all three on the way back in
+ * (_entry_is_current()). An entry is written the way the spec asks: a temp
+ * file in the bucket, mode 0600, renamed into place (_write_cache()), and
+ * never larger than the picture it is of (the loader scales down to the
+ * bucket, not up). Async decode via GTask.
  *
  * The cache is on disk and therefore survives across ggaze runs (and is shared
  * with every other TMS-compliant app, e.g. Nautilus) -- that is the whole point
@@ -26,10 +30,13 @@
 
 #include "thumbnail.h"
 
+#include <fcntl.h>
 #include <gdk-pixbuf/gdk-pixbuf.h>
 #include <gdk/gdk.h>
 #include <gio/gio.h>
 #include <glib.h>
+#include <glib/gstdio.h>
+#include <unistd.h>
 
 #include "loader/loader.h"
 #include "loader/pixbuf-util.h"
@@ -222,16 +229,44 @@ _read_png_entry(const char *c_path, GCancellable *p_cancel) {
    return (p_pix);
 }
 
-/* Load a cached PNG into a texture, but only if the entry really describes the
- * current state of p_file:
+/* TRUE when the decoded cache entry p_pix really describes the current
+ * state of p_file:
  *   - Thumb::MTime must equal i_mtime -- the spec's staleness check, so an
  *     edited/replaced source file gets a fresh thumbnail rather than the old
  *     picture;
+ *   - Thumb::Size, when present, must equal i_size, the source's byte
+ *     length. Thumb::MTime is whole seconds, and `cp -p`, `touch -r` or
+ *     `exiftool -P` put another picture under the same second: the mtime
+ *     alone then kept serving the old thumbnail while the large view
+ *     (whose cache stamps mtime to the ns, size and inode) reloaded, and
+ *     the grid and the viewer disagreed about one file (task xn4). Absent
+ *     is tolerated: the key is optional in the spec and other writers
+ *     leave it out;
  *   - Thumb::URI, when present, must equal p_file's URI -- the file name is
  *     only md5(URI), and ~/.cache/thumbnails is shared with every other TMS
  *     app, so this is what keeps a hash collision from showing the wrong
  *     image. Absent is tolerated (older/foreign writers omit it); a matching
- *     mtime alone is then the guarantee.
+ *     mtime alone is then the guarantee. */
+static gboolean
+_entry_is_current(GdkPixbuf *p_pix, GFile *p_file, gint64 i_mtime,
+                  gint64 i_size) {
+   const char *c_m = _thumb_option(p_pix, "Thumb::MTime");
+   const char *c_s = _thumb_option(p_pix, "Thumb::Size");
+   const char *c_u = _thumb_option(p_pix, "Thumb::URI");
+   if (c_m == NULL || g_ascii_strtoll(c_m, NULL, 10) != i_mtime) {
+      return (FALSE); /* stale or unverifiable */
+   }
+   if (c_s != NULL && g_ascii_strtoll(c_s, NULL, 10) != i_size) {
+      return (FALSE); /* another file under the same second */
+   }
+   char    *c_uri     = g_file_get_uri(p_file);
+   gboolean b_foreign = (c_u != NULL && !g_str_equal(c_u, c_uri));
+   g_free(c_uri);
+   return (!b_foreign);
+}
+
+/* Load a cached PNG into a texture, but only if the entry really describes
+ * the current state of p_file (_entry_is_current(): mtime, size, URI).
  *
  * Any failure -- missing file, corrupt or unreadable PNG, mismatch -- returns
  * NULL, which makes the caller regenerate. A cache must never be able to turn
@@ -242,46 +277,74 @@ _read_png_entry(const char *c_path, GCancellable *p_cancel) {
  * mislabelled file), to be regenerated rather than decoded -- see
  * _read_png_entry() for why the check is on the loaded bytes. */
 static GdkTexture *
-_load_cached(GFile *p_file, const char *c_path, gint64 i_mtime,
+_load_cached(GFile *p_file, const char *c_path, gint64 i_mtime, gint64 i_size,
              GCancellable *p_cancel) {
    GdkPixbuf *p_pix = _read_png_entry(c_path, p_cancel);
    if (p_pix == NULL) {
       return (NULL);
    }
-   const char *c_m       = _thumb_option(p_pix, "Thumb::MTime");
-   const char *c_u       = _thumb_option(p_pix, "Thumb::URI");
-   char       *c_uri     = g_file_get_uri(p_file);
-   gboolean    b_foreign = (c_u != NULL && !g_str_equal(c_u, c_uri));
-   g_free(c_uri);
-   if (c_m == NULL || g_ascii_strtoll(c_m, NULL, 10) != i_mtime || b_foreign) {
-      g_object_unref(p_pix);
-      return (NULL); /* stale, foreign or unverifiable entry */
+   GdkTexture *p_tex = NULL;
+   if (_entry_is_current(p_pix, p_file, i_mtime, i_size)) {
+      p_tex = pixbuf_util_to_texture(p_pix);
    }
-   GdkTexture *p_tex = pixbuf_util_to_texture(p_pix);
    g_object_unref(p_pix);
    return (p_tex);
 }
 
+/* A new, empty temp file next to c_cache_path -- same directory, so the
+ * rename over the entry stays on one filesystem and is atomic -- created
+ * exclusively with mode 0600 (g_mkstemp_full: the name is unpredictable
+ * and the file is never group- or world-readable, not even while it is
+ * being written). "<entry>.XXXXXX.tmp": not a "*.png", so no other TMS
+ * application takes it for an entry. Returns the path (caller g_frees and
+ * renames or unlinks it), or NULL when it cannot be created. */
+static char *
+_entry_temp_new(const char *c_cache_path) {
+   char *c_tmp = g_strconcat(c_cache_path, ".XXXXXX.tmp", NULL);
+   int   i_fd  = g_mkstemp_full(c_tmp, O_WRONLY, 0600);
+   if (i_fd < 0) {
+      g_free(c_tmp);
+      return (NULL);
+   }
+   /* gdk_pixbuf_save() opens the name itself; the file keeps its mode. */
+   close(i_fd);
+   return (c_tmp);
+}
+
 /* Best-effort write of p_use to c_cache_path as a TMS PNG (Thumb::URI/MTime/
- * Size). Failure to write is non-fatal -- the texture is still returned to
- * the caller even if the on-disk cache entry could not be created. Split out
- * of _generate() to keep it near the ~30-line-per-function convention. */
+ * Size), the way the freedesktop spec asks for it: saved to a temp file in
+ * the same bucket directory, mode 0600, then renamed over the entry. A
+ * reader in another window or another application therefore sees the old
+ * entry or the complete new one, never a half-written PNG, and the entry is
+ * readable by its owner only (it used to be written in place with the
+ * umask's 0644; task xn4). The temp file is unlinked when the save or the
+ * rename fails, so a full disk or a read-only entry leaves nothing behind.
+ * Failure to write is non-fatal -- the texture is still returned to the
+ * caller even if the on-disk cache entry could not be created. */
 static void
 _write_cache(GFile *p_file, GdkPixbuf *p_use, const char *c_cache_path,
              gint64 i_mtime, gint64 i_size) {
+   char *c_tmp = _entry_temp_new(c_cache_path);
+   if (c_tmp == NULL) {
+      return; /* unwritable bucket: the cache just misses */
+   }
    char c_mtime[32];
    char c_size[32];
    g_snprintf(c_mtime, sizeof(c_mtime), "%" G_GINT64_FORMAT, i_mtime);
    g_snprintf(c_size, sizeof(c_size), "%" G_GINT64_FORMAT, i_size);
-   char   *c_uri  = g_file_get_uri(p_file);
-   GError *p_werr = NULL;
-   gdk_pixbuf_save(p_use, c_cache_path, "png", &p_werr, "tEXt::Thumb::URI",
-                   c_uri, "tEXt::Thumb::MTime", c_mtime, "tEXt::Thumb::Size",
-                   c_size, NULL);
-   if (p_werr != NULL) {
-      g_error_free(p_werr);
+   char    *c_uri = g_file_get_uri(p_file);
+   gboolean b_ok  = gdk_pixbuf_save(
+      p_use, c_tmp, "png", NULL, "tEXt::Thumb::URI", c_uri,
+      "tEXt::Thumb::MTime", c_mtime, "tEXt::Thumb::Size", c_size, NULL);
+   /* The mode is 0600 from the create; set again in case the save replaced
+    * the file rather than rewriting it. */
+   b_ok =
+      b_ok && g_chmod(c_tmp, 0600) == 0 && g_rename(c_tmp, c_cache_path) == 0;
+   if (!b_ok) {
+      g_unlink(c_tmp);
    }
    g_free(c_uri);
+   g_free(c_tmp);
 }
 
 /* Decode the image at <= i_bucket px (preserving aspect) through the loader
@@ -380,11 +443,11 @@ _thumb_run(GTask *p_task) {
    _ensure_cache_dir(p_tt->c_cache_path);
 
    GdkTexture *p_tex =
-      _load_cached(p_tt->p_file, p_tt->c_cache_path, i_mtime, p_cancel);
+      _load_cached(p_tt->p_file, p_tt->c_cache_path, i_mtime, i_size, p_cancel);
    if (p_tex == NULL) {
       /* The decode is the expensive step; re-check cancellation first so a
-       * detached grid doesn't pay for gdk_pixbuf_new_from_file_at_scale plus
-       * a cache write it no longer needs. */
+       * detached grid doesn't pay for a decode of the source plus a cache
+       * write it no longer needs. */
       g_clear_error(&p_err); /* nothing has set it yet; hand _generate() a
                                 pristine GError either way */
       if (_thumb_bail_if_cancelled(p_task, p_cancel)) {

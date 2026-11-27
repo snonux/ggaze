@@ -71,6 +71,26 @@ gboolean pixbuf_util_within_bounds(GdkPixbuf *p_pix, GError **p_err);
 GdkPixbuf *pixbuf_util_decode_bytes(const guchar *p_buf, gsize u_len,
                                     GError **p_err);
 
+/* Decode the image p_in delivers to a pixbuf that FITS i_max_px on both
+ * sides: scaled down by the decoder when it is larger (aspect kept, the
+ * long side exactly i_max_px, the short one rounded to nearest and at
+ * least 1), left at its own size when it is not -- never enlarged, which
+ * is where this differs from gdk_pixbuf_new_from_file_at_scale() and why
+ * the thumbnail path uses it (task xn4: a 5x2 PNG was cached as 128x51).
+ * The size is requested from a "size-prepared" handler, so a JPEG module
+ * still decodes at a reduced DCT scale. The same handler sees the declared
+ * size of EVERY format before the pixels and refuses one over detect.h's
+ * caps (G_IO_ERROR_NOT_SUPPORTED) -- before the decode where the module
+ * announces its size while it is still being fed (gdk-pixbuf 2.42's
+ * incremental modules), after it where the decode happens in one piece at
+ * the end (glycin, TIFF). The stream is read in chunks with p_cancel, so a
+ * cancelled request stops at the next chunk; once the bytes are in, the
+ * decode cannot be interrupted. Returns a new ref, or NULL with p_err set.
+ * Not orientation-applied. (transfer full) */
+GdkPixbuf *pixbuf_util_decode_stream_to_fit(GInputStream *p_in, int i_max_px,
+                                            GCancellable *p_cancel,
+                                            GError      **p_err);
+
 /* The same decode, keeping the loader's GdkPixbufAnimation instead of its
  * pixbuf: every frame of a multi-frame GIF/WebP, with the timing. A still
  * comes back as a static animation (gdk_pixbuf_animation_is_static_image),

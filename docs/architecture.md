@@ -155,7 +155,7 @@ ggaze
   `GGAZE_THUMB_ENTRY_MAX_BYTES`, gates those bytes and decodes a PNG entry
   only (through a `GdkPixbufLoader`, never by path) -- so wherever the
   gated bytes are the decoded bytes the guarantee is exact, and only the
-  two path-taking gdk-pixbuf calls (the at-scale
+  two gdk-pixbuf decodes that open the file once more (the fit-to-size
   thumbnail decode, the header-only size peek) remain best-effort against
   a file swapped between the sniff's open and theirs. Side effect: a
   missing or unreadable file fails the thumbnail path as a `G_IO_ERROR`

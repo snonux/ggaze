@@ -94,15 +94,20 @@ void loader_load_async(GFile *p_file, GCancellable *p_cancel,
 GdkTexture *loader_load_finish(GAsyncResult *p_res, GError **p_err);
 
 /* Decode p_file to an upright GdkPixbuf no larger than i_max_px on either
- * side (aspect kept), for the thumbnail cache. Formats GdkPixbuf knows take
- * the fast at-scale path (a JPEG decodes at 1/8 straight from DCT); formats
+ * side (aspect kept), for the thumbnail cache. A picture larger than that
+ * is scaled down to fit; a smaller one comes back at its own size, never
+ * enlarged, whichever path decodes it (task xn4: the GdkPixbuf path used
+ * to fill the box, and a 5x2 PNG reached the shared cache as 128x51).
+ * Formats GdkPixbuf knows take the fast fit-to-size path (a JPEG decodes at
+ * a reduced scale straight from DCT); formats
  * only a specific backend decodes (JXL/AVIF/HEIF) go through that backend's
  * full decode and are scaled afterwards -- which is what keeps the grid from
  * staying blank for exactly the formats the large view can show. The same
  * oversized-JPEG, empty/truncated-file and JXL-not-built-in guards the full
  * path uses run here, so a crafted header cannot stall the thumbnail pool
- * (best-effort for the at-scale path, which decodes by PATH after the
- * sniff's own open: see the top-of-file comment). Because the sniff opens
+ * (best-effort for the GdkPixbuf path, which opens the file again after
+ * the sniff's own open: see loader.c's top-of-file comment), together with
+ * the dimension cap on what any format declares. Because the sniff opens
  * the file first, a missing or unreadable file is
  * reported as a G_IO_ERROR (NOT_FOUND, PERMISSION_DENIED, ...) from GIO,
  * no longer as the G_FILE_ERROR gdk-pixbuf's path-taking call used to

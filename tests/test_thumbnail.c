@@ -145,9 +145,12 @@ _mtime_of(GFile *p_file) {
  * given TMS metadata. c_uri/i_mtime are what the module verifies, so passing
  * the true values fakes a valid entry and passing wrong ones fakes a stale or
  * foreign one. Creates the bucket directory itself so a test may plant an
- * entry before ggaze has ever written into that bucket. */
+ * entry before ggaze has ever written into that bucket. i_size is the
+ * Thumb::Size to record (the source's byte length when the entry was made);
+ * negative leaves the key out, as older and foreign writers do. */
 static void
-_write_marker(const char *c_path, gint64 i_mtime, const char *c_uri) {
+_write_marker_sized(const char *c_path, gint64 i_mtime, const char *c_uri,
+                    gint64 i_size) {
    char *c_dir = g_path_get_dirname(c_path);
    g_assert_cmpint(g_mkdir_with_parents(c_dir, 0700), ==, 0);
    g_free(c_dir);
@@ -156,12 +159,22 @@ _write_marker(const char *c_path, gint64 i_mtime, const char *c_uri) {
    g_assert_nonnull(p_pix);
    gdk_pixbuf_fill(p_pix, 0xff00ffffu);
    char c_mtime[32];
+   char c_size[32];
    g_snprintf(c_mtime, sizeof(c_mtime), "%" G_GINT64_FORMAT, i_mtime);
+   g_snprintf(c_size, sizeof(c_size), "%" G_GINT64_FORMAT, i_size);
    GError *p_err = NULL;
+   /* The option list is NULL-terminated, so a NULL key ends it early. */
    gdk_pixbuf_save(p_pix, c_path, "png", &p_err, "tEXt::Thumb::URI", c_uri,
-                   "tEXt::Thumb::MTime", c_mtime, NULL);
+                   "tEXt::Thumb::MTime", c_mtime,
+                   i_size >= 0 ? "tEXt::Thumb::Size" : NULL, c_size, NULL);
    g_assert_no_error(p_err);
    g_object_unref(p_pix);
+}
+
+/* The marker without a Thumb::Size. */
+static void
+_write_marker(const char *c_path, gint64 i_mtime, const char *c_uri) {
+   _write_marker_sized(c_path, i_mtime, c_uri, -1);
 }
 
 static gboolean
@@ -538,6 +551,205 @@ test_stale_entry_when_source_changes(void) {
 
    g_free(c_ent);
    g_free(c_uri);
+   g_object_unref(p_file);
+   unlink(c_tmp);
+   g_free(c_tmp);
+}
+
+/* --- task xn4: Thumb::Size, entry mode, atomic write -------------------- */
+
+static gint64
+_size_of(const char *c_path) {
+   GStatBuf st;
+   g_assert_cmpint(g_stat(c_path, &st), ==, 0);
+   return ((gint64)st.st_size);
+}
+
+/* Replace c_path's bytes with the fixture c_name's and put its mtime back
+ * to what it was, to the second -- what `cp -p`, `touch -r` or
+ * `exiftool -P` leave behind: another picture under the same name and the
+ * same whole-second mtime. Returns the new byte length. */
+static gint64
+_rewrite_keeping_mtime(const char *c_path, const char *c_name) {
+   GStatBuf st_before;
+   g_assert_cmpint(g_stat(c_path, &st_before), ==, 0);
+   char  *c_src = g_build_filename(GGAZE_FX_DIR, c_name, NULL);
+   gchar *p_buf = NULL;
+   gsize  u_len = 0;
+   g_assert_true(g_file_get_contents(c_src, &p_buf, &u_len, NULL));
+   g_free(c_src);
+   g_assert_true(g_file_set_contents(c_path, p_buf, (gssize)u_len, NULL));
+   g_free(p_buf);
+   struct utimbuf ut = {.actime  = st_before.st_atime,
+                        .modtime = st_before.st_mtime};
+   g_assert_cmpint(g_utime(c_path, &ut), ==, 0);
+   return ((gint64)u_len);
+}
+
+/* (a) A source rewritten to another picture of another length with its
+ * mtime restored: Thumb::MTime still matches, so the mtime check alone
+ * served the OLD thumbnail while the large view (whose cache stamps mtime
+ * to the ns, size and inode) reloaded -- grid and viewer disagreeing about
+ * one file. An entry that records a Thumb::Size must match the file's size
+ * as well. The entry is the marker, so "regenerated" is a size check. */
+static void
+test_stale_entry_when_size_changes(void) {
+   char  *c_tmp  = _copy_fixture_to_tmp("plain.jpg");
+   GFile *p_file = g_file_new_for_path(c_tmp);
+   char  *c_uri  = g_file_get_uri(p_file);
+   char  *c_ent  = thumbnail_cache_path(p_file, 128);
+   gint64 i_old  = _size_of(c_tmp);
+   _write_marker_sized(c_ent, _mtime_of(p_file), c_uri, i_old);
+
+   /* Control: with the source untouched the entry is current and served. */
+   GdkTexture *p_tex = _get_thumb_fresh(p_file, 128);
+   g_assert_nonnull(p_tex);
+   g_assert_true(_is_marker(p_tex));
+   g_object_unref(p_tex);
+
+   gint64 i_mtime = _mtime_of(p_file);
+   g_assert_cmpint(_rewrite_keeping_mtime(c_tmp, "rot6.jpg"), !=, i_old);
+   g_assert_cmpint(_mtime_of(p_file), ==, i_mtime);
+
+   p_tex = _get_thumb_fresh(p_file, 128);
+   g_assert_nonnull(p_tex);
+   g_assert_false(_is_marker(p_tex)); /* the old entry was not trusted */
+   g_object_unref(p_tex);
+
+   g_free(c_ent);
+   g_free(c_uri);
+   g_object_unref(p_file);
+   unlink(c_tmp);
+   g_free(c_tmp);
+}
+
+/* Negative of (a): an entry WITHOUT a Thumb::Size (the key is optional in
+ * the spec; older and foreign writers leave it out) is still judged by its
+ * mtime alone, so the same rewrite keeps serving it. Tolerated like a
+ * missing Thumb::URI: refusing such entries would regenerate every
+ * thumbnail another application wrote. */
+static void
+test_entry_without_size_still_served(void) {
+   char  *c_tmp  = _copy_fixture_to_tmp("plain.jpg");
+   GFile *p_file = g_file_new_for_path(c_tmp);
+   char  *c_uri  = g_file_get_uri(p_file);
+   char  *c_ent  = thumbnail_cache_path(p_file, 128);
+   _write_marker(c_ent, _mtime_of(p_file), c_uri);
+   _rewrite_keeping_mtime(c_tmp, "rot6.jpg");
+
+   GdkTexture *p_tex = _get_thumb_fresh(p_file, 128);
+   g_assert_nonnull(p_tex);
+   g_assert_true(_is_marker(p_tex));
+   g_object_unref(p_tex);
+
+   g_free(c_ent);
+   g_free(c_uri);
+   g_object_unref(p_file);
+   unlink(c_tmp);
+   g_free(c_tmp);
+}
+
+/* How many names in c_ent's bucket directory are not finished entries
+ * (anything but "<md5>.png"): temp files a write left behind. */
+static guint
+_bucket_leftovers(const char *c_ent) {
+   char       *c_dir  = g_path_get_dirname(c_ent);
+   GDir       *p_dir  = g_dir_open(c_dir, 0, NULL);
+   guint       u_left = 0;
+   const char *c_name;
+   g_assert_nonnull(p_dir);
+   while ((c_name = g_dir_read_name(p_dir)) != NULL) {
+      if (!g_str_has_suffix(c_name, ".png")) {
+         g_test_message("leftover in the bucket: %s", c_name);
+         u_left++;
+      }
+   }
+   g_dir_close(p_dir);
+   g_free(c_dir);
+   return (u_left);
+}
+
+/* (b) The freedesktop thumbnail spec wants an entry readable by its owner
+ * only (0600: a thumbnail of a private picture is as private as the
+ * picture) and written as a temp file renamed into place, so a second
+ * window or Nautilus never reads a half-written PNG. The entry used to be
+ * saved straight to its final name with the umask's 0644. After a
+ * generate: mode 0600, a complete entry, and nothing else in the bucket.
+ * Overwriting an existing entry (here a 0644 marker gone stale) must leave
+ * the same. */
+static void
+test_entry_written_private_and_atomic(void) {
+   char  *c_tmp  = _copy_fixture_to_tmp("plain.jpg");
+   GFile *p_file = g_file_new_for_path(c_tmp);
+   char  *c_ent  = thumbnail_cache_path(p_file, 128);
+   for (int i_round = 0; i_round < 2; i_round++) {
+      if (i_round == 1) {
+         _write_marker(c_ent, _mtime_of(p_file) - 5, "file:///stale");
+         g_assert_cmpint(g_chmod(c_ent, 0644), ==, 0);
+      }
+      GdkTexture *p_tex = _get_thumb_fresh(p_file, 128);
+      g_assert_nonnull(p_tex);
+      g_assert_false(_is_marker(p_tex));
+      g_object_unref(p_tex);
+      GStatBuf st;
+      g_assert_cmpint(g_stat(c_ent, &st), ==, 0);
+      g_assert_cmpint(st.st_mode & 0777, ==, 0600);
+      g_assert_cmpint(_cached_mtime(c_ent), ==, _mtime_of(p_file));
+      g_assert_cmpuint(_bucket_leftovers(c_ent), ==, 0);
+   }
+   unlink(c_ent);
+   g_free(c_ent);
+   g_object_unref(p_file);
+   unlink(c_tmp);
+   g_free(c_tmp);
+}
+
+/* (b), the failure branch: when the finished temp file cannot be renamed
+ * into place -- here a directory sits where the entry belongs -- the
+ * request still succeeds (a cache that cannot be written degrades to slow,
+ * never to broken) and the temp file is removed, not left to pile up in a
+ * directory other applications scan. */
+static void
+test_failed_entry_write_leaves_no_temp(void) {
+   char  *c_tmp  = _copy_fixture_to_tmp("plain.jpg");
+   GFile *p_file = g_file_new_for_path(c_tmp);
+   char  *c_ent  = thumbnail_cache_path(p_file, 128);
+   g_assert_cmpint(g_mkdir_with_parents(c_ent, 0700), ==, 0);
+
+   GdkTexture *p_tex = _get_thumb_fresh(p_file, 128);
+   g_assert_nonnull(p_tex);
+   g_object_unref(p_tex);
+   g_assert_true(g_file_test(c_ent, G_FILE_TEST_IS_DIR));
+   /* The directory itself ends in ".png"; nothing else may be there. */
+   g_assert_cmpuint(_bucket_leftovers(c_ent), ==, 0);
+
+   g_assert_cmpint(g_rmdir(c_ent), ==, 0);
+   g_free(c_ent);
+   g_object_unref(p_file);
+   unlink(c_tmp);
+   g_free(c_tmp);
+}
+
+/* (c) A picture smaller than the bucket is cached at its own size, not
+ * blown up to fill it: small.png (5x2) used to land in the shared
+ * ~/.cache/thumbnails/normal as a 128x51 PNG for every other application
+ * to show, while plain.jpg (6x3, through the jpeg backend) stayed 6x3. */
+static void
+test_small_image_not_upscaled_into_cache(void) {
+   char       *c_tmp  = _copy_fixture_to_tmp("small.png");
+   GFile      *p_file = g_file_new_for_path(c_tmp);
+   char       *c_ent  = thumbnail_cache_path(p_file, 128);
+   GdkTexture *p_tex  = _get_thumb_fresh(p_file, 128);
+   g_assert_nonnull(p_tex);
+   g_assert_cmpint(gdk_texture_get_width(p_tex), ==, 5);
+   g_assert_cmpint(gdk_texture_get_height(p_tex), ==, 2);
+   g_object_unref(p_tex);
+   GdkPixbuf *p_ent = gdk_pixbuf_new_from_file(c_ent, NULL);
+   g_assert_nonnull(p_ent);
+   g_assert_cmpint(gdk_pixbuf_get_width(p_ent), ==, 5);
+   g_assert_cmpint(gdk_pixbuf_get_height(p_ent), ==, 2);
+   g_object_unref(p_ent);
+   g_free(c_ent);
    g_object_unref(p_file);
    unlink(c_tmp);
    g_free(c_tmp);
@@ -1339,6 +1551,16 @@ _add_cache_tests(void) {
                    test_cache_survives_reopen);
    g_test_add_func("/thumbnail/stale_entry_when_source_changes",
                    test_stale_entry_when_source_changes);
+   g_test_add_func("/thumbnail/stale_entry_when_size_changes",
+                   test_stale_entry_when_size_changes);
+   g_test_add_func("/thumbnail/entry_without_size_still_served",
+                   test_entry_without_size_still_served);
+   g_test_add_func("/thumbnail/entry_written_private_and_atomic",
+                   test_entry_written_private_and_atomic);
+   g_test_add_func("/thumbnail/failed_entry_write_leaves_no_temp",
+                   test_failed_entry_write_leaves_no_temp);
+   g_test_add_func("/thumbnail/small_image_not_upscaled_into_cache",
+                   test_small_image_not_upscaled_into_cache);
    g_test_add_func("/thumbnail/foreign_uri_entry_rejected",
                    test_foreign_uri_entry_rejected);
    g_test_add_func("/thumbnail/corrupt_entry_regenerated",

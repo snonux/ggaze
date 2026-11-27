@@ -1045,8 +1045,8 @@ test_crafted_jpeg_scaled(void) {
       if (u == 0) {
          g_assert_no_error(p_err);
          g_assert_nonnull(p_pix);
-         g_assert_cmpint(gdk_pixbuf_get_width(p_pix), ==,
-                         2 * gdk_pixbuf_get_height(p_pix)); /* 6x3's aspect */
+         g_assert_cmpint(gdk_pixbuf_get_width(p_pix), ==, 6);
+         g_assert_cmpint(gdk_pixbuf_get_height(p_pix), ==, 3);
          g_object_unref(p_pix);
       } else {
          g_assert_null(p_pix);
@@ -1397,12 +1397,10 @@ test_thumbnail_and_peek_still_work(void) {
    GdkPixbuf *p_pix  = loader_load_pixbuf_scaled(p_file, 128, NULL, &p_err);
    g_assert_no_error(p_err);
    g_assert_nonnull(p_pix);
-   /* The at-scale path fits the box (it scales a tiny image UP to it), so
-    * assert the fit and the kept 5:2 aspect rather than the source size. */
-   g_assert_cmpint(gdk_pixbuf_get_width(p_pix), <=, 128);
-   g_assert_cmpint(gdk_pixbuf_get_height(p_pix), <=, 128);
-   g_assert_cmpint(gdk_pixbuf_get_width(p_pix), >,
-                   gdk_pixbuf_get_height(p_pix));
+   /* A picture that fits the box comes back at its own size (xn4; the
+    * scaled decode used to enlarge it to fill the box). */
+   g_assert_cmpint(gdk_pixbuf_get_width(p_pix), ==, 5);
+   g_assert_cmpint(gdk_pixbuf_get_height(p_pix), ==, 2);
    g_object_unref(p_pix);
    int i_w = 0, i_h = 0;
    g_assert_true(loader_peek_dimensions(p_file, &i_w, &i_h));
@@ -1622,7 +1620,7 @@ test_oversized_gif_webp_refused(void) {
 /* A format the fallback reads no header of (BMP: gdk-pixbuf decodes it,
  * detect.c does not know it): the decoded pixbuf's own size is checked
  * before it is copied into a texture. 32769x1 is over the per-side cap and
- * costs the decoder 4 KB. Pre-fix it came back as a 32769-pixel-wide
+ * costs the decoder 4 KB. Before sn4 it came back as a 32769-pixel-wide
  * texture. Skipped where gdk-pixbuf has no BMP module. */
 static void
 test_oversized_decoded_pixbuf_refused(void) {
@@ -1649,12 +1647,77 @@ test_oversized_decoded_pixbuf_refused(void) {
    g_byte_array_set_size(p_bmp, p_bmp->len + u_row);
    memset(p_bmp->data + sizeof(head), 0, u_row);
 
-   GError     *p_err = NULL;
-   GdkTexture *p_tex = load_bytes(p_bmp->data, p_bmp->len, &p_err);
+   /* Both decodes: the full load checks the pixbuf it got, and the
+    * thumbnail's fit-to-size decode refuses the size its "size-prepared"
+    * handler is told (xn4; before that it handed back a 128x1 thumbnail
+    * of a picture the loader refuses). */
+   _assert_over_cap("bmp 32769x1", p_bmp->data, p_bmp->len);
    g_byte_array_unref(p_bmp);
-   g_assert_null(p_tex);
-   g_assert_error(p_err, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED);
-   g_error_free(p_err);
+}
+
+/* --- loader_load_pixbuf_scaled() fits, it does not fill (task xn4) ------ */
+
+/* The size loader_load_pixbuf_scaled() gives the file at c_path for
+ * i_max_px, asserted to be i_w x i_h. */
+static void
+_assert_scaled_size(const char *c_path, int i_max_px, int i_w, int i_h) {
+   GFile     *p_file = g_file_new_for_path(c_path);
+   GError    *p_err  = NULL;
+   GdkPixbuf *p_pix = loader_load_pixbuf_scaled(p_file, i_max_px, NULL, &p_err);
+   g_test_message("%s at %d", c_path, i_max_px);
+   g_assert_no_error(p_err);
+   g_assert_nonnull(p_pix);
+   g_assert_cmpint(gdk_pixbuf_get_width(p_pix), ==, i_w);
+   g_assert_cmpint(gdk_pixbuf_get_height(p_pix), ==, i_h);
+   g_object_unref(p_pix);
+   g_object_unref(p_file);
+}
+
+/* A picture smaller than the requested size comes back at its OWN size.
+ * gdk_pixbuf_new_from_file_at_scale() enlarges to fill the box, so
+ * small.png (5x2) became a 128x51 thumbnail in the cache every other
+ * application reads -- while a format with a backend of its own was
+ * clamped (plain.jpg stayed 6x3 with the jpeg backend, and grew to 128x64
+ * without it). One rule now, whatever decodes: scale down to fit, never
+ * up. rot6.jpg is 8x4 stored and 4x8 upright. */
+static void
+test_scaled_never_upscales(void) {
+   const struct {
+      const char *c_name;
+      int         i_w, i_h;
+   } cases[]          = {{"small.png", 5, 2},
+                         {"rgba.png", 5, 2},
+                         {"plain.jpg", 6, 3},
+                         {"rot6.jpg", 4, 8}};
+   const gchar *c_dir = g_getenv("GGAZE_FIXTURES_DIR");
+   for (gsize u = 0; u < G_N_ELEMENTS(cases); u++) {
+      gchar *c_path = g_build_filename(c_dir, cases[u].c_name, NULL);
+      _assert_scaled_size(c_path, 128, cases[u].i_w, cases[u].i_h);
+      _assert_scaled_size(c_path, 512, cases[u].i_w, cases[u].i_h);
+      g_free(c_path);
+   }
+}
+
+/* Negative: a picture larger than the requested size is still scaled down
+ * to fit it, aspect kept, the long side exactly i_max_px and the short one
+ * rounded to nearest (at least 1) -- the sizes the at-scale call gave. A
+ * picture exactly the requested size is left alone. */
+static void
+test_scaled_fits_larger(void) {
+   const struct {
+      guint32 u_w, u_h;
+      int     i_max, i_w, i_h;
+   } cases[] = {{300, 200, 128, 128, 85},  {200, 300, 128, 85, 128},
+                {300, 200, 256, 256, 171}, {1000, 3, 128, 128, 1},
+                {128, 64, 128, 128, 64},   {129, 64, 128, 128, 64}};
+   for (gsize u = 0; u < G_N_ELEMENTS(cases); u++) {
+      GByteArray *p_png  = _build_png_1bit(cases[u].u_w, cases[u].u_h);
+      gchar      *c_path = write_tmp(p_png->data, p_png->len);
+      g_byte_array_unref(p_png);
+      _assert_scaled_size(c_path, cases[u].i_max, cases[u].i_w, cases[u].i_h);
+      unlink(c_path);
+      g_free(c_path);
+   }
 }
 
 /* pixbuf_util_within_bounds(), the check behind the BMP case, at its
@@ -2194,9 +2257,9 @@ test_truncated_animation_is_gated(void) {
 }
 
 /* The grid's thumbnail of an animation is its first frame (the scaled
- * decode never sees the animation), at the canvas's aspect: the at-scale
- * path fits a small picture UP to the requested box, so 8x6 comes back as
- * 64x48. */
+ * decode never sees the animation), at the canvas's own size: 8x6 fits
+ * the requested box and comes back as 8x6. (It came back as 64x48 while
+ * the scaled decode filled the box; xn4 made it fit instead.) */
 static void
 test_scaled_animation_is_first_frame(void) {
    if (!_pixbuf_module_usable("gif")) {
@@ -2209,8 +2272,8 @@ test_scaled_animation_is_first_frame(void) {
    GdkPixbuf   *p_pix  = loader_load_pixbuf_scaled(p_file, 64, NULL, &p_err);
    g_assert_no_error(p_err);
    g_assert_nonnull(p_pix);
-   g_assert_cmpint(gdk_pixbuf_get_width(p_pix), ==, 64);
-   g_assert_cmpint(gdk_pixbuf_get_height(p_pix), ==, 48);
+   g_assert_cmpint(gdk_pixbuf_get_width(p_pix), ==, 8);
+   g_assert_cmpint(gdk_pixbuf_get_height(p_pix), ==, 6);
    const guchar *p_px = gdk_pixbuf_get_pixels(p_pix);
    g_assert_cmpuint(p_px[1], >, 240); /* G of (0, 255, 0) */
    g_assert_cmpuint(p_px[0], <, 16);  /* R */
@@ -2262,6 +2325,10 @@ _add_fixture_tests(void) {
                    test_oversized_decoded_pixbuf_refused);
    g_test_add_func("/loader/pixbuf/pixbuf_within_bounds",
                    test_pixbuf_within_bounds);
+   g_test_add_func("/loader/pixbuf/scaled_never_upscales",
+                   test_scaled_never_upscales);
+   g_test_add_func("/loader/pixbuf/scaled_fits_larger",
+                   test_scaled_fits_larger);
    g_test_add_func("/loader/pixbuf/load_async", test_load_async);
    g_test_add_func("/loader/pixbuf/cancelled_before_decode",
                    test_cancelled_before_decode);

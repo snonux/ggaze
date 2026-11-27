@@ -53,15 +53,17 @@
  * The thumbnail cache read (thumbnail.c) gates its entry the same way and
  * decodes a PNG only, so a file swapped between two opens cannot slip an
  * ungated byte into a GdkPixbufLoader anywhere. The two
- * calls that must hand gdk-pixbuf a PATH -- gdk_pixbuf_new_from_file_at_
- * scale() in loader_load_pixbuf_scaled() and gdk_pixbuf_get_file_info() in
- * loader_peek_dimensions() -- are best-effort by construction: the sniff
- * is one open and the decode another, and a file replaced in between (a
- * rename racing a thumbnail pass) reaches gdk-pixbuf unsniffed. That
- * window is a rename away from the sniff on a local disk, not something
- * an attacker steers, and the alternative (loading the whole file to
- * decode a thumbnail) would cost the at-scale JPEG path its 1/8 DCT
- * decode; it is documented rather than closed.
+ * decodes that open the file once more after the sniff -- the fit-to-size
+ * decode in loader_load_pixbuf_scaled() (a stream fed to a GdkPixbufLoader
+ * chunk by chunk) and gdk_pixbuf_get_file_info() in
+ * loader_peek_dimensions() (by path) -- are best-effort by construction:
+ * the sniff is one open and the decode another, and a file replaced in
+ * between (a rename racing a thumbnail pass) reaches gdk-pixbuf unsniffed.
+ * That window is a rename away from the sniff on a local disk, not
+ * something an attacker steers, and the alternative (loading the whole
+ * file into memory to decode a thumbnail of it) would hold every source
+ * file of a thumbnail pass in memory at once; it is documented rather
+ * than closed.
  *
  * GGAZE_HAVE_ANY_BACKEND (ggaze-config.h) is 0 in the minimal build (every
  * loader feature off, the lane CI's coverage gate measures): the backend
@@ -436,16 +438,62 @@ _scaled_via_backend(GFile *p_file, int i_max_px, GCancellable *p_cancel,
 }
 #endif
 
+/* The declared-size guards of the GdkPixbuf path, before gdk-pixbuf sizes
+ * its decode off the header: a JPEG's frame header (a walk of the file by
+ * path, which is why a non-local file is refused here) and a PNG / GIF /
+ * WebP's header field (in the sniff buffer p_head already). A decode asked
+ * to fit i_max_px still decodes most formats at full size first. TRUE to
+ * decode; FALSE with p_err set. */
+static gboolean
+_scaled_size_guards(GFile *p_file, const guint8 *p_head, gsize u_len,
+                    GError **p_err) {
+   char *c_path = g_file_get_path(p_file);
+   if (c_path == NULL) {
+      g_set_error(p_err, G_IO_ERROR, G_IO_ERROR_FAILED,
+                  "cannot scale a non-local file");
+      return (FALSE);
+   }
+   gboolean b_ok = _reject_oversized_jpeg_path(c_path, p_err) &&
+                   detect_header_within_bounds(p_head, u_len, p_err);
+   g_free(c_path);
+   return (b_ok);
+}
+
+/* The GdkPixbuf path of loader_load_pixbuf_scaled(): one more open of the
+ * file, decoded to FIT i_max_px -- down when it is larger (a JPEG at a
+ * reduced DCT scale), at its own size when it is not -- and turned
+ * upright. gdk_pixbuf_new_from_file_at_scale() did this until task xn4 and
+ * enlarged every picture smaller than the box: a 5x2 PNG went into the
+ * shared thumbnail cache as 128x51, while the backend path above never
+ * scaled up. */
+static GdkPixbuf *
+_scaled_via_pixbuf(GFile *p_file, int i_max_px, GCancellable *p_cancel,
+                   GError **p_err) {
+   GFileInputStream *p_in = g_file_read(p_file, p_cancel, p_err);
+   if (p_in == NULL) {
+      return (NULL);
+   }
+   GdkPixbuf *p_pix = pixbuf_util_decode_stream_to_fit(
+      G_INPUT_STREAM(p_in), i_max_px, p_cancel, p_err);
+   g_object_unref(p_in);
+   if (p_pix == NULL) {
+      return (NULL);
+   }
+   GdkPixbuf *p_up = pixbuf_util_upright(p_pix);
+   g_object_unref(p_pix);
+   return (p_up);
+}
+
 GdkPixbuf *
 loader_load_pixbuf_scaled(GFile *p_file, int i_max_px, GCancellable *p_cancel,
                           GError **p_err) {
    g_return_val_if_fail(G_IS_FILE(p_file), NULL);
    g_return_val_if_fail(i_max_px > 0, NULL);
    /* The same empty/truncated gate as the full load runs before the
-    * path-taking gdk_pixbuf_new_from_file_at_scale() below, which would
-    * otherwise stall the thumbnail pool on a truncated JXL exactly like the
-    * large view (task tb2). Best-effort, not exact: the at-scale call
-    * reopens the path (top-of-file comment). */
+    * gdk-pixbuf decode below, which would otherwise stall the thumbnail
+    * pool on a truncated JXL exactly like the large view (task tb2).
+    * Best-effort, not exact: the decode opens the file again (top-of-file
+    * comment). */
    guint8 head[GGAZE_DETECT_SNIFF_LEN];
    gssize i_read = _sniff_header(p_file, p_cancel, head, p_err);
    if (i_read < 0) {
@@ -456,30 +504,10 @@ loader_load_pixbuf_scaled(GFile *p_file, int i_max_px, GCancellable *p_cancel,
       return (_scaled_via_backend(p_file, i_max_px, p_cancel, p_err));
    }
 #endif
-   char *c_path = g_file_get_path(p_file);
-   if (c_path == NULL) {
-      g_set_error(p_err, G_IO_ERROR, G_IO_ERROR_FAILED,
-                  "cannot scale a non-local file");
+   if (!_scaled_size_guards(p_file, head, (gsize)i_read, p_err)) {
       return (NULL);
    }
-   /* The declared size, before gdk-pixbuf sizes its decode off it: a
-    * JPEG's frame header (a walk of the file) and a PNG / GIF / WebP's
-    * header field (in the sniff buffer already). gdk-pixbuf scales the
-    * result down to i_max_px, but only after decoding at full size. */
-   if (!_reject_oversized_jpeg_path(c_path, p_err) ||
-       !detect_header_within_bounds(head, (gsize)i_read, p_err)) {
-      g_free(c_path);
-      return (NULL);
-   }
-   GdkPixbuf *p_pix = gdk_pixbuf_new_from_file_at_scale(c_path, i_max_px,
-                                                        i_max_px, TRUE, p_err);
-   g_free(c_path);
-   if (p_pix == NULL) {
-      return (NULL);
-   }
-   GdkPixbuf *p_up = pixbuf_util_upright(p_pix);
-   g_object_unref(p_pix);
-   return (p_up);
+   return (_scaled_via_pixbuf(p_file, i_max_px, p_cancel, p_err));
 }
 
 /* Header-only dimensions for anything GdkPixbuf can parse (the STORED

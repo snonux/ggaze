@@ -99,14 +99,14 @@ every build (`tests/test_loader_pixbuf.c` calls `pixbuf_backend.load`
 directly with garbage and with the smallest real JXLs and asserts the
 refusal under both `GGAZE_HAVE_JXL` values). The thumbnail cache read
 gates its entry the same way and decodes a PNG only (below). Where a
-gdk-pixbuf call must take a **path** --
-`gdk_pixbuf_new_from_file_at_scale()` in `loader_load_pixbuf_scaled()` and
-`gdk_pixbuf_get_file_info()` in `loader_peek_dimensions()` -- the sniff is
-one open and the decode another, and a file replaced in between (a rename
-racing a thumbnail pass) reaches gdk-pixbuf unsniffed. That is a rename
-away from the sniff on a local disk, not something an attacker steers, and
-closing it would cost the at-scale JPEG path its 1/8 DCT decode; it is
-documented, not closed.
+gdk-pixbuf decode opens the file **once more** -- the fit-to-size decode in
+`loader_load_pixbuf_scaled()` (a stream fed to a `GdkPixbufLoader`) and
+`gdk_pixbuf_get_file_info()` in `loader_peek_dimensions()` (by path) -- the
+sniff is one open and the decode another, and a file replaced in between (a
+rename racing a thumbnail pass) reaches gdk-pixbuf unsniffed. That is a
+rename away from the sniff on a local disk, not something an attacker
+steers, and closing it would mean holding every source file of a thumbnail
+pass in memory; it is documented, not closed.
 
 **Per-signature minimum** (`detect.c`; signature plus the fixed-size
 mandatory header structure, never entropy data, optional chunks or trailers,
@@ -387,9 +387,19 @@ streams a low-res `GdkTexture` first, then replaces it.
 
 - freedesktop Thumbnail Managing Standard: `~/.cache/thumbnails/normal`
   (128×128) and `large` (256×256); shared with other compliant apps.
-- Store PNG with `Thumb::URI`, `Thumb::MTime`, `Thumb::Size` keys.
+- Store PNG with `Thumb::URI`, `Thumb::MTime`, `Thumb::Size` keys, the way
+  the standard says to write one: into a temp file in the bucket directory,
+  mode 0600, renamed over the entry when complete (a second window or
+  Nautilus never reads a half-written PNG, and a thumbnail of a private
+  picture is not world-readable); the temp file is removed when the write
+  or the rename fails.
+- A picture smaller than the bucket is cached at its own size, never
+  enlarged to fill it (the cache is shared; a 5x2 PNG is a 5x2 entry).
 - Verify before trust, and re-decode on any mismatch: `Thumb::MTime` must equal
-  the source file's mtime (staleness), and `Thumb::URI`, when present, must
+  the source file's mtime (staleness), `Thumb::Size`, when present, must
+  equal its byte length (the mtime is whole seconds, and `cp -p` /
+  `touch -r` / `exiftool -P` put another picture under the same second),
+  and `Thumb::URI`, when present, must
   equal the source URI — the entry is named only `md5(URI)`, so this is what
   stops a hash collision or another app's entry from displaying the wrong
   picture.
