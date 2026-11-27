@@ -654,7 +654,8 @@ _init_lists(PrefsLists *p_l, Settings *p_s) {
                  .c_title       = "Shell scripts",
                  .c_description = "Run with the ! key via "
                                   "/bin/sh; %f is the image, "
-                                  "%d its folder",
+                                  "%d its folder (each one argument, "
+                                  "quoted or not)",
                  .c_placeholder = "Shell command (e.g. "
                                   "exiftool -P %f > %d/meta.txt)",
                  .get           = settings_get_scripts,

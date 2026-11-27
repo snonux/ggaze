@@ -25,9 +25,11 @@ void             runner_delete(Runner *p_r);
 void             runner_set_scripts(Runner *p_r, const GPtrArray *p_scripts);
 const GPtrArray *runner_get_scripts(Runner *p_r);
 
-/* Run the script (p_script->c_value) via /bin/sh -c with %f and %d expanded
- * (single-quoted). Async: calls p_cb (on the main thread) when the process
- * exits. p_data is passed to p_cb as-is. */
+/* Run the script (p_script->c_value) via /bin/sh -c. %f stands for the path
+ * of p_file and %d for that of p_dir ("" when NULL): each reaches the script
+ * as one argument, bare or inside the template's own quotes alike, and is
+ * never parsed as shell text. Async: calls p_cb (on the main thread) when
+ * the process exits. p_data is passed to p_cb as-is. */
 gboolean runner_run(Runner *p_r, GFile *p_file, GFile *p_dir,
                     const SettingsPair *p_script, GAsyncReadyCallback p_cb,
                     gpointer p_data, GError **p_err);

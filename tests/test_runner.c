@@ -261,6 +261,96 @@ test_percent_d_in_filename(void) {
    g_free(d);
 }
 
+/* Remove a flat temp dir made with g_dir_make_tmp (files only). */
+static void
+rm_flat_dir(const char *c_dir) {
+   GDir *p_dir = g_dir_open(c_dir, 0, NULL);
+   if (p_dir != NULL) {
+      const char *c_name;
+      while ((c_name = g_dir_read_name(p_dir)) != NULL) {
+         char *c_path = g_build_filename(c_dir, c_name, NULL);
+         g_assert_cmpint(g_remove(c_path), ==, 0);
+         g_free(c_path);
+      }
+      g_dir_close(p_dir);
+   }
+   g_assert_cmpint(g_rmdir(c_dir), ==, 0);
+}
+
+/* The three ways a user can write the placeholder in a template: bare,
+ * inside the template's own double quotes, inside its single quotes. */
+static const char *const QUOTINGS[] = {"%s %%f", "%s \"%%f\"", "%s '%%f'"};
+
+/* 7o4: a file name is DATA in every quoting context of the template. The
+ * value used to be spliced in as '...' text whatever the context, so
+ * `"%f"` put the path between DOUBLE quotes -- where the shell still runs
+ * $(...) -- and `'%f'` closed the template's own quotes around it, leaving
+ * it bare. Either way a file named $(touch X).png ran touch. */
+static void
+test_substitution_in_any_quotes(void) {
+   GError *p_err = NULL;
+   char   *c_dir = g_dir_make_tmp("ggaze-runner-XXXXXX", &p_err);
+   g_assert_no_error(p_err);
+   char  *c_sentinel = g_build_filename(c_dir, "PWNED", NULL);
+   char  *c_name     = g_strdup_printf("$(touch PWNED) `touch PWNED`.png");
+   char  *c_path     = g_build_filename(c_dir, c_name, NULL);
+   GFile *p_file     = g_file_new_for_path(c_path);
+   GFile *p_dir      = g_file_new_for_path(c_dir);
+   g_assert_true(g_file_set_contents(c_path, "x", 1, NULL));
+   Runner *p_r = runner_new();
+   for (guint u = 0; u < G_N_ELEMENTS(QUOTINGS); u++) {
+      /* cd into the folder so a substitution that DID run would leave its
+       * sentinel there; then the file must be found under its real name. */
+      char        *c_test = g_strdup_printf(QUOTINGS[u], "test -f");
+      char        *c_cmd  = g_strconcat("cd %d && ", c_test, NULL);
+      SettingsPair st     = {"t", c_cmd};
+      run_and_wait(p_r, p_file, p_dir, &st);
+      g_assert_cmpint(g_exit_code, ==, 0);
+      g_assert_false(g_file_test(c_sentinel, G_FILE_TEST_EXISTS));
+      g_free(c_cmd);
+      g_free(c_test);
+   }
+   runner_delete(p_r);
+   g_object_unref(p_file);
+   g_object_unref(p_dir);
+   g_free(c_path);
+   g_free(c_name);
+   g_free(c_sentinel);
+   rm_flat_dir(c_dir);
+   g_free(c_dir);
+}
+
+/* A path with spaces, quotes and a glob character is ONE argument in every
+ * quoting context: no word splitting, no globbing, no stray quote. */
+static void
+test_awkward_name_is_one_argument(void) {
+   GError *p_err = NULL;
+   char   *c_dir = g_dir_make_tmp("ggaze runner XXXXXX", &p_err);
+   g_assert_no_error(p_err);
+   char  *c_path = g_build_filename(c_dir, "a  b's \"c\" *.jpg", NULL);
+   GFile *p_file = g_file_new_for_path(c_path);
+   GFile *p_dir  = g_file_new_for_path(c_dir);
+   g_assert_true(g_file_set_contents(c_path, "x", 1, NULL));
+   Runner *p_r = runner_new();
+   for (guint u = 0; u < G_N_ELEMENTS(QUOTINGS); u++) {
+      char        *c_cmd = g_strdup_printf(QUOTINGS[u], "test -f");
+      SettingsPair st    = {"t", c_cmd};
+      run_and_wait(p_r, p_file, p_dir, &st);
+      g_assert_cmpint(g_exit_code, ==, 0);
+      g_free(c_cmd);
+   }
+   /* Quote state survives an escaped quote and a quoted % before it. */
+   SettingsPair st_esc = {"t", "test \"a\\\"b\" = 'a\"b' && test -f \"%f\""};
+   run_and_wait(p_r, p_file, p_dir, &st_esc);
+   g_assert_cmpint(g_exit_code, ==, 0);
+   runner_delete(p_r);
+   g_object_unref(p_file);
+   g_object_unref(p_dir);
+   g_free(c_path);
+   rm_flat_dir(c_dir);
+   g_free(c_dir);
+}
+
 int
 main(int argc, char **argv) {
    g_test_init(&argc, &argv, NULL);
@@ -273,5 +363,9 @@ main(int argc, char **argv) {
    g_test_add_func("/runner/pipeline", test_pipeline);
    g_test_add_func("/runner/redirection", test_redirection);
    g_test_add_func("/runner/spaces_in_args", test_spaces_in_args);
+   g_test_add_func("/runner/substitution_in_any_quotes",
+                   test_substitution_in_any_quotes);
+   g_test_add_func("/runner/awkward_name_is_one_argument",
+                   test_awkward_name_is_one_argument);
    return g_test_run();
 }

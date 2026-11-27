@@ -514,7 +514,10 @@ image's histogram.
   toast shows "running usbimport…" while it runs.
 - Placeholders: `%f` = current image path, `%d` = current folder (e.g.
   `~/scripts/usbimport %d`, or just `~/scripts/usbimport` with no args).
-  Substituted paths are single-quoted to avoid shell injection from filenames.
+  The paths reach the script as shell arguments, never as script text, so
+  a file name cannot inject anything; write `%f` bare or inside your own
+  quotes (`"%f"`, `'%f'`) — it is one argument either way. `%%` is a
+  literal `%`.
 - On completion, ggaze **rescans the directory** (scripts like `usbimport`
   add files); a toast reports success/failure and the exit status.
 - Scripts are configured in Preferences (`,`) as an ordered list of

@@ -4,8 +4,9 @@
  * Holds the ordered script list (SettingsPair: name + shell command with %f
  * and %d) read from GSettings and runs one via /bin/sh -c as an async
  * GSubprocess, reporting the exit status through a GAsyncReadyCallback. The
- * placeholders are expanded in ONE left-to-right pass with g_shell_quote, so
- * a hostile file or folder name can never escape its quotes. Plain-C,
+ * placeholders become references to the shell's positional parameters and
+ * the paths are passed as arguments, never as script text, so a hostile
+ * file or folder name cannot run anything in any quoting context. Plain-C,
  * unit-testable.
  *
  * Copyright (c) 2026 ggaze contributors
@@ -51,50 +52,90 @@ runner_get_scripts(Runner *p_r) {
    return (p_r->p_scripts);
 }
 
-/* Expand %f (file path) and %d (folder path) in c_cmd, each single-quoted
- * with g_shell_quote so a hostile file name cannot break out of its argument.
- * The template is scanned ONCE, left to right, and the quoted values are
- * emitted without ever being re-scanned: a sequential replace-%f-then-%d
- * used to splice the folder path into a file name that itself contained
- * "%d", which both mangled the path and let shell metacharacters in the
- * folder name escape their quotes (command injection). "%%" yields a literal
- * "%"; any other "%x" is copied through unchanged. Caller frees. */
-static char *
-_expand(const char *c_cmd, GFile *p_file, GFile *p_dir) {
-   char *c_fpath = p_file != NULL ? g_file_get_path(p_file) : g_strdup("");
-   char *c_dpath = p_dir != NULL ? g_file_get_path(p_dir) : g_strdup("");
-   char *c_fq    = g_shell_quote(c_fpath != NULL ? c_fpath : "");
-   char *c_dq    = g_shell_quote(c_dpath != NULL ? c_dpath : "");
-   g_free(c_fpath);
-   g_free(c_dpath);
+/* Where the template scan stands in the shell's quoting. */
+typedef enum {
+   QUOTE_NONE,   /* bare text */
+   QUOTE_SINGLE, /* inside '...' */
+   QUOTE_DOUBLE, /* inside "..." */
+} QuoteState;
 
-   GString *p_out = g_string_sized_new(strlen(c_cmd) + 64);
+/* Advance the quote state over one template character. *p_escaped carries a
+ * backslash to the character after it (a backslash is literal inside single
+ * quotes, so it escapes nothing there). */
+static QuoteState
+_quote_step(QuoteState e_state, char c, gboolean *p_escaped) {
+   if (*p_escaped) {
+      *p_escaped = FALSE;
+      return (e_state);
+   }
+   if (c == '\\' && e_state != QUOTE_SINGLE) {
+      *p_escaped = TRUE;
+   } else if (c == '\'' && e_state != QUOTE_DOUBLE) {
+      return ((e_state == QUOTE_SINGLE) ? QUOTE_NONE : QUOTE_SINGLE);
+   } else if (c == '"' && e_state != QUOTE_SINGLE) {
+      return ((e_state == QUOTE_DOUBLE) ? QUOTE_NONE : QUOTE_DOUBLE);
+   }
+   return (e_state);
+}
+
+/* Append a reference to positional parameter i_param that expands to
+ * exactly one word in the quoting the template is in: "$N" in bare text,
+ * $N between the template's own double quotes, and '"$N"' -- out of the
+ * single quotes, the expansion, back in -- between its single quotes. */
+static void
+_append_param(GString *p_out, int i_param, QuoteState e_state) {
+   static const char *const FORMATS[] = {
+      [QUOTE_NONE]   = "\"$%d\"",
+      [QUOTE_SINGLE] = "'\"$%d\"'",
+      [QUOTE_DOUBLE] = "$%d",
+   };
+   g_string_append_printf(p_out, FORMATS[e_state], i_param);
+}
+
+/* Turn the template into the shell script to run: %f becomes a reference
+ * to positional parameter 1 (the file path) and %d to parameter 2 (the
+ * folder path); runner_run hands the two paths to the shell as arguments.
+ * The paths are therefore never part of the script TEXT, and the shell
+ * does not re-parse what a parameter expands to, so no file or folder
+ * name can run a command -- whatever quotes the template's author put
+ * around the placeholder. (The paths used to be spliced in as '...' text.
+ * That was safe only for a bare %f: "%f" put the path between double
+ * quotes, where $(...) still runs, and '%f' closed the template's own
+ * quotes around it, leaving it bare.) The quote state is tracked only to
+ * keep the path ONE word in each context; getting it wrong for an exotic
+ * template could split the path, never execute it. One left-to-right pass;
+ * "%%" yields a literal "%"; any other "%x" is copied through unchanged.
+ * Caller frees. */
+static char *
+_expand(const char *c_cmd) {
+   GString   *p_out     = g_string_sized_new(strlen(c_cmd) + 16);
+   QuoteState e_state   = QUOTE_NONE;
+   gboolean   b_escaped = FALSE;
    for (const char *p = c_cmd; *p != '\0'; p++) {
       if (*p != '%') {
+         e_state = _quote_step(e_state, *p, &b_escaped);
          g_string_append_c(p_out, *p);
          continue;
       }
-      switch (p[1]) {
-      case 'f':
-         g_string_append(p_out, c_fq);
+      b_escaped = FALSE;
+      if (p[1] == 'f' || p[1] == 'd') {
+         _append_param(p_out, (p[1] == 'f') ? 1 : 2, e_state);
          p++;
-         break;
-      case 'd':
-         g_string_append(p_out, c_dq);
+         continue;
+      }
+      g_string_append_c(p_out, '%');
+      if (p[1] == '%') {
          p++;
-         break;
-      case '%':
-         g_string_append_c(p_out, '%');
-         p++;
-         break;
-      default:
-         g_string_append_c(p_out, '%');
-         break;
       }
    }
-   g_free(c_fq);
-   g_free(c_dq);
    return (g_string_free(p_out, FALSE));
+}
+
+/* The path of p_file for the shell's argument list ("" for none). */
+static char *
+_path_arg(GFile *p_file) {
+   char *c_path = (p_file != NULL) ? g_file_get_path(p_file) : NULL;
+   return ((c_path != NULL) ? c_path : g_strdup(""));
 }
 
 gboolean
@@ -103,16 +144,21 @@ runner_run(Runner *p_r, GFile *p_file, GFile *p_dir,
            gpointer p_data, GError **p_err) {
    g_return_val_if_fail(p_r != NULL, FALSE);
    g_return_val_if_fail(p_script != NULL, FALSE);
-   char *c_cmd = _expand(p_script->c_value, p_file, p_dir);
-   /* Pass the whole expanded command as a single argv element to sh -c so
-    * that pipelines, redirections, && and multi-word arguments are parsed
-    * by the shell as one script (not split by g_shell_parse_argv, which
-    * would feed sh -c only the first word and treat the rest as $0/$1...).
-    * %f/%d are already single-quoted by _expand, so paths stay safe. */
-   const char  *c_argv[] = {"/bin/sh", "-c", c_cmd, NULL};
+   char *c_cmd   = _expand(p_script->c_value);
+   char *c_fpath = _path_arg(p_file);
+   char *c_dpath = _path_arg(p_dir);
+   /* The whole script is ONE argv element for sh -c, so pipelines,
+    * redirections, && and multi-word arguments are parsed by the shell
+    * (g_shell_parse_argv would feed sh -c only the first word). What
+    * follows it are the shell's $0 and the positional parameters the
+    * script's $1 / $2 references read: the paths travel as data. */
+   const char  *c_argv[] = {"/bin/sh", "-c",    c_cmd, "ggaze",
+                            c_fpath,   c_dpath, NULL};
    GSubprocess *p_sub =
       g_subprocess_newv(c_argv, G_SUBPROCESS_FLAGS_NONE, p_err);
    g_free(c_cmd);
+   g_free(c_fpath);
+   g_free(c_dpath);
    if (p_sub == NULL) {
       return (FALSE);
    }
