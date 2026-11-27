@@ -9173,6 +9173,80 @@ test_gate_save_after_the_export_landed_writes_no_copy(void) {
    fixture_teardown(&fx);
 }
 
+/* --- dp4: the gate and an export in flight -------------------------------- */
+
+/* Click c_button of the prompt that is up and let the click land. Unlike
+ * answer_prompt() this is for a Save whose export is still held: the
+ * dialog is gone, the gate's save is not. */
+static void
+click_prompt(DirtyFixture *p_fx, const char *c_button) {
+   GtkWindow *p_own = GTK_WINDOW(p_fx->p_win);
+   GGTEST_ASSERT_DIALOG_UP(p_own, c_button);
+   g_assert_true(ggtest_click_dialog_button(p_own, c_button));
+   ggtest_drain_main(300);
+}
+
+/* `s`, leave at once, answer the prompt's Save while that first export is
+ * STILL running: the state on screen is the one already being written, so
+ * the gate waits for that export instead of starting a second one. It
+ * used to write an identical copy, plain-enhanced-1.jpg. (6o4 covers the
+ * export that has landed by the time Save is clicked.) */
+static void
+test_gate_save_joins_the_export_in_flight(void) {
+   DirtyFixture fx = {0};
+   fixture_open(&fx, "ggaze-enhance-gatejoin-XXXXXX");
+   HoldFirst t_hold = {0, 0};
+   enhancer_test_set_load_hook(hold_first_load, &t_hold);
+   fire(fx.p_win, "win.enhance-save");    /* held in its decode */
+   activate_other_cell(&fx);              /* not saved yet: the prompt */
+   click_prompt(&fx, "Save");             /* over the export in flight */
+   assert_showing(fx.p_win, "plain.jpg"); /* the gate is waiting for it */
+   g_atomic_int_set(&t_hold.i_release, 1);
+   for (guint u = 0;
+        u < 10000 && strstr(window_title(fx.p_win), "rot6.jpg") == NULL; u++) {
+      g_main_context_iteration(NULL, FALSE);
+      g_usleep(1000);
+   }
+   enhancer_test_set_load_hook(NULL, NULL);
+   assert_showing(fx.p_win, "rot6.jpg"); /* the request went ahead */
+   ggtest_drain_main(300);               /* a second export would land */
+   g_assert_true(file_exists_in(fx.c_dir, "plain-enhanced.jpg"));
+   g_assert_false(file_exists_in(fx.c_dir, "plain-enhanced-1.jpg"));
+   fixture_teardown(&fx);
+}
+
+/* An edit made while the gate's Save is exporting: the window stays
+ * usable for the seconds an export takes, and a preset toggled then is
+ * not in the file being written. When the export landed the gate
+ * discarded the preview -- that edit with it, unasked -- and moved on.
+ * Now the request is dropped instead: the image and the newer edit stay,
+ * unsaved, and the status line says why. */
+static void
+test_edit_during_the_gates_save_is_not_discarded(void) {
+   DirtyFixture fx = {0};
+   fixture_open(&fx, "ggaze-enhance-gateedit-XXXXXX");
+   activate_other_cell(&fx); /* dirty: the prompt */
+   HoldFirst t_hold = {0, 0};
+   enhancer_test_set_load_hook(hold_first_load, &t_hold);
+   click_prompt(&fx, "Save");       /* the export is held in its decode */
+   fire(fx.p_win, "win.enhance-2"); /* a second preset, meanwhile */
+   ggtest_drain_main(200);
+   g_atomic_int_set(&t_hold.i_release, 1);
+   const char *c_status =
+      poll_for_status_prefix(fx.p_win, "The edit changed while");
+   enhancer_test_set_load_hook(NULL, NULL);
+   g_assert_true(g_str_has_prefix(c_status, "The edit changed while"));
+   wait_for_settled(fx.p_win);
+   ggtest_drain_main(300);
+   assert_showing(fx.p_win, "plain.jpg"); /* nothing was left behind */
+   g_assert_true(ggaze_window_enhance_is_dirty(fx.p_win));
+   g_assert_true(file_exists_in(fx.c_dir, "plain-enhanced.jpg"));
+   g_assert_cmpuint(ggtest_count_dialogs(GTK_WINDOW(fx.p_win), "Cancel"), ==,
+                    0);
+   assert_ref_settled(&fx);
+   fixture_teardown(&fx);
+}
+
 /* Space held while a render lands: the original stays on screen until the
  * key is released, and the release shows the render that landed meanwhile.
  * On an image small enough for a full-size preview source there is no
@@ -9206,6 +9280,10 @@ static void
 add_gate_and_hold_tests(void) {
    g_test_add_func("/enhance_flow/gate_save_after_the_export_landed",
                    test_gate_save_after_the_export_landed_writes_no_copy);
+   g_test_add_func("/enhance_flow/gate_save_joins_the_export_in_flight",
+                   test_gate_save_joins_the_export_in_flight);
+   g_test_add_func("/enhance_flow/edit_during_the_gates_save_is_not_discarded",
+                   test_edit_during_the_gates_save_is_not_discarded);
    g_test_add_func("/enhance_flow/held_space_keeps_the_original",
                    test_held_space_keeps_the_original_when_a_render_lands);
 }

@@ -193,7 +193,11 @@ decodes the whole file through GEGL for its source — once per image.
   not proceed (it is not silently downgraded to Discard). A Save that finds
   the preview saved meanwhile — `s` was pressed just before, its export
   landed while the prompt was up — writes nothing and proceeds (6o4: it
-  used to export the same state again, to `X-enhanced-1.jpg`). At most one prompt is
+  used to export the same state again, to `X-enhanced-1.jpg`). A Save over
+  an export of that very state still **in flight** waits for it instead of
+  starting another, and an edit made while the gate's Save is exporting is
+  kept: when the copy has landed and the edit has moved on, the request is
+  dropped with a status line — nothing is discarded unasked (dp4). At most one prompt is
   outstanding per window: a second request that the modal grab cannot swallow
   (Alt+F4, a single-instance D-Bus open, a drop) is queued in a single slot and
   retried through the same gate once the prompt is answered in favour of
@@ -246,7 +250,9 @@ decodes the whole file through GEGL for its source — once per image.
   *as <name>* moves on at once. The running export is not cancelled — a
   cancel never stopped it, it only got a written file reported as failed.
   With two exports in flight the save asked for last decides what "saved"
-  means, whichever lands last.
+  means, whichever lands last. A save of the state an export in flight is
+  already writing — `s` twice, or the prompt's Save right after `s` —
+  joins that export: one edit, one file (dp4).
 - **A running export is shown, and is finished (2o4).** For as long as an
   export runs — seconds on a camera file — the panel's state line reads
   *"Saving IMG_0001-enhanced.jpg…"* (in place of *Unsaved edits* / *No

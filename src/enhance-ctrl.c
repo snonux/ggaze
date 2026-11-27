@@ -239,7 +239,12 @@ struct EnhanceCtrl {
    guint u_orig_gen;               /* bumped by _drop_managed: a fetch that
                                     * lands under an older value is stale */
    GCancellable *p_enhance_cancel; /* in-flight enhance-apply GTask */
-   GPtrArray    *p_saving;         /* the file names (owned strings) of the
+   GPtrArray    *p_save_reqs;      /* the exports in flight themselves
+                                    * (borrowed _SaveReq, oldest first;
+                                    * NULL until the first save): a save
+                                    * of the state one of them is already
+                                    * writing joins it (dp4) */
+   GPtrArray *p_saving;            /* the file names (owned strings) of the
                                     * exports (`s`) in flight, oldest first
                                     * (NULL until the first save): the last
                                     * is the panel's "Saving <name>…". An
@@ -495,6 +500,7 @@ enhance_ctrl_delete(EnhanceCtrl *p_ctrl) {
    g_clear_pointer(&p_ctrl->p_history, edit_history_delete);
    g_free(p_ctrl->c_saved_name);
    g_clear_pointer(&p_ctrl->p_saving, g_ptr_array_unref);
+   g_clear_pointer(&p_ctrl->p_save_reqs, g_ptr_array_unref);
    g_free(p_ctrl);
 }
 
@@ -1060,6 +1066,9 @@ _save_done_cb(GObject *p_src, GAsyncResult *p_res, gpointer p_data) {
    EnhanceCtrl *p_ctrl = p_req->p_ctrl;
    GError      *p_err  = NULL;
    gboolean     b_ok   = enhancer_export_chain_finish(p_res, &p_err);
+   if (p_ctrl->p_save_reqs != NULL) { /* NULL: disposed meanwhile */
+      g_ptr_array_remove(p_ctrl->p_save_reqs, p_req);
+   }
    if (!_disposed(p_ctrl)) {
       _save_landed(p_ctrl, p_req, b_ok, p_err);
    } else if (!b_ok) {
@@ -1114,6 +1123,10 @@ _save_launch(EnhanceCtrl *p_ctrl, _SaveReq *p_req) {
    g_free(c_msg);
    g_free(c_name);
    _saving_add(p_ctrl, p_req->p_out);
+   if (p_ctrl->p_save_reqs == NULL) {
+      p_ctrl->p_save_reqs = g_ptr_array_new();
+   }
+   g_ptr_array_add(p_ctrl->p_save_reqs, p_req);
    /* The strengths go in as resolved graphs; the export snapshots the
     * list, so it is released right away. */
    GPtrArray *p_resolved = enhancer_presets_resolve(
@@ -1134,6 +1147,53 @@ _save_launch(EnhanceCtrl *p_ctrl, _SaveReq *p_req) {
  * only when it is complete, so a second save while this one runs must be
  * told the name is taken). The subject is p_enhance_file, the file the
  * preview belongs to -- see enhance_ctrl_can_save. */
+/* The export in flight that is writing exactly the state on screen --
+ * same image, same preset rows, same mask, strengths and transform -- or
+ * NULL. The newest first: that is the one whose landing makes the screen
+ * "saved". */
+static _SaveReq *
+_same_state_in_flight(const EnhanceCtrl *p_ctrl) {
+   const GPtrArray *p_reqs = p_ctrl->p_save_reqs;
+   for (guint u = (p_reqs != NULL) ? p_reqs->len : 0; u > 0; u--) {
+      _SaveReq *p_req = (_SaveReq *)g_ptr_array_index(p_reqs, u - 1);
+      if (g_file_equal(p_req->p_src, p_ctrl->p_enhance_file) &&
+          p_req->u_list_gen == p_ctrl->u_list_gen &&
+          p_req->u_mask == p_ctrl->u_enhance_mask &&
+          _strengths_equal(p_req->d_strength, p_ctrl->d_strength,
+                           p_req->u_mask) &&
+          transform_equal(&p_req->t_xf, &p_ctrl->t_xf)) {
+         return (p_req);
+      }
+   }
+   return (NULL);
+}
+
+/* A save of a state that is already being written joins that export
+ * instead of starting another (dp4): `s`, then leaving at once and
+ * answering the prompt's Save, wrote the same picture a second time as
+ * X-enhanced-1; so did `s` pressed twice. The caller's continuation, if
+ * any, rides on the export in flight and runs when it lands. Not joined
+ * when both carry a continuation (there is one slot; that second save is
+ * simply made). TRUE iff joined. */
+static gboolean
+_join_save_in_flight(EnhanceCtrl *p_ctrl, EnhanceSaveDoneFn fn_done,
+                     gpointer p_done_data) {
+   _SaveReq *p_req = _same_state_in_flight(p_ctrl);
+   if (p_req == NULL || (fn_done != NULL && p_req->fn_done != NULL)) {
+      return (FALSE);
+   }
+   if (fn_done != NULL) {
+      p_req->fn_done     = fn_done;
+      p_req->p_done_data = p_done_data;
+   }
+   char *c_name = g_file_get_basename(p_req->p_out);
+   char *c_msg  = g_strdup_printf("Saving %s\u2026", c_name);
+   _show_status(p_ctrl, c_msg);
+   g_free(c_msg);
+   g_free(c_name);
+   return (TRUE);
+}
+
 void
 enhance_ctrl_save_async(EnhanceCtrl *p_ctrl, EnhanceSaveDoneFn fn_done,
                         gpointer p_done_data) {
@@ -1143,6 +1203,9 @@ enhance_ctrl_save_async(EnhanceCtrl *p_ctrl, EnhanceSaveDoneFn fn_done,
       if (fn_done != NULL) {
          fn_done(FALSE, p_done_data);
       }
+      return;
+   }
+   if (_join_save_in_flight(p_ctrl, fn_done, p_done_data)) {
       return;
    }
    GFile *p_out = enhancer_export_reserve_dest(p_ctrl->p_enhance_file);

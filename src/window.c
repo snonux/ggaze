@@ -4403,6 +4403,34 @@ _sg_show_status(gpointer p_host, const char *c_msg) {
 }
 
 #if GGAZE_HAVE_GEGL
+/* The gate's Save, between the click and the export's landing. */
+typedef struct {
+   GgazeWindow       *p_win;
+   SaveGateSaveDoneFn fn_done;
+   gpointer           p_done_data;
+} _GateSave;
+
+/* The export the gate's Save started (or joined) has landed. A success is
+ * the go-ahead to discard the preview and proceed -- unless the edit
+ * moved on while the copy was written (dp4): the window stays usable for
+ * the seconds an export takes, and a preset toggled then is not in the
+ * file. Discarding it unasked was the bug; the request is dropped instead
+ * and the newer edit stays, unsaved (FALSE: "keep the preview, do not
+ * proceed", exactly as for a failed export). */
+static void
+_sg_save_landed(gboolean b_ok, gpointer p_data) {
+   _GateSave   *p_gs  = (_GateSave *)p_data;
+   GgazeWindow *p_win = p_gs->p_win;
+   if (b_ok && !p_win->b_disposed &&
+       enhance_ctrl_is_dirty(p_win->p_enhance_ctrl)) {
+      _show_status(p_win, "The edit changed while the copy was saved "
+                          "\u2014 staying here, nothing was discarded");
+      b_ok = FALSE;
+   }
+   p_gs->fn_done(b_ok, p_gs->p_done_data);
+   g_free(p_gs);
+}
+
 /* The Save button (the SaveGate host's do_save op): completes fn_done with
  * TRUE iff the user's action may proceed. "Nothing to save" is NOT a
  * failure: the preview can legitimately be gone by the time the prompt is
@@ -4432,7 +4460,11 @@ _sg_do_save(gpointer p_host, SaveGateSaveDoneFn fn_done, gpointer p_done_data) {
       fn_done(TRUE, p_done_data); /* saved meanwhile: proceed */
       return;
    }
-   enhance_ctrl_save_async(p_win->p_enhance_ctrl, fn_done, p_done_data);
+   _GateSave *p_gs   = g_new0(_GateSave, 1);
+   p_gs->p_win       = p_win; /* kept alive by the gate's own context */
+   p_gs->fn_done     = fn_done;
+   p_gs->p_done_data = p_done_data;
+   enhance_ctrl_save_async(p_win->p_enhance_ctrl, _sg_save_landed, p_gs);
 }
 
 static void
