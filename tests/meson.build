@@ -34,7 +34,17 @@
 #                       skip the affected decodes instead. Optional modules
 #                       (webp, tiff, ico, jxl) are always skipped when absent.
 
+# Every suite that shows a grid writes thumbnails through thumbnail.c, which
+# follows g_get_user_cache_dir(): without this the test runs filled the
+# developer's real ~/.cache/thumbnails with entries for temp files (a
+# thousand per full run, found there after the audit's runs). All the
+# window-building environments below point the cache into the build tree;
+# test_thumbnail sets a temp dir of its own on top.
+ggaze_test_cache_dir = join_paths(meson.project_build_root(), 'tests',
+   'xdg-cache')
+
 fixtures_env = environment()
+fixtures_env.set('XDG_CACHE_HOME', ggaze_test_cache_dir)
 fixtures_env.set('GIO_USE_VFS', 'local')
 fixtures_env.set('GGAZE_FIXTURES_DIR',
    join_paths(meson.project_source_root(), 'tests', 'fixtures'))
@@ -60,6 +70,7 @@ fixtures_env.set('LSAN_OPTIONS',
 # schema compiled into the build tree (data/gschemas.compiled). Used by the
 # plain-C settings unit test and the integration test that changes settings.
 gsettings_env = environment()
+gsettings_env.set('XDG_CACHE_HOME', ggaze_test_cache_dir)
 gsettings_env.set('GIO_USE_VFS', 'local')
 gsettings_env.set('GGAZE_FIXTURES_DIR',
    join_paths(meson.project_source_root(), 'tests', 'fixtures'))
@@ -1060,6 +1071,7 @@ test_open_external = executable(
    link_with : [ggaze_lib, test_helpers_lib], install : false,
 )
 open_external_env = environment()
+open_external_env.set('XDG_CACHE_HOME', ggaze_test_cache_dir)
 open_external_env.set('GIO_USE_VFS', 'local')
 open_external_env.set('GGAZE_FIXTURES_DIR',
    join_paths(meson.project_source_root(), 'tests', 'fixtures'))
@@ -1081,6 +1093,7 @@ test_move_undo = executable(
    link_with : [ggaze_lib, test_helpers_lib], install : false,
 )
 move_undo_env = environment()
+move_undo_env.set('XDG_CACHE_HOME', ggaze_test_cache_dir)
 move_undo_env.set('GIO_USE_VFS', 'local')
 move_undo_env.set('GGAZE_FIXTURES_DIR',
    join_paths(meson.project_source_root(), 'tests', 'fixtures'))
@@ -1102,6 +1115,7 @@ test_runner_rescan = executable(
    link_with : [ggaze_lib, test_helpers_lib], install : false,
 )
 runner_rescan_env = environment()
+runner_rescan_env.set('XDG_CACHE_HOME', ggaze_test_cache_dir)
 runner_rescan_env.set('GIO_USE_VFS', 'local')
 runner_rescan_env.set('GGAZE_FIXTURES_DIR',
    join_paths(meson.project_source_root(), 'tests', 'fixtures'))
