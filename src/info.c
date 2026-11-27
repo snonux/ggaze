@@ -223,32 +223,60 @@ info_delete(GgazeInfo *p_info) {
    g_free(p_info);
 }
 
-static char *
-_join(GString *p_str, const char *c_label, const char *c_val) {
-   if (c_val != NULL && c_val[0] != '\0') {
-      g_string_append_printf(p_str, "%s: %s\n", c_label, c_val);
-   }
-   return (NULL);
+/* Would u_c end the card line it is on? Control characters (newline, CR,
+ * tab, the C1 set with its NEL) and the Unicode line and paragraph
+ * separators, which Pango breaks a GtkLabel's text at just the same. */
+static gboolean
+_breaks_line(gunichar u_c) {
+   GUnicodeType e_type = g_unichar_type(u_c);
+   return (g_unichar_iscntrl(u_c) || e_type == G_UNICODE_LINE_SEPARATOR ||
+           e_type == G_UNICODE_PARAGRAPH_SEPARATOR);
 }
 
-/* The profile description as the card shows it: the profile's 'desc' is
- * the file's text, not ggaze's, so control characters (a newline would
- * start a fake card line) become spaces, and it is cut to
- * INFO_ICC_DESC_MAX characters with an ellipsis (a v4 profile may carry a
- * paragraph). Caller frees. */
+/* A string out of the file, as the card may show it. EXIF fields and an ICC
+ * profile's description are the file's text, not ggaze's, so nothing in
+ * them is trusted: bytes that are not UTF-8 become U+FFFD (the card text
+ * goes to gtk_label_set_text(), which requires valid UTF-8, and a Latin-1
+ * Model is common), every character that would break the line becomes a
+ * space (a newline in Make would start a forged card line), and with
+ * l_max >= 0 the text is cut to l_max characters with an ellipsis.
+ * Caller frees. */
 static char *
-_display_desc(const char *c_desc) {
-   GString *p_out = g_string_new(NULL);
-   glong    l_n   = 0;
-   for (const char *p = c_desc; *p != '\0'; p = g_utf8_next_char(p), l_n++) {
-      if (l_n == INFO_ICC_DESC_MAX) {
+_display_text(const char *c_text, glong l_max) {
+   char    *c_valid = g_utf8_make_valid(c_text, -1);
+   GString *p_out   = g_string_new(NULL);
+   glong    l_n     = 0;
+   for (const char *p = c_valid; *p != '\0'; p = g_utf8_next_char(p), l_n++) {
+      if (l_n == l_max) {
          g_string_append(p_out, "…");
          break;
       }
       gunichar u_c = g_utf8_get_char(p);
-      g_string_append_unichar(p_out, g_unichar_iscntrl(u_c) ? ' ' : u_c);
+      g_string_append_unichar(p_out, _breaks_line(u_c) ? ' ' : u_c);
    }
+   g_free(c_valid);
    return (g_string_free(p_out, FALSE));
+}
+
+/* One "Label: value" card line, when there is a value. Every value joined
+ * here came out of the file (EXIF) or names it (the content type), so it
+ * is shown through _display_text(): one line, valid UTF-8. */
+static void
+_join(GString *p_str, const char *c_label, const char *c_val) {
+   if (c_val == NULL || c_val[0] == '\0') {
+      return;
+   }
+   char *c_shown = _display_text(c_val, -1);
+   g_string_append_printf(p_str, "%s: %s\n", c_label, c_shown);
+   g_free(c_shown);
+}
+
+/* The profile description as the card shows it: _display_text(), cut to
+ * INFO_ICC_DESC_MAX characters (a v4 profile may carry a paragraph).
+ * Caller frees. */
+static char *
+_display_desc(const char *c_desc) {
+   return (_display_text(c_desc, INFO_ICC_DESC_MAX));
 }
 
 /* The colour-space line, one wording per GgazeIccState (see info.h). An

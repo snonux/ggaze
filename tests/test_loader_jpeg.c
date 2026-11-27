@@ -30,6 +30,7 @@
 #include <gdk/gdk.h>
 #include <gio/gio.h>
 #include <glib.h>
+#include <string.h>
 #include <unistd.h>
 
 /* tests/fixtures/plain.jpg's SOF dimensions. */
@@ -92,27 +93,142 @@ test_progressive_jpeg(void) {
    g_object_unref(p_file);
 }
 
-static void
-test_progressive_rotated(void) {
-   const char *c_dir = g_getenv("GGAZE_FIXTURES_DIR");
-   g_assert_nonnull(c_dir);
-   char  *c_path = g_build_filename(c_dir, "rot6.jpg", NULL);
-   GFile *p_file = g_file_new_for_path(c_path);
-   g_free(c_path);
+static gchar *_write_tmp(const guint8 *p_data, gsize u_len); /* below */
 
-   g_progress_fired = 0;
-   g_result         = NULL;
-   g_loop           = g_main_loop_new(NULL, FALSE);
-   loader_load_async(p_file, NULL, progress_cb, NULL, finish_cb, NULL);
+/* --- the low-res partial is upright too (task vn4) ------------------------
+ *
+ * rot6-corner.jpg is 64x32 as stored, black with its top-left quadrant
+ * white, EXIF Orientation 6. Where that one white quadrant ends up, with
+ * the size, tells all eight orientations apart, so each case patches the
+ * fixture's Orientation value, loads the copy progressively and requires
+ * the 1/8-scale partial to be the final texture in small: an eighth of its
+ * size and the marker in the same quadrant. The final texture is
+ * GdkPixbuf's reading of the tag, the partial ggaze's own (libexif), so the
+ * test also fails should the two ever disagree about a file. Pre-fix the
+ * partial was the stored 8x4 whatever the tag said. */
+
+static GdkTexture *g_partial = NULL; /* the partial partial_cb saw (owned) */
+
+/* Runs on the loader's worker; the test reads g_partial only after the
+ * load's finish callback, which the worker's return precedes. */
+static void
+partial_cb(GdkTexture *p_partial, gpointer p_data) {
+   (void)p_data;
+   g_set_object(&g_partial, p_partial);
+}
+
+/* The quadrant of p_tex that is white, sampled at each quadrant's centre:
+ * 0 top-left, 1 top-right, 2 bottom-left, 3 bottom-right; -1 unless
+ * exactly one is. */
+static gint
+_white_quadrant(GdkTexture *p_tex) {
+   gint    i_w  = gdk_texture_get_width(p_tex);
+   gint    i_h  = gdk_texture_get_height(p_tex);
+   guchar *p_px = g_malloc0((gsize)i_w * (gsize)i_h * 4u);
+   gdk_texture_download(p_tex, p_px, (gsize)i_w * 4u);
+   gint i_found = -1;
+   gint i_count = 0;
+   for (gint i = 0; i < 4; i++) {
+      gint i_x = i_w / 4 + (i % 2) * (i_w / 2);
+      gint i_y = i_h / 4 + (i / 2) * (i_h / 2);
+      if (p_px[((gsize)i_y * (gsize)i_w + (gsize)i_x) * 4u] > 128) {
+         i_found = i;
+         i_count++;
+      }
+   }
+   g_free(p_px);
+   return (i_count == 1 ? i_found : -1);
+}
+
+/* A temp copy of rot6-corner.jpg whose EXIF Orientation is u_orientation
+ * (caller unlinks and frees the path). The fixture's EXIF is big-endian
+ * with the value inline in the IFD entry: tag 0x0112, type SHORT, count 1,
+ * value 6 -- found by that byte pattern, so a regenerated fixture that
+ * lays its EXIF out differently fails here instead of testing nothing. */
+static gchar *
+_write_corner_copy(guint8 u_orientation) {
+   static const guint8 a_entry[] = {0x01, 0x12, 0x00, 0x03, 0x00,
+                                    0x00, 0x00, 0x01, 0x00, 0x06};
+
+   const gchar *c_dir = g_getenv("GGAZE_FIXTURES_DIR");
+   g_assert_nonnull(c_dir);
+   gchar  *c_path = g_build_filename(c_dir, "rot6-corner.jpg", NULL);
+   guint8 *p_buf  = NULL;
+   gsize   u_len  = 0;
+   g_assert_true(g_file_get_contents(c_path, (gchar **)&p_buf, &u_len, NULL));
+   g_free(c_path);
+   gsize u_at = 0;
+   for (gsize u = 0; u + sizeof(a_entry) <= u_len && u_at == 0; u++) {
+      if (memcmp(p_buf + u, a_entry, sizeof(a_entry)) == 0) {
+         u_at = u;
+      }
+   }
+   g_assert_cmpuint(u_at, !=, 0);
+   p_buf[u_at + sizeof(a_entry) - 1] = u_orientation;
+
+   gchar *c_tmp = _write_tmp(p_buf, u_len);
+   g_free(p_buf);
+   return (c_tmp);
+}
+
+/* Load c_path progressively; g_result is the final texture and g_partial
+ * the low-res partial (NULL when none was emitted). Caller unrefs both. */
+static void
+_load_with_partial(const gchar *c_path) {
+   GFile *p_file = g_file_new_for_path(c_path);
+   g_clear_object(&g_partial);
+   g_result = NULL;
+   g_loop   = g_main_loop_new(NULL, FALSE);
+   loader_load_async(p_file, NULL, partial_cb, NULL, finish_cb, NULL);
    g_main_loop_run(g_loop);
    g_main_loop_unref(g_loop);
-
-   /* Full result via GdkPixbuf applies EXIF orientation → 4x8. */
+   g_loop = NULL;
+   g_object_unref(p_file);
    g_assert_nonnull(g_result);
+}
+
+static void
+test_progressive_rotated(gconstpointer p_data) {
+   guint8 u_orientation = (guint8)GPOINTER_TO_UINT(p_data);
+   gchar *c_tmp         = _write_corner_copy(u_orientation);
+   _load_with_partial(c_tmp);
+   unlink(c_tmp);
+   g_free(c_tmp);
+
+   /* The final texture: upright by GdkPixbuf. Orientations 5-8 transpose. */
+   gint i_w = gdk_texture_get_width(g_result);
+   gint i_h = gdk_texture_get_height(g_result);
+   g_assert_cmpint(i_w, ==, u_orientation >= 5 ? 32 : 64);
+   g_assert_cmpint(i_h, ==, u_orientation >= 5 ? 64 : 32);
+   /* Where the stored top-left quadrant is shown under orientation 1..8:
+    * as is, mirrored, turned 180, flipped, transposed, turned 90 clockwise
+    * (the fixture as committed), transversed, turned 90 anti-clockwise. */
+   static const gint a_quadrant[] = {-1, 0, 1, 3, 2, 0, 1, 3, 2};
+   gint              i_quadrant   = _white_quadrant(g_result);
+   g_assert_cmpint(i_quadrant, ==, a_quadrant[u_orientation]);
+
+   /* The partial: the same picture at 1/8, not the stored 8x4. */
+   g_assert_nonnull(g_partial);
+   g_assert_cmpint(gdk_texture_get_width(g_partial), ==, i_w / 8);
+   g_assert_cmpint(gdk_texture_get_height(g_partial), ==, i_h / 8);
+   g_assert_cmpint(_white_quadrant(g_partial), ==, i_quadrant);
+   g_clear_object(&g_partial);
+   g_object_unref(g_result);
+}
+
+/* The 8x4 rot6.jpg: its partial is a single pixel, so only the final
+ * texture says anything -- upright 4x8 via GdkPixbuf. */
+static void
+test_progressive_rotated_tiny(void) {
+   const char *c_dir = g_getenv("GGAZE_FIXTURES_DIR");
+   g_assert_nonnull(c_dir);
+   char *c_path = g_build_filename(c_dir, "rot6.jpg", NULL);
+   _load_with_partial(c_path);
+   g_free(c_path);
    g_assert_cmpint(gdk_texture_get_width(g_result), ==, 4);
    g_assert_cmpint(gdk_texture_get_height(g_result), ==, 8);
+   g_clear_object(&g_partial);
    g_object_unref(g_result);
-   g_object_unref(p_file);
 }
 
 /* Locate the baseline SOF0 marker (0xFF 0xC0) in a JPEG byte buffer and
@@ -384,8 +500,14 @@ main(int i_argc, char **c_argv) {
       return (g_test_run());
    }
    g_test_add_func("/loader/jpeg/progressive", test_progressive_jpeg);
-   g_test_add_func("/loader/jpeg/progressive_rotated",
-                   test_progressive_rotated);
+   for (guint u = 1; u <= 8; u++) { /* every EXIF orientation */
+      gchar *c_test = g_strdup_printf("/loader/jpeg/progressive_rotated/%u", u);
+      g_test_add_data_func(c_test, GUINT_TO_POINTER(u),
+                           test_progressive_rotated);
+      g_free(c_test);
+   }
+   g_test_add_func("/loader/jpeg/progressive_rotated_tiny",
+                   test_progressive_rotated_tiny);
    g_test_add_func("/loader/jpeg/oversized", test_jpeg_oversized);
    g_test_add_func("/loader/jpeg/cancelled", test_jpeg_cancelled);
    g_test_add_func("/loader/jpeg/progressive_oversized",

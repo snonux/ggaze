@@ -15,9 +15,11 @@
 
 #include "loader/loader.h"
 
+#include <avif/avif.h>
 #include <gdk/gdk.h>
 #include <gio/gio.h>
 #include <glib.h>
+#include <string.h>
 #include <unistd.h>
 
 static GdkTexture *
@@ -108,11 +110,272 @@ test_avif_cancelled(void) {
    g_free(c_path);
 }
 
+/* --- the size cap comes before the decode (task wn4) ---------------------- */
+
+/* How many bytes write_avif_declaring() cuts off the end of tiny.avif: part
+ * of its 26-byte AV1 payload, which is the last thing in the file. */
+#define AVIF_PAYLOAD_CUT 8
+
+/* A temp copy of tiny.avif whose ispe box declares u_w x u_h instead of
+ * 4x3 and whose AV1 payload is cut short (caller unlinks and frees the
+ * path). The container still parses -- the payload starts inside the file
+ * -- but the picture cannot be decoded, so a backend that gets as far as
+ * avifDecoderNextImage() fails there with libavif's "Truncated data": that
+ * is how the tests below tell "refused on the header" from "went on to
+ * decode". (An intact payload would not do: libavif 1.3 scales a 4x3
+ * picture up to whatever the ispe declares, and the load of a 144 M pixel
+ * claim ends in the cap's error either way -- after allocating it.) */
+static gchar *
+write_avif_declaring(guint32 u_w, guint32 u_h) {
+   const gchar *c_dir = g_getenv("GGAZE_FIXTURES_DIR");
+   g_assert_nonnull(c_dir);
+   gchar  *c_path = g_build_filename(c_dir, "tiny.avif", NULL);
+   guint8 *p_buf  = NULL;
+   gsize   u_len  = 0;
+   g_assert_true(g_file_get_contents(c_path, (gchar **)&p_buf, &u_len, NULL));
+   g_free(c_path);
+   /* ispe: size(4) "ispe" version+flags(4) width(4) height(4), big-endian.
+    * (A byte search: the file is full of NULs, which end a string one.) */
+   guint8 *p_ispe = NULL;
+   for (gsize u = 0; u + 16 <= u_len && p_ispe == NULL; u++) {
+      if (memcmp(p_buf + u, "ispe", 4) == 0) {
+         p_ispe = p_buf + u;
+      }
+   }
+   g_assert_nonnull(p_ispe);
+   guint32 u_be_w = GUINT32_TO_BE(u_w);
+   guint32 u_be_h = GUINT32_TO_BE(u_h);
+   memcpy(p_ispe + 8, &u_be_w, 4);
+   memcpy(p_ispe + 12, &u_be_h, 4);
+
+   gchar  *c_tmp = NULL;
+   GError *p_err = NULL;
+   gint    i_fd  = g_file_open_tmp("ggaze-avif-XXXXXX", &c_tmp, &p_err);
+   g_assert_no_error(p_err);
+   g_assert_cmpuint(u_len, >, AVIF_PAYLOAD_CUT);
+   u_len -= AVIF_PAYLOAD_CUT;
+   g_assert_cmpint((glong)write(i_fd, p_buf, u_len), ==, (glong)u_len);
+   close(i_fd);
+   g_free(p_buf);
+   return (c_tmp);
+}
+
+/* Load a tiny.avif copy declaring u_w x u_h; the load must fail, and the
+ * error is returned (caller frees). */
+static GError *
+load_avif_declaring(guint32 u_w, guint32 u_h) {
+   gchar      *c_tmp  = write_avif_declaring(u_w, u_h);
+   GFile      *p_file = g_file_new_for_path(c_tmp);
+   GError     *p_err  = NULL;
+   GdkTexture *p_tex  = loader_load(p_file, NULL, &p_err);
+   g_assert_null(p_tex);
+   g_assert_nonnull(p_err);
+   g_object_unref(p_file);
+   unlink(c_tmp);
+   g_free(c_tmp);
+   return (p_err);
+}
+
+/* A header declaring more than ggaze's 100 M pixel cap -- 12000x12000 is
+ * 144 M, inside libavif's own 268 M default -- must be refused on the
+ * header, with the cap's error. Pre-fix the cap was checked only after
+ * avifDecoderNextImage(), i.e. after the AV1 decode had allocated the whole
+ * picture; here that showed as the decoder's error (the payload is cut
+ * short) instead of the cap's. */
+static void
+test_avif_oversized_header(void) {
+   GError *p_err = load_avif_declaring(12000, 12000);
+   g_assert_error(p_err, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED);
+   g_assert_nonnull(strstr(p_err->message, "too large"));
+   g_error_free(p_err);
+}
+
+/* The cap is not over-eager: 10000x10000 is exactly 100 M pixels, which is
+ * allowed, so the same crafted file reaches the decoder and fails there
+ * (the payload is cut short) -- with a decode error, not the cap's. */
+static void
+test_avif_at_cap_reaches_decoder(void) {
+   GError *p_err = load_avif_declaring(10000, 10000);
+   g_assert_error(p_err, G_IO_ERROR, G_IO_ERROR_FAILED);
+   g_error_free(p_err);
+}
+
+/* --- irot / imir (task tn4) ------------------------------------------------
+ *
+ * libavif hands the caller the coded pixels and leaves the container's
+ * transformative properties to it. The cases below encode a 64x32 picture
+ * with ONE bright 16x16 corner (top-left as coded) under an irot and/or
+ * imir, load it through the backend and ask which corner of the texture is
+ * bright: the marker's position pins the direction of the rotation, the
+ * axis of the mirror and the order of the two, which the size alone cannot
+ * (a 90 and a 270 degree turn give the same 32x64). The expected corners
+ * are what libheif 1.23, which applies the properties itself, shows for the
+ * same files -- the two backends must agree, since either may claim an
+ * AVIF. */
+
+enum {
+   MARK_W     = 64,
+   MARK_H     = 32,
+   MARK_BLOCK = 16
+};
+
+/* Which corner of a picture the bright block is in. */
+typedef enum {
+   CORNER_TOP_LEFT,
+   CORNER_TOP_RIGHT,
+   CORNER_BOTTOM_LEFT,
+   CORNER_BOTTOM_RIGHT,
+   CORNER_NONE /* no corner, or more than one: not a marked picture */
+} Corner;
+
+typedef struct {
+   const gchar *c_name;
+   guint32      u_flags;  /* avifTransformFlags to encode */
+   guint8       u_angle;  /* irot.angle: x 90 degrees anti-clockwise */
+   guint8       u_axis;   /* imir.axis: 0 top<->bottom, 1 left<->right */
+   gint         i_w;      /* expected texture width */
+   gint         i_h;      /* expected texture height */
+   Corner       e_corner; /* expected corner of the marker */
+} TransformCase;
+
+static const TransformCase g_a_transform_cases[] = {
+   /* The control: no transform, the marker stays where it was coded. */
+   {"none", AVIF_TRANSFORM_NONE, 0, 0, 64, 32, CORNER_TOP_LEFT},
+   {"irot_90", AVIF_TRANSFORM_IROT, 1, 0, 32, 64, CORNER_BOTTOM_LEFT},
+   {"irot_180", AVIF_TRANSFORM_IROT, 2, 0, 64, 32, CORNER_BOTTOM_RIGHT},
+   {"irot_270", AVIF_TRANSFORM_IROT, 3, 0, 32, 64, CORNER_TOP_RIGHT},
+   {"imir_axis0", AVIF_TRANSFORM_IMIR, 0, 0, 64, 32, CORNER_BOTTOM_LEFT},
+   {"imir_axis1", AVIF_TRANSFORM_IMIR, 0, 1, 64, 32, CORNER_TOP_RIGHT},
+   /* Rotation first, then the mirror (MIAF 7.3.6.7): 90 degrees puts the
+    * marker bottom-left, the left<->right mirror then bottom-right. The
+    * other order would end top-left. */
+   {"irot_90_then_imir_axis1", AVIF_TRANSFORM_IROT | AVIF_TRANSFORM_IMIR, 1, 1,
+    32, 64, CORNER_BOTTOM_RIGHT},
+   /* The same for the top<->bottom mirror, whose "bottom" is the rotated
+    * picture's (64 rows down, not 32): top-left; the other order would end
+    * bottom-right. */
+   {"irot_90_then_imir_axis0", AVIF_TRANSFORM_IROT | AVIF_TRANSFORM_IMIR, 1, 0,
+    32, 64, CORNER_TOP_LEFT},
+};
+
+/* A MARK_W x MARK_H 4:4:4 picture: dark grey, the top-left MARK_BLOCK
+ * square bright. (transfer full) */
+static avifImage *
+marked_image_new(void) {
+   avifImage *p_img =
+      avifImageCreate(MARK_W, MARK_H, 8, AVIF_PIXEL_FORMAT_YUV444);
+   g_assert_nonnull(p_img);
+   g_assert_cmpint(avifImageAllocatePlanes(p_img, AVIF_PLANES_YUV), ==,
+                   AVIF_RESULT_OK);
+   for (guint y = 0; y < MARK_H; y++) {
+      guint8 *p_y = p_img->yuvPlanes[AVIF_CHAN_Y] +
+                    (gsize)y * p_img->yuvRowBytes[AVIF_CHAN_Y];
+      memset(p_y, 30, MARK_W);
+      if (y < MARK_BLOCK) {
+         memset(p_y, 230, MARK_BLOCK);
+      }
+      memset(p_img->yuvPlanes[AVIF_CHAN_U] +
+                (gsize)y * p_img->yuvRowBytes[AVIF_CHAN_U],
+             128, MARK_W);
+      memset(p_img->yuvPlanes[AVIF_CHAN_V] +
+                (gsize)y * p_img->yuvRowBytes[AVIF_CHAN_V],
+             128, MARK_W);
+   }
+   return (p_img);
+}
+
+/* Encode the marked picture with p_case's transform into a new temp file.
+ * Returns its path (caller unlinks and frees), or NULL when this libavif
+ * was built without an AV1 encoder. */
+static gchar *
+write_marked_avif(const TransformCase *p_case) {
+   avifImage   *p_img  = marked_image_new();
+   avifEncoder *p_enc  = avifEncoderCreate();
+   avifRWData   st_out = AVIF_DATA_EMPTY;
+   gchar       *c_path = NULL;
+
+   p_img->transformFlags = p_case->u_flags;
+   p_img->irot.angle     = p_case->u_angle;
+   p_img->imir.axis      = p_case->u_axis;
+   p_enc->speed          = AVIF_SPEED_FASTEST;
+
+   avifResult e_r = avifEncoderWrite(p_enc, p_img, &st_out);
+   if (e_r != AVIF_RESULT_NO_CODEC_AVAILABLE) {
+      g_assert_cmpstr(avifResultToString(e_r), ==, "OK");
+      GError *p_err = NULL;
+      gint    i_fd = g_file_open_tmp("ggaze-avif-XXXXXX.avif", &c_path, &p_err);
+      g_assert_no_error(p_err);
+      close(i_fd);
+      g_file_set_contents(c_path, (const gchar *)st_out.data,
+                          (gssize)st_out.size, &p_err);
+      g_assert_no_error(p_err);
+   }
+   avifRWDataFree(&st_out);
+   avifEncoderDestroy(p_enc);
+   avifImageDestroy(p_img);
+   return (c_path);
+}
+
+/* The corner of p_tex whose MARK_BLOCK square is bright, sampled at the
+ * square's centre; CORNER_NONE unless exactly one is. */
+static Corner
+marked_corner(GdkTexture *p_tex) {
+   gint    i_w  = gdk_texture_get_width(p_tex);
+   gint    i_h  = gdk_texture_get_height(p_tex);
+   guchar *p_px = g_malloc0((gsize)i_w * (gsize)i_h * 4u);
+   gdk_texture_download(p_tex, p_px, (gsize)i_w * 4u);
+   const gint a_x[]   = {MARK_BLOCK / 2, i_w - MARK_BLOCK / 2};
+   const gint a_y[]   = {MARK_BLOCK / 2, i_h - MARK_BLOCK / 2};
+   Corner     e_found = CORNER_NONE;
+   guint      u_found = 0;
+   for (guint i = 0; i < 4; i++) {
+      gsize u_off = ((gsize)a_y[i / 2] * (gsize)i_w + (gsize)a_x[i % 2]) * 4u;
+      if (p_px[u_off] > 128) {
+         e_found = (Corner)i;
+         u_found++;
+      }
+   }
+   g_free(p_px);
+   return (u_found == 1 ? e_found : CORNER_NONE);
+}
+
+static void
+test_avif_transform(gconstpointer p_data) {
+   const TransformCase *p_case = p_data;
+   gchar               *c_path = write_marked_avif(p_case);
+   if (c_path == NULL) {
+      g_test_skip("this libavif has no AV1 encoder");
+      return;
+   }
+   GFile      *p_file = g_file_new_for_path(c_path);
+   GError     *p_err  = NULL;
+   GdkTexture *p_tex  = loader_load(p_file, NULL, &p_err);
+   g_assert_no_error(p_err);
+   g_assert_nonnull(p_tex);
+   g_assert_cmpint(gdk_texture_get_width(p_tex), ==, p_case->i_w);
+   g_assert_cmpint(gdk_texture_get_height(p_tex), ==, p_case->i_h);
+   g_assert_cmpint(marked_corner(p_tex), ==, p_case->e_corner);
+   g_object_unref(p_tex);
+   g_object_unref(p_file);
+   unlink(c_path);
+   g_free(c_path);
+}
+
 int
 main(int i_argc, char **c_argv) {
    g_test_init(&i_argc, &c_argv, NULL);
    g_test_add_func("/loader/avif/dims", test_avif_dims);
    g_test_add_func("/loader/avif/corrupt", test_avif_corrupt);
    g_test_add_func("/loader/avif/cancelled", test_avif_cancelled);
+   g_test_add_func("/loader/avif/oversized_header", test_avif_oversized_header);
+   g_test_add_func("/loader/avif/at_cap_reaches_decoder",
+                   test_avif_at_cap_reaches_decoder);
+   for (guint i = 0; i < G_N_ELEMENTS(g_a_transform_cases); i++) {
+      gchar *c_test = g_strdup_printf("/loader/avif/transform/%s",
+                                      g_a_transform_cases[i].c_name);
+      g_test_add_data_func(c_test, &g_a_transform_cases[i],
+                           test_avif_transform);
+      g_free(c_test);
+   }
    return (g_test_run());
 }

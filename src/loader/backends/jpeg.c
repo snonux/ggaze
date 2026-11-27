@@ -4,7 +4,10 @@
  * Two-phase decode: a quick 1/8-scale decode (coarse frame, <50 ms for a
  * 40 MP JPEG) is emitted via the progress callback, then the full decode
  * completes and is returned. Uses libjpeg-turbo's jpeg_mem_src + scale_num/
- * scale_denom for the low-res phase. Compiled when meson feature `jpeg` is
+ * scale_denom for the low-res phase; libjpeg does not rotate, so the coarse
+ * frame is turned by the file's EXIF Orientation (read with libexif) before
+ * it is emitted, to match the upright full decode instead of flashing
+ * sideways ahead of it. Compiled when meson feature `jpeg` is
  * on; when it is off, pixbuf.c decodes JPEG through GdkPixbuf instead.
  *
  * Dispatch (loader.c): with `jpeg` on, jpeg_backend is in BACKENDS[] ahead of
@@ -43,6 +46,9 @@
 #include <gdk/gdk.h>
 #include <gio/gio.h>
 #include <jpeglib.h>
+#include <libexif/exif-data.h>
+#include <libexif/exif-format.h>
+#include <libexif/exif-tag.h>
 #include <setjmp.h>
 
 #include "../detect.h"
@@ -167,13 +173,87 @@ _decode_at_scale(const guint8 *p_data, gsize u_len, int i_denom, int *p_w,
    return (TRUE);
 }
 
+/* The EXIF Orientation (1-8) of the JPEG in p_data, or 0 when it carries
+ * none or the entry is malformed. Read with libexif from the bytes the
+ * progressive load already holds, for the low-res partial: libjpeg does not
+ * rotate, and the GdkPixbuf that will apply the tag to the full decode does
+ * not exist yet. Only IFD0 counts (IFD1's tag describes the embedded
+ * thumbnail). exif_get_short() reads two bytes unchecked, so the entry must
+ * be exactly one SHORT first -- the same guard as info.c's
+ * _get_orientation(), against a crafted entry with a shorter allocation. */
+static int
+_jpeg_exif_orientation(const guint8 *p_data, gsize u_len) {
+   ExifData *p_exif =
+      exif_data_new_from_data(p_data, (unsigned int)MIN(u_len, G_MAXUINT));
+   if (p_exif == NULL) {
+      return (0);
+   }
+   int i_orient = 0;
+
+   ExifEntry *p_entry =
+      exif_content_get_entry(p_exif->ifd[EXIF_IFD_0], EXIF_TAG_ORIENTATION);
+   if (p_entry != NULL && p_entry->data != NULL &&
+       p_entry->format == EXIF_FORMAT_SHORT && p_entry->components == 1 &&
+       p_entry->size >= exif_format_get_size(EXIF_FORMAT_SHORT)) {
+      i_orient =
+         (int)exif_get_short(p_entry->data, exif_data_get_byte_order(p_exif));
+   }
+   exif_data_unref(p_exif);
+   return ((i_orient >= 1 && i_orient <= 8) ? i_orient : 0);
+}
+
+static void
+_free_partial_pixels(guchar *p_pixels, gpointer p_data) {
+   (void)p_data;
+   g_free(p_pixels);
+}
+
+/* The low-res partial as an upright texture: the i_w x i_h RGBA pixels of
+ * _decode_at_scale() (ownership taken) turned by i_orientation (EXIF 1-8;
+ * 0 = none) the way the full decode will be -- through a GdkPixbuf carrying
+ * the "orientation" option and pixbuf_util_to_upright_texture(), i.e. the
+ * very code phase 2 ends with. Without it every rotated camera photo
+ * flashed sideways until the full decode landed. An unrotated partial is
+ * not copied (the texture shares the pixbuf's pixels). NULL if the upright
+ * copy cannot be allocated; the caller then shows no partial. */
 static GdkTexture *
-_make_texture(int i_w, int i_h, guint8 *p_pixels) {
-   GBytes *p_bytes   = g_bytes_new_take(p_pixels, (gsize)i_w * (gsize)i_h * 4u);
-   GdkTexture *p_tex = gdk_memory_texture_new(i_w, i_h, GDK_MEMORY_R8G8B8A8,
-                                              p_bytes, (gsize)i_w * 4u);
-   g_bytes_unref(p_bytes);
+_jpeg_partial_texture(int i_w, int i_h, guint8 *p_pixels, int i_orientation) {
+   GdkPixbuf *p_pix =
+      gdk_pixbuf_new_from_data(p_pixels, GDK_COLORSPACE_RGB, TRUE, 8, i_w, i_h,
+                               i_w * 4, _free_partial_pixels, NULL);
+   if (i_orientation > 1) {
+      const char c_value[2] = {(char)('0' + i_orientation), '\0'};
+      gdk_pixbuf_set_option(p_pix, "orientation", c_value);
+   }
+   GdkTexture *p_tex = pixbuf_util_to_upright_texture(p_pix);
+   g_object_unref(p_pix);
    return (p_tex);
+}
+
+/* Phase 1 of the progressive load: decode p_buf at 1/8 scale and hand the
+ * upright result to p_progress. Emits nothing when the load is already
+ * cancelled, the decode fails (phase 2 reports the error) or there is no
+ * callback. */
+static void
+_jpeg_emit_partial(const guint8 *p_buf, gsize u_len, GCancellable *p_cancel,
+                   LoaderProgressCb p_progress, gpointer p_progress_data) {
+   int     i_lw = 0;
+   int     i_lh = 0;
+   guint8 *p_lp = NULL;
+   if (g_cancellable_is_cancelled(p_cancel) ||
+       !_decode_at_scale(p_buf, u_len, GGAZE_JPEG_LORES_DENOM, &i_lw, &i_lh,
+                         &p_lp, NULL)) {
+      return;
+   }
+   GdkTexture *p_partial = _jpeg_partial_texture(
+      i_lw, i_lh, p_lp, _jpeg_exif_orientation(p_buf, u_len));
+   if (p_partial == NULL) {
+      return;
+   }
+   if (!g_cancellable_is_cancelled(p_cancel) && p_progress != NULL) {
+      p_progress(p_partial, p_progress_data);
+   }
+   g_object_unref(p_partial);
 }
 
 static gboolean    _jpeg_reject_if_oversized(const guint8 *p_buf, gsize u_len,
@@ -279,18 +359,10 @@ _jpeg_load_progressive(GFile *p_file, GCancellable *p_cancel,
     * save the work of a partial nobody wants. The check is best effort (a
     * cancel can land right after it): the caller must still drop a stale
     * partial when it arrives, which viewload does by checking the load's
-    * cancellable on the main thread (viewload.c _on_progress_main). */
-   int     i_lw, i_lh;
-   guint8 *p_lp = NULL;
-   if (!g_cancellable_is_cancelled(p_cancel) &&
-       _decode_at_scale((const guint8 *)c_buf, u_len, GGAZE_JPEG_LORES_DENOM,
-                        &i_lw, &i_lh, &p_lp, NULL)) {
-      GdkTexture *p_partial = _make_texture(i_lw, i_lh, p_lp);
-      if (!g_cancellable_is_cancelled(p_cancel) && p_progress != NULL) {
-         p_progress(p_partial, p_progress_data);
-      }
-      g_object_unref(p_partial);
-   }
+    * cancellable on the main thread (viewload.c _on_progress_main). The
+    * partial is EXIF-oriented like the full decode that follows it. */
+   _jpeg_emit_partial((const guint8 *)c_buf, u_len, p_cancel, p_progress,
+                      p_progress_data);
    g_free(c_buf);
    /* Bail before the expensive full decode if the load was cancelled (e.g. by
     * a rapid navigation to a different file). The GTask reports the
