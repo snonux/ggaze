@@ -1321,6 +1321,19 @@ _action_shortcuts(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    gtk_window_present(GTK_WINDOW(p_w));
 }
 
+/* Tell the grid what a removed image's placeholder says: the key comes
+ * from the key table, like every other key the UI prints (the grid knows
+ * no binding). */
+static void
+_set_grid_removed_hint(GgazeWindow *p_win) {
+   char *c_keys = shortcuts_keys_for_action("win.refresh");
+   char *c_hint = g_strdup_printf("Press %s\nto refresh",
+                                  (c_keys != NULL) ? c_keys : "Ctrl+R");
+   ggaze_grid_set_removed_hint(p_win->p_grid, c_hint);
+   g_free(c_hint);
+   g_free(c_keys);
+}
+
 /* Apply a thumbnail size (clamped to 64-512) to the grid and persist it, so
  * +/- in the grid survive a restart as the schema promises. The
  * changed::thumbnail-size handler compares against i_grid_size, so writing
@@ -3672,13 +3685,18 @@ ggaze_window_finalize(GObject *p_obj) {
 static const char _GGAZE_CSS[] =
    "/* marked-thumbnail badge (multi-selection). */\n"
    /* A trashed / deleted image's cell: a grey box where the picture was,
-    * holding its place in the grid until a refresh (Ctrl+r). */
+    * holding its place in the grid until a refresh (Ctrl+r). Its caption
+    * (the box's own label) is dimmed; the notice inside the box says what
+    * to do and has to stay readable, in the light style too. */
    ".ggaze-removed {\n"
    "  background-color: alpha(currentColor, 0.14);\n"
    "  border-radius: 6px;\n"
    "}\n"
-   ".ggaze-removed label {\n"
+   ".ggaze-removed > label {\n"
    "  opacity: 0.45;\n"
+   "}\n"
+   ".ggaze-removed-hint {\n"
+   "  opacity: 0.8;\n"
    "}\n"
    /* Every grid cell carries the border a mark colours, transparent until
     * then. The border used to exist on marked cells only, which made a
@@ -4472,6 +4490,7 @@ _open_rebuild_grid(GgazeWindow *p_win, gboolean b_hide_trashed) {
    GFile *p_up = _browse_parent(p_win);
    ggaze_grid_set_parent_folder(p_win->p_grid, p_up);
    g_clear_object(&p_up);
+   _set_grid_removed_hint(p_win);
    /* Route every grid/thumbnail selection through the dirty-preview gate
     * (tu0 review round 2, issue 1) instead of letting gridview.c call
     * navigator_set_current_file() directly. */

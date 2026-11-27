@@ -34,6 +34,10 @@ typedef struct {
 
 static const char *CELL_DATA_KEY = "ggaze-cell-data";
 
+/* Upper bound on the cells of one row (GtkFlowBox wants one): more than
+ * fit a very wide monitor at the smallest thumbnail size (64 px). */
+#define GGAZE_GRID_MAX_COLUMNS 128
+
 struct _GgazeGrid {
    GtkWidget  parent_instance;
    Navigator *p_nav;
@@ -45,6 +49,8 @@ struct _GgazeGrid {
                              * selection began (owned) or NULL */
    GFile *p_ext_cursor;     /* the cell it last moved to (owned):
                              * the run goes on only from there */
+   char *c_removed_hint;    /* what a placeholder says (owned) or
+                             * NULL: nothing */
    int                 i_size;
    gboolean            b_hide_trashed;
    guint               u_nav_handler;
@@ -69,9 +75,14 @@ static void _queue_visible_thumbnails(GgazeGrid *p_grid);
 /* --- cell walking --------------------------------------------------------
  *
  * Every cell is a GtkFlowBoxChild carrying its GFile as "file" qdata and a
- * vertical box (picture + caption) as its child. These helpers are the one
- * place that layout is known; the five walks that used to repeat it now go
- * through _foreach_cell / _find_cell. */
+ * vertical box (slot + caption) as its child. The SLOT is what gives the
+ * cell its size: an i_size x i_size GtkOverlay with no main child, over
+ * which the GtkPicture (and a removed image's notice) are laid -- overlay
+ * children take no part in the size negotiation, so a cell is as large as
+ * the thumbnail size says and not as large as the texture painted on it
+ * (see _make_slot). A folder cell has its icon where the slot is. These
+ * helpers are the one place that layout is known; the walks that used to
+ * repeat it go through _foreach_cell / _find_cell / _cell_picture. */
 
 /* The cell's file (borrowed from the child's qdata), or NULL. */
 static GFile *
@@ -170,50 +181,64 @@ _set_marked(GtkWidget *p_box, gboolean b_marked) {
 
 static const char *CELL_HINT_KEY = "ggaze-cell-hint";
 
-/* The notice a removed image's placeholder shows where its picture was,
- * made the first time the cell needs it (most cells never do) and put
- * right after the picture, at the picture's size so the cell keeps its
- * own. */
+/* The cell's slot (first child of its box): the overlay of an image cell,
+ * the icon of a folder cell. */
 static GtkWidget *
-_removed_hint(GtkWidget *p_box) {
+_box_slot(GtkWidget *p_box) {
+   return (gtk_widget_get_first_child(p_box));
+}
+
+/* The picture of an image cell's box (the slot's first overlay child), or
+ * NULL for a folder cell's. */
+static GtkWidget *
+_box_picture(GtkWidget *p_box) {
+   GtkWidget *p_slot = _box_slot(p_box);
+   return (GTK_IS_OVERLAY(p_slot) ? gtk_widget_get_first_child(p_slot) : NULL);
+}
+
+/* The notice a removed image's placeholder shows where its picture was,
+ * made the first time the cell needs it (most cells never do) and laid
+ * over the slot like the picture, so it cannot change the cell's size: as
+ * a sibling of the picture its natural width (a dozen characters) made a
+ * 64 px cell -- and, the grid being homogeneous, every cell -- wider the
+ * moment an image was trashed. It wraps inside the slot instead. */
+static GtkWidget *
+_removed_hint(GgazeGrid *p_grid, GtkWidget *p_box) {
    GtkWidget *p_hint = g_object_get_data(G_OBJECT(p_box), CELL_HINT_KEY);
    if (p_hint != NULL) {
       return (p_hint);
    }
-   GtkWidget *p_pic = gtk_widget_get_first_child(p_box);
-   int        i_w   = -1;
-   int        i_h   = -1;
-   gtk_widget_get_size_request(p_pic, &i_w, &i_h);
-   p_hint = gtk_label_new("Press Ctrl+R\nto refresh");
+   p_hint = gtk_label_new(p_grid->c_removed_hint);
    gtk_label_set_justify(GTK_LABEL(p_hint), GTK_JUSTIFY_CENTER);
    gtk_label_set_wrap(GTK_LABEL(p_hint), TRUE);
-   gtk_label_set_max_width_chars(GTK_LABEL(p_hint), 12);
+   gtk_label_set_max_width_chars(GTK_LABEL(p_hint), 1); /* wrap to the slot */
+   gtk_widget_set_halign(p_hint, GTK_ALIGN_FILL);
+   gtk_widget_set_valign(p_hint, GTK_ALIGN_CENTER);
    gtk_widget_add_css_class(p_hint, "caption");
-   gtk_widget_set_size_request(p_hint, i_w, i_h);
-   gtk_box_insert_child_after(GTK_BOX(p_box), p_hint, p_pic);
+   gtk_widget_add_css_class(p_hint, "ggaze-removed-hint");
+   gtk_overlay_add_overlay(GTK_OVERLAY(_box_slot(p_box)), p_hint);
    g_object_set_data(G_OBJECT(p_box), CELL_HINT_KEY, p_hint);
    return (p_hint);
 }
 
-/* Apply the "ggaze-removed" appearance to one cell's box: a grey box (the
- * CSS is the window's) with, in place of the picture, the notice that
- * Ctrl+R clears it; the caption dimmed. The cell itself (the box's flow-box
- * child, once it has one) goes insensitive with it, so a click cannot put
- * the highlight on a placeholder: its file is gone, and navigator.current
- * is never a removed one. */
+/* Apply the "ggaze-removed" appearance to one image cell's box: a grey box
+ * (the CSS is the window's) with, in place of the picture, the notice that
+ * says how to clear it; the caption dimmed. The cell itself (the box's
+ * flow-box child, once it has one) goes insensitive with it, so a click
+ * cannot put the highlight on a placeholder: its file is gone, and
+ * navigator.current is never a removed one. */
 static void
-_set_removed(GtkWidget *p_box, gboolean b_removed) {
+_set_removed(GgazeGrid *p_grid, GtkWidget *p_box, gboolean b_removed) {
    if (b_removed == gtk_widget_has_css_class(p_box, "ggaze-removed")) {
       return;
    }
    if (b_removed) {
       gtk_widget_add_css_class(p_box, "ggaze-removed");
-      gtk_widget_set_visible(_removed_hint(p_box), TRUE);
    } else {
       gtk_widget_remove_css_class(p_box, "ggaze-removed");
-      gtk_widget_set_visible(_removed_hint(p_box), FALSE);
    }
-   gtk_widget_set_visible(gtk_widget_get_first_child(p_box), !b_removed);
+   gtk_widget_set_visible(_removed_hint(p_grid, p_box), b_removed);
+   gtk_widget_set_visible(_box_picture(p_box), !b_removed);
    GtkWidget *p_child = gtk_widget_get_parent(p_box);
    if (p_child != NULL) {
       gtk_widget_set_sensitive(p_child, !b_removed);
@@ -259,11 +284,11 @@ _grid_select(GgazeGrid *p_grid, GFile *p_file) {
 
 static void _request_thumbnail(GtkWidget *p_pic);
 
-/* The cell's picture (first child of its box), or NULL. */
+/* The cell's picture, or NULL (a folder cell has none). */
 static GtkWidget *
 _cell_picture(GtkWidget *p_child) {
    GtkWidget *p_box = _cell_box(p_child);
-   return ((p_box != NULL) ? gtk_widget_get_first_child(p_box) : NULL);
+   return ((p_box != NULL) ? _box_picture(p_box) : NULL);
 }
 
 /* Paint the decoded thumbnails that are waiting, front to back, up to the
@@ -411,10 +436,9 @@ _request_visible_idle_cb(gpointer p_data) {
    }
    GtkWidget *p_child = gtk_widget_get_first_child(p_grid->p_flow);
    while (p_child != NULL) {
-      GtkWidget *p_box =
-         gtk_flow_box_child_get_child(GTK_FLOW_BOX_CHILD(p_child));
-      GtkWidget *p_pic =
-         (p_box != NULL) ? gtk_widget_get_first_child(p_box) : NULL;
+      /* A placeholder's picture is hidden and has no bounds: nothing is
+       * requested for a file that is gone. */
+      GtkWidget *p_pic = _cell_picture(p_child);
       if (p_pic != NULL && _picture_is_visible(p_grid, p_pic)) {
          _request_thumbnail(p_pic);
       }
@@ -450,38 +474,55 @@ _on_adjustment_changed(GtkAdjustment *p_adjustment, gpointer p_data) {
 
 /* --- cell construction --------------------------------------------------- */
 
+/* The caption under a cell. Its natural width is one character, so the
+ * slot alone decides how wide a cell wants to be: with the usual twenty
+ * characters a 64 px cell asked for ~140 px. It is ellipsized to whatever
+ * width the cell is given. */
 static GtkWidget *
-_make_picture(GgazeGrid *p_grid, GFile *p_file) {
+_make_caption(const char *c_text) {
+   GtkWidget *p_label = gtk_label_new(c_text);
+   gtk_label_set_max_width_chars(GTK_LABEL(p_label), 1);
+   gtk_label_set_ellipsize(GTK_LABEL(p_label), PANGO_ELLIPSIZE_END);
+   gtk_widget_add_css_class(p_label, "caption");
+   return (p_label);
+}
+
+/* An image cell's slot: an i_size x i_size overlay with the picture laid
+ * over it. The picture used to be a plain child of the cell's box, and a
+ * GtkPicture's natural size is its paintable's: the thumbnail cache hands
+ * out 128 or 256 px textures, so every size from 64 to 128 gave the same
+ * cells (and 160 to 256 another), and one portrait picture made its row --
+ * the grid is homogeneous: every row -- as tall as the bucket. An overlay
+ * child is given the overlay's size and asked for none. */
+static GtkWidget *
+_make_slot(GgazeGrid *p_grid, GFile *p_file) {
+   GtkWidget *p_slot = gtk_overlay_new();
+   gtk_widget_set_size_request(p_slot, p_grid->i_size, p_grid->i_size);
    GtkWidget *p_pic = gtk_picture_new();
-   gtk_widget_set_size_request(p_pic, p_grid->i_size, p_grid->i_size);
    gtk_picture_set_content_fit(GTK_PICTURE(p_pic), GTK_CONTENT_FIT_CONTAIN);
+   gtk_overlay_add_overlay(GTK_OVERLAY(p_slot), p_pic);
    CellData *p_d = g_new0(CellData, 1);
    p_d->p_file   = (GFile *)g_object_ref(p_file);
    g_object_set_data_full(G_OBJECT(p_pic), CELL_DATA_KEY, p_d, _cell_data_free);
    g_signal_connect(p_pic, "map", G_CALLBACK(_on_pic_map), NULL);
-   return (p_pic);
+   return (p_slot);
 }
 
 static GtkWidget *
 _make_cell(GgazeGrid *p_grid, GFile *p_file) {
    GtkWidget *p_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
    gtk_widget_set_size_request(p_box, p_grid->i_size + 4, p_grid->i_size + 18);
-   GtkWidget *p_pic = _make_picture(p_grid, p_file);
-   gtk_box_append(GTK_BOX(p_box), p_pic);
-   char      *c_name  = g_file_get_basename(p_file);
-   GtkWidget *p_label = gtk_label_new(c_name);
+   gtk_box_append(GTK_BOX(p_box), _make_slot(p_grid, p_file));
+   char *c_name = g_file_get_basename(p_file);
+   gtk_box_append(GTK_BOX(p_box), _make_caption(c_name));
    g_free(c_name);
-   gtk_label_set_max_width_chars(GTK_LABEL(p_label), 20);
-   gtk_label_set_ellipsize(GTK_LABEL(p_label), PANGO_ELLIPSIZE_END);
-   gtk_widget_add_css_class(p_label, "caption");
-   gtk_box_append(GTK_BOX(p_box), p_label);
 
    gtk_widget_add_css_class(p_box, "ggaze-cell");
 
    GtkWidget *p_child = gtk_flow_box_child_new();
    gtk_flow_box_child_set_child(GTK_FLOW_BOX_CHILD(p_child), p_box);
    _set_marked(p_box, navigator_is_marked(p_grid->p_nav, p_file));
-   _set_removed(p_box, navigator_is_removed(p_grid->p_nav, p_file));
+   _set_removed(p_grid, p_box, navigator_is_removed(p_grid->p_nav, p_file));
    g_object_set_data_full(G_OBJECT(p_child), "file", g_object_ref(p_file),
                           (GDestroyNotify)g_object_unref);
    return (p_child);
@@ -502,13 +543,9 @@ _make_folder_cell(GgazeGrid *p_grid, GFile *p_folder) {
    gtk_image_set_pixel_size(GTK_IMAGE(p_icon), p_grid->i_size / 2);
    gtk_widget_set_size_request(p_icon, p_grid->i_size, p_grid->i_size);
    gtk_box_append(GTK_BOX(p_box), p_icon);
-   char      *c_name  = b_up ? g_strdup("..") : g_file_get_basename(p_folder);
-   GtkWidget *p_label = gtk_label_new(c_name);
+   char *c_name = b_up ? g_strdup("..") : g_file_get_basename(p_folder);
+   gtk_box_append(GTK_BOX(p_box), _make_caption(c_name));
    g_free(c_name);
-   gtk_label_set_max_width_chars(GTK_LABEL(p_label), 20);
-   gtk_label_set_ellipsize(GTK_LABEL(p_label), PANGO_ELLIPSIZE_END);
-   gtk_widget_add_css_class(p_label, "caption");
-   gtk_box_append(GTK_BOX(p_box), p_label);
 
    GtkWidget *p_child = gtk_flow_box_child_new();
    gtk_flow_box_child_set_child(GTK_FLOW_BOX_CHILD(p_child), p_box);
@@ -990,7 +1027,7 @@ _place_cell(GgazeGrid *p_grid, GHashTable *p_cells, GFile *p_file, guint u_pos,
    if (!b_folder) {
       GtkWidget *p_box = _cell_box(p_child);
       _set_marked(p_box, navigator_is_marked(p_grid->p_nav, p_file));
-      _set_removed(p_box, navigator_is_removed(p_grid->p_nav, p_file));
+      _set_removed(p_grid, p_box, navigator_is_removed(p_grid->p_nav, p_file));
    }
    if (gtk_flow_box_child_get_index(GTK_FLOW_BOX_CHILD(p_child)) !=
        (int)u_pos) {
@@ -1097,10 +1134,8 @@ ggaze_grid_refresh(GgazeGrid *p_grid) {
 static void
 _refresh_modified_step(GgazeGrid *p_grid, GtkWidget *p_child, gpointer p_data) {
    (void)p_data;
-   GtkWidget *p_box = _cell_box(p_child);
-   GtkWidget *p_pic =
-      (p_box != NULL) ? gtk_widget_get_first_child(p_box) : NULL;
-   CellData *p_d = (p_pic != NULL) ? _cell_data(p_pic) : NULL;
+   GtkWidget *p_pic = _cell_picture(p_child);
+   CellData  *p_d   = (p_pic != NULL) ? _cell_data(p_pic) : NULL;
    if (p_d == NULL || !navigator_was_modified(p_grid->p_nav, p_d->p_file)) {
       return;
    }
@@ -1141,7 +1176,7 @@ _refresh_removed_step(GgazeGrid *p_grid, GtkWidget *p_child, gpointer p_data) {
    GFile     *p_f   = _cell_file(p_child);
    GtkWidget *p_box = _cell_box(p_child);
    if (p_f != NULL && p_box != NULL) {
-      _set_removed(p_box, navigator_is_removed(p_grid->p_nav, p_f));
+      _set_removed(p_grid, p_box, navigator_is_removed(p_grid->p_nav, p_f));
    }
 }
 
@@ -1240,7 +1275,7 @@ static void
 ggaze_grid_finalize(GObject *p_obj) {
    GgazeGrid *p_grid = GGAZE_GRID(p_obj);
    /* p_nav/p_thumb are borrowed (owned by the window). */
-   (void)p_grid;
+   g_free(p_grid->c_removed_hint);
    G_OBJECT_CLASS(ggaze_grid_parent_class)->finalize(p_obj);
 }
 
@@ -1297,6 +1332,14 @@ ggaze_grid_init(GgazeGrid *p_grid) {
                     G_CALLBACK(_on_adjustment_changed), p_grid);
    p_grid->p_flow = gtk_flow_box_new();
    gtk_flow_box_set_homogeneous(GTK_FLOW_BOX(p_grid->p_flow), TRUE);
+   /* As many cells in a row as fit: the default of 7 capped every row at
+    * seven cells however wide the window and however small the cells. */
+   gtk_flow_box_set_max_children_per_line(GTK_FLOW_BOX(p_grid->p_flow),
+                                          GGAZE_GRID_MAX_COLUMNS);
+   /* Rows keep their own height: stretched to fill (the default) a folder
+    * with fewer rows than the window is tall had them divided over the
+    * whole viewport, the highlight box with them. */
+   gtk_widget_set_valign(p_grid->p_flow, GTK_ALIGN_START);
    gtk_flow_box_set_activate_on_single_click(GTK_FLOW_BOX(p_grid->p_flow),
                                              FALSE);
    g_signal_connect(p_grid->p_flow, "selected-children-changed",
@@ -1344,8 +1387,9 @@ ggaze_grid_set_select_func(GgazeGrid *p_grid, GgazeGridSelectFunc fn,
    p_grid->p_select_data = p_user_data;
 }
 
-/* Re-request the picture at the new size and forget that it was painted:
- * a different size may map to a different thumbnail bucket. */
+/* Give the cell its new size -- the slot (or a folder cell's icon) is what
+ * sizes it -- and forget that its picture was painted, so it is requested
+ * again: a different size may map to a different thumbnail bucket. */
 static void
 _resize_cell_step(GgazeGrid *p_grid, GtkWidget *p_child, gpointer p_data) {
    (void)p_data;
@@ -1353,22 +1397,42 @@ _resize_cell_step(GgazeGrid *p_grid, GtkWidget *p_child, gpointer p_data) {
    if (p_box == NULL) {
       return;
    }
-   GtkWidget *p_pic = gtk_widget_get_first_child(p_box);
-   if (p_pic != NULL) {
-      if (GTK_IS_IMAGE(p_pic)) { /* a folder cell's icon */
-         gtk_image_set_pixel_size(GTK_IMAGE(p_pic), p_grid->i_size / 2);
-      }
-      gtk_widget_set_size_request(p_pic, p_grid->i_size, p_grid->i_size);
-      GtkWidget *p_hint = g_object_get_data(G_OBJECT(p_box), CELL_HINT_KEY);
-      if (p_hint != NULL) { /* a placeholder's notice stands in for it */
-         gtk_widget_set_size_request(p_hint, p_grid->i_size, p_grid->i_size);
-      }
-      CellData *p_d = _cell_data(p_pic);
-      if (p_d != NULL) {
-         p_d->b_done = FALSE;
-      }
+   GtkWidget *p_slot = _box_slot(p_box);
+   if (GTK_IS_IMAGE(p_slot)) { /* a folder cell's icon */
+      gtk_image_set_pixel_size(GTK_IMAGE(p_slot), p_grid->i_size / 2);
+   }
+   gtk_widget_set_size_request(p_slot, p_grid->i_size, p_grid->i_size);
+   GtkWidget *p_pic = _box_picture(p_box);
+   CellData  *p_d   = (p_pic != NULL) ? _cell_data(p_pic) : NULL;
+   if (p_d != NULL) {
+      p_d->b_done = FALSE;
    }
    gtk_widget_set_size_request(p_box, p_grid->i_size + 4, p_grid->i_size + 18);
+}
+
+/* One cell's notice gets the new text (only cells that ever were a
+ * placeholder have one). */
+static void
+_retext_hint_step(GgazeGrid *p_grid, GtkWidget *p_child, gpointer p_data) {
+   (void)p_data;
+   GtkWidget *p_box  = _cell_box(p_child);
+   GtkWidget *p_hint = (p_box != NULL)
+                          ? g_object_get_data(G_OBJECT(p_box), CELL_HINT_KEY)
+                          : NULL;
+   if (p_hint != NULL) {
+      gtk_label_set_text(GTK_LABEL(p_hint), p_grid->c_removed_hint);
+   }
+}
+
+void
+ggaze_grid_set_removed_hint(GgazeGrid *p_grid, const char *c_text) {
+   g_return_if_fail(GGAZE_IS_GRID(p_grid));
+   if (g_strcmp0(p_grid->c_removed_hint, c_text) == 0) {
+      return;
+   }
+   g_free(p_grid->c_removed_hint);
+   p_grid->c_removed_hint = g_strdup(c_text);
+   _foreach_cell(p_grid, _retext_hint_step, NULL);
 }
 
 void

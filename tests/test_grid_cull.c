@@ -104,6 +104,24 @@ find_flow_box(GtkWidget *p_root) {
    return (NULL);
 }
 
+/* The first widget of type e_type carrying c_class (or any, if NULL)
+ * below p_root, or NULL. */
+static GtkWidget *
+find_below(GtkWidget *p_root, GType e_type, const char *c_class) {
+   for (GtkWidget *p_ch = gtk_widget_get_first_child(p_root); p_ch != NULL;
+        p_ch            = gtk_widget_get_next_sibling(p_ch)) {
+      if (G_TYPE_CHECK_INSTANCE_TYPE(p_ch, e_type) &&
+          (c_class == NULL || gtk_widget_has_css_class(p_ch, c_class))) {
+         return (p_ch);
+      }
+      GtkWidget *p_inner = find_below(p_ch, e_type, c_class);
+      if (p_inner != NULL) {
+         return (p_inner);
+      }
+   }
+   return (NULL);
+}
+
 /* Borrowed pointer to the box widget of the grid cell whose file equals
  * p_target, or NULL if no such cell is present. The box is the child of the
  * GtkFlowBoxChild and carries the "ggaze-removed" / "ggaze-marked" classes. */
@@ -183,6 +201,17 @@ test_grid_cull_temp(void) {
    GtkWidget *p_box = grid_cell_box(p_grid, p_plain);
    g_assert_nonnull(p_box);
    g_assert_true(gtk_widget_has_css_class(p_box, "ggaze-removed"));
+   /* The grey box says how to clear it, in place of the picture, and names
+    * the refresh key the key table binds (lo4). */
+   GtkWidget *p_hint = find_below(p_box, GTK_TYPE_LABEL, "ggaze-removed-hint");
+   GtkWidget *p_pic  = find_below(p_box, GTK_TYPE_PICTURE, NULL);
+   g_assert_nonnull(p_hint);
+   g_assert_nonnull(p_pic);
+   g_assert_true(gtk_widget_get_visible(p_hint));
+   g_assert_false(gtk_widget_get_visible(p_pic));
+   const char *c_hint = gtk_label_get_text(GTK_LABEL(p_hint));
+   g_assert_nonnull(g_strstr_len(c_hint, -1, "refresh"));
+   g_assert_nonnull(g_strstr_len(c_hint, -1, "Ctrl"));
 
    /* Undo (u). */
    gtk_widget_activate_action(GTK_WIDGET(p_win), "win.undo", NULL);
@@ -192,6 +221,11 @@ test_grid_cull_temp(void) {
    p_box = grid_cell_box(p_grid, p_plain);
    g_assert_nonnull(p_box);
    g_assert_false(gtk_widget_has_css_class(p_box, "ggaze-removed"));
+   /* ... and shows its picture again instead of the notice. */
+   g_assert_false(gtk_widget_get_visible(
+      find_below(p_box, GTK_TYPE_LABEL, "ggaze-removed-hint")));
+   g_assert_true(
+      gtk_widget_get_visible(find_below(p_box, GTK_TYPE_PICTURE, NULL)));
    g_object_unref(p_plain);
 
    g_object_unref(p_trash);

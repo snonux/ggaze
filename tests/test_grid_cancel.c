@@ -578,15 +578,15 @@ test_grid_page_and_shift_select(void) {
    cleanup_temp_dir(c_dir);
 }
 
-/* Write a u_side x u_side noise PNG (slow to decode and scale next to the
- * small fixture) as c_dir/c_name. */
+/* Write an i_w x i_h noise PNG (slow to decode and scale next to the small
+ * fixture; large enough that its thumbnail fills the cache bucket) as
+ * c_dir/c_name. */
 static void
-write_big_png(const char *c_dir, const char *c_name, int u_side) {
-   GdkPixbuf *p_pix =
-      gdk_pixbuf_new(GDK_COLORSPACE_RGB, FALSE, 8, u_side, u_side);
-   guchar *p_px  = gdk_pixbuf_get_pixels(p_pix);
-   gsize   u_len = (gsize)gdk_pixbuf_get_rowstride(p_pix) * (gsize)u_side;
-   GRand  *p_rnd = g_rand_new_with_seed(7);
+write_png(const char *c_dir, const char *c_name, int i_w, int i_h) {
+   GdkPixbuf *p_pix = gdk_pixbuf_new(GDK_COLORSPACE_RGB, FALSE, 8, i_w, i_h);
+   guchar    *p_px  = gdk_pixbuf_get_pixels(p_pix);
+   gsize      u_len = (gsize)gdk_pixbuf_get_rowstride(p_pix) * (gsize)i_h;
+   GRand     *p_rnd = g_rand_new_with_seed(7);
    for (gsize u = 0; u < u_len; u++) {
       p_px[u] = (guchar)g_rand_int_range(p_rnd, 0, 256);
    }
@@ -597,6 +597,11 @@ write_big_png(const char *c_dir, const char *c_name, int u_side) {
    g_assert_no_error(p_err);
    g_free(c_path);
    g_object_unref(p_pix);
+}
+
+static void
+write_big_png(const char *c_dir, const char *c_name, int u_side) {
+   write_png(c_dir, c_name, u_side, u_side);
 }
 
 /* The grid fills from the top: a thumbnail is never painted while a cell
@@ -648,6 +653,138 @@ test_grid_fills_from_the_top(void) {
    cleanup_temp_dir(c_dir);
 }
 
+/* --- cell geometry (eo4) -------------------------------------------------- */
+
+/* A standalone grid on a folder of u_count 300x200 PNGs (thumbnails that
+ * fill their cache bucket, unlike the 6x3 fixture), presented in a window
+ * of i_w x i_h and laid out. */
+typedef struct {
+   char      *c_dir;
+   GFile     *p_dir;
+   Navigator *p_nav;
+   Thumbnail *p_thumb;
+   GgazeGrid *p_grid;
+   GtkWindow *p_win;
+} GeomFixture;
+
+static void
+geom_open(GeomFixture *p_fx, guint u_count, const char *c_portrait, int i_w,
+          int i_h) {
+   p_fx->c_dir = g_dir_make_tmp("ggaze-gridgeom-XXXXXX", NULL);
+   g_assert_nonnull(p_fx->c_dir);
+   for (guint u = 0; u < u_count; u++) {
+      char *c_name = g_strdup_printf("image-%02u.png", u);
+      if (g_strcmp0(c_name, c_portrait) == 0) {
+         write_png(p_fx->c_dir, c_name, 200, 300);
+      } else {
+         write_png(p_fx->c_dir, c_name, 300, 200);
+      }
+      g_free(c_name);
+   }
+   p_fx->p_dir   = g_file_new_for_path(p_fx->c_dir);
+   p_fx->p_nav   = navigator_new(p_fx->p_dir, GGAZE_SORT_NAME, FALSE, FALSE);
+   p_fx->p_thumb = thumbnail_new();
+   p_fx->p_grid =
+      GGAZE_GRID(ggaze_grid_new(p_fx->p_nav, p_fx->p_thumb, 128, FALSE));
+   p_fx->p_win = GTK_WINDOW(gtk_window_new());
+   gtk_window_set_child(p_fx->p_win, GTK_WIDGET(p_fx->p_grid));
+   gtk_window_set_default_size(p_fx->p_win, i_w, i_h);
+   gtk_window_present(p_fx->p_win);
+   g_assert_true(wait_for_paintable(grid_picture(p_fx->p_grid, 0), 10000));
+   drain_main(500);
+}
+
+static void
+geom_close(GeomFixture *p_fx) {
+   ggaze_grid_detach(p_fx->p_grid);
+   gtk_window_destroy(p_fx->p_win);
+   thumbnail_delete(p_fx->p_thumb);
+   navigator_delete(p_fx->p_nav);
+   g_object_unref(p_fx->p_dir);
+   drain_main(300);
+   cleanup_temp_dir(p_fx->c_dir);
+}
+
+/* Where the cell (flow-box child) of picture u_index sits in the grid. */
+static graphene_rect_t
+cell_bounds(GgazeGrid *p_grid, guint u_index) {
+   graphene_rect_t r;
+   GtkWidget *p_cell = gtk_widget_get_ancestor(grid_picture(p_grid, u_index),
+                                               GTK_TYPE_FLOW_BOX_CHILD);
+   g_assert_nonnull(p_cell);
+   g_assert_true(gtk_widget_compute_bounds(p_cell, GTK_WIDGET(p_grid), &r));
+   return (r);
+}
+
+/* How many of the first u_count cells share the first cell's row. */
+static guint
+cells_in_first_row(GgazeGrid *p_grid, guint u_count) {
+   float f_top  = cell_bounds(p_grid, 0).origin.y;
+   guint u_cols = 0;
+   for (guint u = 0; u < u_count; u++) {
+      if (cell_bounds(p_grid, u).origin.y == f_top) {
+         u_cols++;
+      }
+   }
+   return (u_cols);
+}
+
+/* The thumbnail size IS the cell size: a smaller size puts more cells in a
+ * row, a larger one fewer, and a wide window is filled. The cell size used
+ * to follow the thumbnail cache bucket the picture came from (128 or 256
+ * px, its natural size), so 64, 96 and 128 looked the same and so did 160
+ * to 256 -- and GtkFlowBox's default of at most 7 children per line capped
+ * every row at 7 cells whatever the window width. */
+static void
+test_grid_cell_size_follows_thumbnail_size(void) {
+   const guint u_count = 40;
+   GeomFixture st_fx;
+   geom_open(&st_fx, u_count, NULL, 1400, 500);
+   guint u_cols_128 = cells_in_first_row(st_fx.p_grid, u_count);
+   g_assert_cmpuint(u_cols_128, >, 7);
+   static const int SIZES[] = {64, 96, 160, 256};
+   guint            u_cols[G_N_ELEMENTS(SIZES)];
+   for (guint u = 0; u < G_N_ELEMENTS(SIZES); u++) {
+      ggaze_grid_set_thumbnail_size(st_fx.p_grid, SIZES[u]);
+      drain_main(800); /* relayout + the re-requested thumbnails land */
+      u_cols[u] = cells_in_first_row(st_fx.p_grid, u_count);
+      /* The picture is laid out in a slot of exactly the chosen height. */
+      graphene_rect_t r;
+      g_assert_true(gtk_widget_compute_bounds(grid_picture(st_fx.p_grid, 0),
+                                              GTK_WIDGET(st_fx.p_grid), &r));
+      g_assert_cmpfloat(r.size.height, ==, (float)SIZES[u]);
+      g_assert_cmpfloat(r.size.width, <, 2.0f * (float)SIZES[u]);
+   }
+   g_assert_cmpuint(u_cols[0], >, u_cols[1]);  /* 64 > 96 */
+   g_assert_cmpuint(u_cols[1], >, u_cols_128); /* 96 > 128 */
+   g_assert_cmpuint(u_cols_128, >, u_cols[2]); /* 128 > 160 */
+   g_assert_cmpuint(u_cols[2], >, u_cols[3]);  /* 160 > 256 */
+   geom_close(&st_fx);
+}
+
+/* One portrait picture must not make the rows taller (the grid is
+ * homogeneous: its cell was as tall as the cache bucket, and every other
+ * cell with it), and a folder with fewer rows than the window is tall must
+ * not have its rows stretched over the whole height. */
+static void
+test_grid_rows_keep_their_height(void) {
+   GeomFixture st_plain;
+   geom_open(&st_plain, 12, NULL, 700, 900);
+   float f_plain = cell_bounds(st_plain.p_grid, 0).size.height;
+   /* 12 cells in a 700 px window are 3 rows at most: far less than the
+    * 900 px viewport, which used to be divided among them. */
+   g_assert_cmpfloat(f_plain, <, 128.0f + 60.0f);
+   geom_close(&st_plain);
+
+   GeomFixture st_mixed;
+   geom_open(&st_mixed, 12, "image-03.png", 700, 900);
+   g_assert_true(wait_for_paintable(grid_picture(st_mixed.p_grid, 3), 10000));
+   drain_main(300);
+   g_assert_cmpfloat(cell_bounds(st_mixed.p_grid, 0).size.height, ==, f_plain);
+   g_assert_cmpfloat(cell_bounds(st_mixed.p_grid, 3).size.height, ==, f_plain);
+   geom_close(&st_mixed);
+}
+
 int
 main(int i_argc, char **c_argv) {
    g_test_init(&i_argc, &c_argv, NULL);
@@ -668,6 +805,10 @@ main(int i_argc, char **c_argv) {
    g_test_add_func("/grid/loads_newly_visible_after_resize",
                    test_grid_loads_newly_visible_after_resize);
    g_test_add_func("/grid/fills_from_the_top", test_grid_fills_from_the_top);
+   g_test_add_func("/grid/cell_size_follows_thumbnail_size",
+                   test_grid_cell_size_follows_thumbnail_size);
+   g_test_add_func("/grid/rows_keep_their_height",
+                   test_grid_rows_keep_their_height);
    g_test_add_func("/grid/browse_sub_folders", test_browse_sub_folders);
    g_test_add_func("/grid/page_and_shift_select",
                    test_grid_page_and_shift_select);

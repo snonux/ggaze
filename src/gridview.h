@@ -50,8 +50,16 @@ typedef gboolean (*GgazeGridSelectFunc)(GgazeGrid *p_grid, GFile *p_file,
 void ggaze_grid_set_select_func(GgazeGrid *p_grid, GgazeGridSelectFunc fn,
                                 gpointer p_user_data);
 
+/* The size of a cell's picture slot in px, exactly: the cells are laid out
+ * by it (as many in a row as fit the width), whatever the size of the
+ * thumbnail texture painted on them. */
 void ggaze_grid_set_thumbnail_size(GgazeGrid *p_grid, int i_size);
 int  ggaze_grid_get_thumbnail_size(GgazeGrid *p_grid);
+/* What the grey placeholder of a trashed / deleted image says in place of
+ * its picture (copied; NULL for nothing), e.g. "Press Ctrl+r\nto refresh".
+ * The owner supplies it because it names a key and the grid knows no
+ * window action or binding. */
+void ggaze_grid_set_removed_hint(GgazeGrid *p_grid, const char *c_text);
 void ggaze_grid_set_hide_trashed(GgazeGrid *p_grid, gboolean b_hide);
 
 /* Bring the cells in line with the navigator's listing in place (call after
