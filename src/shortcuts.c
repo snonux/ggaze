@@ -197,7 +197,7 @@ static const ShortcutEntry SHORTCUTS[] = {
     "Open folder", "Files"},
    {GDK_KEY_r, GDK_CONTROL_MASK, "win.refresh",
     "Refresh the folder (clears the grey boxes of trashed / deleted images)",
-    "Files"},
+    "Files", .c_label = "Refresh folder"},
    {GDK_KEY_BackSpace, 0, "win.parent-folder",
     "Stop slideshow / cancel tool / close panel (keeps edits) / leave "
     "fullscreen / back to grid (keeps marks) / parent folder (grid)",

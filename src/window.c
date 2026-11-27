@@ -550,6 +550,13 @@ _slideshow_stop(GgazeWindow *p_win, const char *c_why) {
    }
 }
 
+/* TRUE iff `u` has a trash or a move to undo in this folder. */
+static gboolean
+_can_undo_file_op(GgazeWindow *p_win) {
+   return ((p_win->p_trash != NULL && trash_can_undo(p_win->p_trash)) ||
+           (p_win->p_mover != NULL && mover_can_undo(p_win->p_mover)));
+}
+
 /* Show the empty-state page when the folder has nothing live to show (no
  * images, all trashed, unreadable), else bring the grid back if the empty
  * page is up. The title keeps "<folder> · 0/N" through _update_header. */
@@ -586,10 +593,16 @@ _update_empty_state(GgazeWindow *p_win) {
       const char *c_error = navigator_get_error(p_win->p_nav);
       c_desc = g_markup_escape_text((c_error != NULL) ? c_error : "", -1);
    } else if (u_total > 0) {
-      c_title = g_strdup_printf("All %u images trashed", u_total);
-
-      c_desc = g_strdup("Press u to restore the last one, "
-                        "o to open something else");
+      /* Every listed image is a placeholder now: trashed, deleted or
+       * moved. The page used to say "All N images trashed -- Press u to
+       * restore the last one" in each case, and after a permanent delete
+       * `u` answered "Nothing to undo". */
+      c_title = g_strdup_printf("No images left in %s", c_folder);
+      c_desc  = g_strdup(_can_undo_file_op(p_win)
+                            ? "Press u to undo the last trash or move, "
+                              "Ctrl+r to refresh, or o to open something else"
+                            : "Press Ctrl+r to refresh, or o to open "
+                              "something else");
    } else {
       c_title = g_strdup_printf("No images in %s", c_folder);
 
@@ -4138,6 +4151,7 @@ _build_main_menu(void) {
    GMenu *p_files = g_menu_new();
    _menu_add(p_files, "win.open", "Open image");
    _menu_add(p_files, "win.open-folder", "Open folder");
+   _menu_add(p_files, "win.refresh", "Refresh folder");
    GMenu *p_edit = g_menu_new();
    _menu_add(p_edit, "win.copy", "Copy");
    _menu_add(p_edit, "win.move", "Move to...");

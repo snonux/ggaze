@@ -227,6 +227,59 @@ test_unreadable_folder_keeps_its_reason(void) {
    cleanup_temp_dir(c_dir);
 }
 
+/* TRUE iff p_model (sections included) has an item for c_action. */
+static gboolean
+menu_has_action(GMenuModel *p_model, const char *c_action) {
+   for (int i = 0; i < g_menu_model_get_n_items(p_model); i++) {
+      char *c_item = NULL;
+      if (g_menu_model_get_item_attribute(p_model, i, G_MENU_ATTRIBUTE_ACTION,
+                                          "s", &c_item)) {
+         gboolean b_hit = (g_strcmp0(c_item, c_action) == 0);
+         g_free(c_item);
+         if (b_hit) {
+            return (TRUE);
+         }
+      }
+      GMenuModel *p_sub =
+         g_menu_model_get_item_link(p_model, i, G_MENU_LINK_SECTION);
+      gboolean b_in = (p_sub != NULL) && menu_has_action(p_sub, c_action);
+      g_clear_object(&p_sub);
+      if (b_in) {
+         return (TRUE);
+      }
+   }
+   return (FALSE);
+}
+
+/* The first GtkMenuButton below p_root, or NULL. */
+static GtkWidget *
+find_menu_button(GtkWidget *p_root) {
+   for (GtkWidget *p_ch = gtk_widget_get_first_child(p_root); p_ch != NULL;
+        p_ch            = gtk_widget_get_next_sibling(p_ch)) {
+      GtkWidget *p_hit =
+         GTK_IS_MENU_BUTTON(p_ch) ? p_ch : find_menu_button(p_ch);
+      if (p_hit != NULL) {
+         return (p_hit);
+      }
+   }
+   return (NULL);
+}
+
+/* lo4: Refresh (Ctrl+r) is what clears the grey placeholders, and it was
+ * reachable by key only: the F10 menu did not list it. */
+static void
+test_menu_offers_refresh(void) {
+   GgazeWindow *p_win = new_window();
+   GtkWidget   *p_btn =
+      find_menu_button(gtk_window_get_titlebar(GTK_WINDOW(p_win)));
+   g_assert_nonnull(p_btn);
+   GMenuModel *p_model = gtk_menu_button_get_menu_model(GTK_MENU_BUTTON(p_btn));
+   g_assert_nonnull(p_model);
+   g_assert_true(menu_has_action(p_model, "win.open")); /* the walk works */
+   g_assert_true(menu_has_action(p_model, "win.refresh"));
+   gtk_window_destroy(GTK_WINDOW(p_win));
+}
+
 static void
 test_open_titles_window(void) {
    const gchar *c_dir = g_getenv("GGAZE_FIXTURES_DIR");
@@ -811,6 +864,7 @@ main(int i_argc, char **c_argv) {
 
    g_test_add_func("/window/stack_has_two_views", test_stack_has_two_views);
    g_test_add_func("/window/open_titles_window", test_open_titles_window);
+   g_test_add_func("/window/menu_offers_refresh", test_menu_offers_refresh);
    g_test_add_func("/window/unreadable_folder_keeps_its_reason",
                    test_unreadable_folder_keeps_its_reason);
    g_test_add_func("/window/info_hides_on_navigation",

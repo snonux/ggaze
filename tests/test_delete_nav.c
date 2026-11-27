@@ -24,6 +24,7 @@
 #include "viewer.h"
 #include "window.h"
 
+#include <adwaita.h>
 #include <gdk/gdk.h>
 #include <gio/gio.h>
 #include <glib.h>
@@ -317,6 +318,66 @@ test_bulk_delete_all_clears_viewer(void) {
    cleanup_temp_dir(c_dir);
 }
 
+/* The page shown once nothing is left, by what was done to the images
+ * (lo4). It used to read "All N images trashed -- Press u to restore the
+ * last one" whatever had happened: after a permanent delete, `u` then
+ * answered "Nothing to undo". */
+static AdwStatusPage *
+empty_page(GgazeWindow *p_win) {
+   GtkStack *p_stack = ggaze_window_get_stack(p_win);
+   g_assert_cmpstr(gtk_stack_get_visible_child_name(p_stack), ==, "empty");
+   return (ADW_STATUS_PAGE(gtk_stack_get_child_by_name(p_stack, "empty")));
+}
+
+static void
+test_empty_page_says_what_can_be_undone(void) {
+   char *c_dir = g_dir_make_tmp("ggaze-delnav-page-XXXXXX", NULL);
+   g_assert_nonnull(c_dir);
+   copy_fixture(c_dir, "plain.jpg");
+   char        *c_p0  = g_build_filename(c_dir, "plain.jpg", NULL);
+   GFile       *p_f0  = g_file_new_for_path(c_p0);
+   GgazeWindow *p_win = new_window();
+   ggaze_window_open(p_win, p_f0);
+   wait_for_load(p_win);
+
+   /* Trashed: `u` brings it back, and the page says so. */
+   gtk_widget_activate_action(GTK_WIDGET(p_win), "win.trash", NULL);
+   ggaze_window_flush_file_ops(p_win);
+   drain_main(300);
+   AdwStatusPage *p_page = empty_page(p_win);
+   g_assert_null(
+      g_strstr_len(adw_status_page_get_title(p_page), -1, "trashed"));
+   g_assert_nonnull(
+      g_strstr_len(adw_status_page_get_title(p_page), -1, "No images left"));
+   g_assert_nonnull(
+      g_strstr_len(adw_status_page_get_description(p_page), -1, "u to undo"));
+   g_assert_nonnull(
+      g_strstr_len(adw_status_page_get_description(p_page), -1, "refresh"));
+   gtk_widget_activate_action(GTK_WIDGET(p_win), "win.undo", NULL);
+   ggaze_window_flush_file_ops(p_win);
+   drain_main(300);
+   g_assert_true(g_file_query_exists(p_f0, NULL));
+
+   /* Deleted for good: nothing to undo, and the page does not offer it. */
+   gtk_widget_activate_action(GTK_WIDGET(p_win), "win.delete", NULL);
+   ggaze_window_flush_file_ops(p_win);
+   drain_main(300);
+   g_assert_false(g_file_query_exists(p_f0, NULL));
+   p_page = empty_page(p_win);
+   g_assert_null(
+      g_strstr_len(adw_status_page_get_title(p_page), -1, "trashed"));
+   g_assert_null(
+      g_strstr_len(adw_status_page_get_description(p_page), -1, "undo"));
+   g_assert_nonnull(
+      g_strstr_len(adw_status_page_get_description(p_page), -1, "refresh"));
+
+   g_object_unref(p_f0);
+   g_free(c_p0);
+   gtk_window_destroy(GTK_WINDOW(p_win));
+   drain_main(300);
+   cleanup_temp_dir(c_dir);
+}
+
 int
 main(int i_argc, char **c_argv) {
    g_test_init(&i_argc, &c_argv, NULL);
@@ -334,5 +395,7 @@ main(int i_argc, char **c_argv) {
                    test_bulk_delete_lands_on_live);
    g_test_add_func("/delete_nav/bulk_delete_all_clears_viewer",
                    test_bulk_delete_all_clears_viewer);
+   g_test_add_func("/delete_nav/empty_page_says_what_can_be_undone",
+                   test_empty_page_says_what_can_be_undone);
    return (g_test_run());
 }
