@@ -110,3 +110,19 @@ leak:gdk_x11_display_open
 leak:gdk_x11_display_init_gl
 leak:gdk_display_prepare_gl
 leak:gdk_display_init_egl
+#
+# GSK's Vulkan renderer (wo4). On GTK builds whose default renderer is
+# Vulkan (4.16+ on a host with a Vulkan driver; not CI's fedora:40 / GTK
+# 4.14, which renders with GL), realizing the first toplevel creates a
+# per-display GskVulkanDevice whose descriptor-set layouts are never
+# destroyed: the device lives until _exit() like the display itself.
+# Measured 2026-11-27 under xvfb-run with Mesa's Intel driver: 272 bytes per
+# layout, allocated by vk_descriptor_set_layout_multizalloc <-
+# anv_CreateDescriptorSetLayout <- gsk_vulkan_device_get_for_display <-
+# gsk_gpu_renderer_realize <- gtk_window_realize, in each of the 13 suites
+# that present a window (24 stacks, every one of them this one) -- which
+# turned the whole leak-check lane red and would have buried a real leak.
+# The pattern names the frame INSIDE GTK's renderer setup, below which no
+# ggaze allocation can be born; gtk_window_realize above it stays
+# unsuppressed for the reason given in "WHY THE PATTERNS ARE SAFE".
+leak:gsk_vulkan_device_get_for_display
