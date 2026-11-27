@@ -64,6 +64,14 @@ pathutil_ensure_dir(GFile *p_dir, GError **p_err) {
 GFile *
 pathutil_unique_child(GFile *p_dir, const char *c_prefix, const char *c_suffix,
                       guint u_start) {
+   return (pathutil_unique_child_where(p_dir, c_prefix, c_suffix, u_start, NULL,
+                                       NULL));
+}
+
+GFile *
+pathutil_unique_child_where(GFile *p_dir, const char *c_prefix,
+                            const char *c_suffix, guint u_start,
+                            PathutilTakenFn fn_taken, gpointer p_data) {
    g_return_val_if_fail(G_IS_FILE(p_dir), NULL);
    g_return_val_if_fail(c_prefix != NULL, NULL);
    g_return_val_if_fail(c_suffix != NULL, NULL);
@@ -74,7 +82,9 @@ pathutil_unique_child(GFile *p_dir, const char *c_prefix, const char *c_suffix,
    GFile *p_out  = NULL;
    for (guint u_n = u_start;; u_n++) {
       p_out = g_file_get_child(p_dir, c_name);
-      if (!g_file_query_exists(p_out, NULL)) {
+      /* Free on disk AND not spoken for by the caller (fn_taken). */
+      if (!g_file_query_exists(p_out, NULL) &&
+          (fn_taken == NULL || !fn_taken(p_out, p_data))) {
          g_free(c_name);
          return (p_out); /* c_name's basename is the unique name */
       }

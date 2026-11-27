@@ -48,10 +48,16 @@ GeglBuffer *enhancer_apply_chain(GeglBuffer *p_in, const GPtrArray *p_presets,
                                  GError **p_err);
 
 /* Export the enhanced buffer to a file. The saver is chosen from p_out's
- * extension: .jpg/.jpeg -> gegl:jpg-save (quality 95), .png -> gegl:png-save,
- * .webp -> gegl:webp-save (if available). Other extensions fail with
- * G_IO_ERROR_NOT_SUPPORTED. Success is verified by a real stat of the output
- * (not pre-existence). Colour (decision #45): the PNG and JPEG savers embed
+ * extension: .jpg/.jpeg -> ggaze's own JPEG encoder (quality 95, with
+ * gegl:jpg-save's settings; that op exits the process on an error),
+ * .png -> gegl:png-save, .webp -> gegl:webp-save (if available). Other
+ * extensions fail with G_IO_ERROR_NOT_SUPPORTED, as does a JPEG with a side
+ * over 65500 pixels. The file is written to a hidden temp file beside
+ * p_out, verified to be whole, and renamed into place (zn4): TRUE means
+ * p_out is the complete new file; FALSE means nothing was written there
+ * (an existing p_out is untouched, no temp file is left) and p_err carries
+ * the cause in the OS's words ("... No space left on device"). It never
+ * exits the process. Colour (decision #45): the PNG and JPEG savers embed
  * the buffer's colour space as its ICC profile -- for a source with an
  * embedded profile, a profile EQUIVALENT to it (the same curves, primaries
  * within babl's tolerance): its own bytes when babl made the space from
@@ -73,7 +79,13 @@ gboolean enhancer_export_chain(GeglBuffer *p_in, const GPtrArray *p_presets,
  * all in a GTask worker, because the full-resolution decode + GEGL chain +
  * encode takes seconds on a 40 MP photo and used to freeze the UI
  * (AGENTS.md: decode runs in GTask threads). p_presets and p_xf (nullable)
- * are snapshotted. Finish returns TRUE on a real write. */
+ * are snapshotted. Finish returns TRUE iff p_out was written (as
+ * enhancer_export). p_out is normally a name reserved with
+ * enhancer_export_reserve_dest(): the worker releases the reservation when
+ * the export ends, however it ends (0o4). p_cancel (nullable) only skips
+ * an export whose worker has not started (G_IO_ERROR_CANCELLED, nothing
+ * written): GEGL cannot be stopped mid-flight, and an export that ran
+ * reports its own outcome, never a late cancel. */
 void     enhancer_export_chain_async(GFile *p_src, const GPtrArray *p_presets,
                                      guint32 u_mask, const Transform *p_xf,
                                      GFile *p_out, GCancellable *p_cancel,

@@ -571,7 +571,10 @@ image's histogram.
     tooltips: crop `c`, straighten `r`, rotate left `[`, rotate right `]`
     (the same actions as the keys).
   - **Save state and actions** — one line saying *No edits yet*, *Unsaved
-    edits · original kept* or *Saved as …* — followed by *· rendering…*
+    edits · original kept* or *Saved as …*, and *Saving
+    IMG_0001-enhanced.jpg…* for as long as an export runs (2o4; an export
+    is finished even if the window is closed over it, docs/gegl.md) —
+    followed by *· rendering…*
     while a preview render has been pending for more than 300 ms (8l2;
     a *Rendering…* pill with a spinner also shows over the top of the
     view, with or without the panel, and both go when the render lands,

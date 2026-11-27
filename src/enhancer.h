@@ -156,8 +156,23 @@ guint32 enhancer_state_remap(const GPtrArray *p_old, const GPtrArray *p_new,
  * "<stem>-enhanced<ext>", then "<stem>-enhanced-<n><ext>", where <ext> is
  * p_src's extension when the saver supports it (.jpg/.jpeg/.png/.webp) and
  * ".jpg" otherwise (docs/gegl.md "defaults to the original format"). Never
- * names an existing file. Caller unrefs. */
+ * names an existing file, nor one an export in flight has reserved (below):
+ * it is the name the next save would get. Caller unrefs. */
 GFile *enhancer_export_dest_for(GFile *p_src);
+
+/* enhancer_export_dest_for() that also RESERVES the name it returns (0o4):
+ * no later probe or reservation in this process answers it until
+ * enhancer_export_release_dest(). An export's file appears in the folder
+ * only when it is complete, so without this a second save started
+ * meanwhile was given the same name and one export overwrote the other.
+ * Nothing is created on disk. Hand the result to
+ * enhancer_export_chain_async(), which releases it when the export ends;
+ * a caller that does not must release it itself. Thread-safe. */
+GFile *enhancer_export_reserve_dest(GFile *p_src);
+
+/* Give a reserved destination back (a no-op for a name that is not
+ * reserved). Thread-safe. */
+void enhancer_export_release_dest(GFile *p_out);
 
 /* TRUE iff the saver can write files with this extension (".jpg", ...). */
 gboolean enhancer_ext_supported(const char *c_ext);

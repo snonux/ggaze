@@ -230,6 +230,48 @@ decodes the whole file through GEGL for its source — once per image.
   (no prompt). Slideshow auto-advance discards a dirty preview silently
   instead of blocking on an unanswerable prompt.
 - Export format: defaults to the original extension (JPEG quality 95).
+- **A save while an export is still running gets its own file (0o4).** The
+  export's file appears only when it is complete, so its name is *reserved*
+  from the key press to the export's end (`enhancer_export_reserve_dest`,
+  a per-process table: nothing is created on disk): `s`, another edit, `s`
+  again writes `-enhanced` and `-enhanced-1`, one per edit, and the panel's
+  *as <name>* moves on at once. The running export is not cancelled — a
+  cancel never stopped it, it only got a written file reported as failed.
+  With two exports in flight the save asked for last decides what "saved"
+  means, whichever lands last.
+- **A running export is shown, and is finished (2o4).** For as long as an
+  export runs — seconds on a camera file — the panel's state line reads
+  *"Saving IMG_0001-enhanced.jpg…"* (in place of *Unsaved edits* / *No
+  edits yet*, whatever the edit has become meanwhile). An export is never
+  cancelled, and it **holds the application** (`g_application_hold`) until
+  it has landed: quitting over it — the prompt's Discard, or `q` after the
+  preset was toggled off — closes the window at once, and the process ends
+  when the file is written (it used to end with `main()`, exit status 0,
+  and no file). A SIGTERM or a session logout still kills it; the temp
+  file of zn4 is then what is left, never a partial `-enhanced` file.
+- **An export belongs to the image it was made from (1o4).** One that
+  lands after the user moved on is reported (*Saved IMG_0001-enhanced.jpg*)
+  but is not the saved state of the image now on screen: the same preset
+  turned on there is an unsaved edit and leaving it prompts. Back on the
+  image the export was made from, it does count.
+- **A failed export leaves nothing behind (zn4).** Every format is written
+  to a hidden temp file beside the destination (`.ggaze-save-XXXXXXXX.part`,
+  which the navigator does not list), checked to be whole, and renamed into
+  place; on any failure the temp file is removed, the status line reads
+  *Enhance-save failed:* with the OS's own reason (*No space left on
+  device*), and the preview stays unsaved. PNG and WebP go through
+  `gegl:png-save` / `gegl:webp-save`, which only log a failed write and used
+  to leave a truncated file that was then reported as *Saved*: the temp file
+  is verified (`intact_png`'s full walk; a WebP's RIFF size against the
+  file's length). JPEG is **not** written by `gegl:jpg-save`: that op runs
+  libjpeg with the default error manager, which calls `exit()` — a failed
+  write or a side over 65500 pixels ended ggaze from the export worker.
+  ggaze encodes the JPEG itself with the same settings (quality 95,
+  progressive, optimised tables, no chroma subsampling; byte-identical
+  output for the same buffer, measured on gegl 0.4.72): libjpeg under a
+  `longjmp` handler, or gdk-pixbuf's encoder in a build without the `jpeg`
+  feature. A side over 65500 pixels is refused with an error before
+  encoding.
 - Presets are configurable: `enhance-presets` GSettings `a(ss)` — ordered
   `(name, gegl-graph)` pairs, added / edited / moved / removed in
   Preferences (`,`). Each one is a **row of the edit panel** after the
@@ -607,7 +649,9 @@ needs only the PNG/JPEG loaders and savers:
    without a space — sRGB — so babl performs the image-space → sRGB
    conversion; that is what makes a wide-gamut preview look right on an sRGB
    display. For an sRGB buffer it is the plain copy it always was.
-4. **Export.** `gegl:png-save` and `gegl:jpg-save` embed the buffer space's
+4. **Export.** `gegl:png-save` and ggaze's JPEG encoder (which replaced
+   `gegl:jpg-save` and writes the file it wrote, see "Export format" above)
+   embed the buffer space's
    ICC profile — the bytes babl keeps for that space. That is the source's
    profile when babl made the space from it, but **not necessarily byte for
    byte**: babl answers a profile *equivalent* to one it already has (the

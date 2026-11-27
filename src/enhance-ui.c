@@ -450,10 +450,15 @@ enhance_ui_build_panel(const GPtrArray *p_presets, guint32 u_mask,
 void
 enhance_ui_set_save_state(GtkWidget *p_state, GtkWidget *p_save_btn,
                           gboolean b_active, gboolean b_saved,
-                          const char *c_saved, gboolean b_rendering) {
+                          const char *c_saved, const char *c_saving,
+                          gboolean b_rendering) {
    g_return_if_fail(GTK_IS_LABEL(p_state));
    char *c_text = NULL;
-   if (!b_active) {
+   if (c_saving != NULL) {
+      /* First: for as long as it runs the export is the news, whatever
+       * the edit has become meanwhile (2o4). */
+      c_text = g_strdup_printf("Saving %s…", c_saving);
+   } else if (!b_active) {
       c_text = g_strdup("No edits yet");
    } else if (b_saved) {
       c_text = c_saved != NULL ? g_strdup_printf("Saved as %s", c_saved)
