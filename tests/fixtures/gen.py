@@ -4,6 +4,11 @@
 Produces, under the directory passed as argv[1] (or beside this script):
   plain.jpg   6x3 JPEG, EXIF Orientation = 1   -> loader yields 6x3
   rot6.jpg    8x4 JPEG, EXIF Orientation = 6   -> loader yields 4x8
+  rot6-corner.jpg 64x32 JPEG, black with its top-left 32x16 quadrant white,
+              EXIF Orientation = 6 (big-endian EXIF, so a test can patch
+              the value): upright 32x64 with the white quadrant top-right;
+              the libjpeg backend's 1/8-scale partial of it is 8x4 stored,
+              4x8 upright (vn4)
   small.png   5x2 PNG (no orientation)          -> loader yields 5x2
   rgba.png    5x2 RGBA PNG                       -> has-alpha branch
   anim.gif    8x6 GIF, 4 solid frames, 100 ms each, loops forever (yb2)
@@ -412,6 +417,24 @@ def write_icc_fixtures_2(out, swapped, srgb):
                   pixels=noise, sample="1x1", extra=("-progressive",))
 
 
+def write_rot6_corner(out):
+    """rot6-corner.jpg (task vn4): big enough that the libjpeg backend's
+    1/8-scale partial is a picture (8x4 stored), with one marked quadrant so
+    a test can tell every EXIF orientation apart by where the marker ends
+    up, not just by the size."""
+    path = os.path.join(out, "rot6-corner.jpg")
+    pixels = b"".join((b"\xff" if x < 32 and y < 16 else b"\x00") * 3
+                      for y in range(32) for x in range(64))
+    pnm = path + ".pnm"
+    with open(pnm, "wb") as f:
+        f.write(b"P6\n64 32\n255\n" + pixels)
+    subprocess.run(["cjpeg", "-quality", "90", "-outfile", path, pnm],
+                   check=True)
+    os.remove(pnm)
+    subprocess.run(["exiftool", "-q", "-overwrite_original",
+                    "-Orientation#=6", path], check=True)
+
+
 def main():
     out = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(
         os.path.abspath(__file__))
@@ -431,6 +454,9 @@ def main():
                     os.path.join(out, "_rot6.ppm")], check=True)
     subprocess.run(["exiftool", "-overwrite_original", "-Orientation#=6",
                     os.path.join(out, "rot6.jpg")], check=True)
+
+    # rot6-corner.jpg: 64x32, one marked quadrant, orientation 6
+    write_rot6_corner(out)
 
     # small.png: 5x2 RGB
     write_png(os.path.join(out, "small.png"), 5, 2, alpha=False)
