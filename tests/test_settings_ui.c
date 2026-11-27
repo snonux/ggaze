@@ -591,7 +591,7 @@ test_prefs_preset_graph_is_checked(void) {
    Settings             *p_cfg = settings_new();
    GgazeWindow          *p_win = new_window();
    AdwPreferencesDialog *p_dlg = dialog_with_presets(p_cfg, 1, p_win);
-   GtkWidget *p_group = find_group(GTK_WIDGET(p_dlg), "Enhance presets");
+   GtkWidget *p_group          = find_group(GTK_WIDGET(p_dlg), "Edit presets");
    g_assert_nonnull(p_group);
    GtkWidget *p_add = find_tip_button(p_group, "Add entry");
    g_assert_nonnull(p_add);

@@ -437,6 +437,34 @@ count_help_rows(GtkWidget *p_root) {
    return (u_n);
 }
 
+#if !GGAZE_HAVE_GEGL
+/* The help rows of the three edit groups, which a build without GEGL
+ * leaves out: Edit panel 18 (a, 1-8, s, Space; c, r, [, ], x; undo, redo;
+ * the seven card rows) + Crop tool 6 + Straighten tool 5. */
+#define HELP_ROWS_EDIT 29
+#endif
+
+/* TRUE iff the help under p_root has a group titled c_title. */
+static gboolean
+help_has_group(GtkWidget *p_root, const char *c_title) {
+   for (GtkWidget *p_ch = gtk_widget_get_first_child(p_root); p_ch != NULL;
+        p_ch            = gtk_widget_get_next_sibling(p_ch)) {
+      if (GTK_IS_SHORTCUTS_GROUP(p_ch)) {
+         char *c_have = NULL;
+         g_object_get(p_ch, "title", &c_have, NULL);
+         gboolean b_is = (g_strcmp0(c_have, c_title) == 0);
+         g_free(c_have);
+         if (b_is) {
+            return (TRUE);
+         }
+      }
+      if (help_has_group(p_ch, c_title)) {
+         return (TRUE);
+      }
+   }
+   return (FALSE);
+}
+
 static void
 test_help_window_from_table(void) {
    GtkShortcutsWindow *p_w = shortcuts_build_help(NULL);
@@ -457,7 +485,18 @@ test_help_window_from_table(void) {
     * Up / Page Down (rows of their own since they page the grid) and
     * Shift+Up / Shift+Down (extend the marks) = 68, + Ctrl+r (refresh)
     * = 69. */
+   g_assert_true(help_has_group(GTK_WIDGET(p_w), "Navigation"));
+   g_assert_true(help_has_group(GTK_WIDGET(p_w), "General"));
+#if GGAZE_HAVE_GEGL
    g_assert_cmpint(count_help_rows(GTK_WIDGET(p_w)), ==, 69);
+   g_assert_true(help_has_group(GTK_WIDGET(p_w), "Edit panel"));
+#else
+   /* uo4: a build without GEGL does not document the edit panel and the
+    * two tools it cannot offer -- three groups, HELP_ROWS_EDIT rows. */
+   g_assert_cmpint(count_help_rows(GTK_WIDGET(p_w)), ==, 69 - HELP_ROWS_EDIT);
+   g_assert_false(help_has_group(GTK_WIDGET(p_w), "Edit panel"));
+   g_assert_false(help_has_group(GTK_WIDGET(p_w), "Crop tool (c)"));
+#endif
    gtk_window_destroy(GTK_WINDOW(p_w));
    drain_main(200);
 }

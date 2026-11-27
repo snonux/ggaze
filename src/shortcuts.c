@@ -21,6 +21,8 @@
 #include <gtk/gtk.h>
 #include <string.h>
 
+#include "ggaze-config.h"
+
 typedef struct {
    guint           u_keyval;
    GdkModifierType e_mods;
@@ -926,6 +928,22 @@ _help_row_free(HelpRow *p_row) {
    }
 }
 
+/* FALSE for the help groups of a feature this build does not have: the
+ * edit panel and its two tools need GEGL. Their keys stay bound in every
+ * build (pressing one says why nothing happens), but three help groups of
+ * keys that cannot work only buried the ones that do. */
+static gboolean
+_group_in_this_build(const char *c_group) {
+#if GGAZE_HAVE_GEGL
+   (void)c_group;
+   return (TRUE);
+#else
+   return (g_strcmp0(c_group, "Edit panel") != 0 &&
+           g_strcmp0(c_group, _CROP_GROUP) != 0 &&
+           g_strcmp0(c_group, _STR_GROUP) != 0);
+#endif
+}
+
 /* Return the ordered list of distinct help groups by first appearance in
  * SHORTCUTS[] (the table is grouped, so this is the display order). */
 static GPtrArray *
@@ -933,7 +951,7 @@ _help_groups(void) {
    GPtrArray *p_groups = g_ptr_array_new_with_free_func(g_free);
    for (gsize u_i = 0; u_i < G_N_ELEMENTS(SHORTCUTS); u_i++) {
       const char *c_g = SHORTCUTS[u_i].c_group;
-      if (c_g == NULL) {
+      if (c_g == NULL || !_group_in_this_build(c_g)) {
          continue;
       }
       gboolean b_found = FALSE;

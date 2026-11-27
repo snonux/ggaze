@@ -266,7 +266,7 @@ decodes the whole file through GEGL for its source — once per image.
   to a hidden temp file beside the destination (`.ggaze-save-XXXXXXXX.part`,
   which the navigator does not list), checked to be whole, and renamed into
   place; on any failure the temp file is removed, the status line reads
-  *Enhance-save failed:* with the OS's own reason (*No space left on
+  *Saving the copy failed:* with the OS's own reason (*No space left on
   device*), and the preview stays unsaved. PNG and WebP go through
   `gegl:png-save` / `gegl:webp-save`, which only log a failed write and used
   to leave a truncated file that was then reported as *Saved*: the temp file

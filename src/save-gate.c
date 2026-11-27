@@ -114,6 +114,11 @@ struct SaveGate {
                                    * finding i). NULL when nothing is parked */
 };
 
+/* What the user is told when Cancel also drops a second request that was
+ * waiting behind the prompt (_drop_pending). */
+#define _DROPPED_MSG                                                           \
+   "Cancelled \u2014 the action waiting behind the prompt was dropped too"
+
 /* Release the parked request p_req without ever running it, and say so. Takes
  * ownership of p_req (both the _Request box and, via _request_finish, the data
  * it carries).
@@ -132,7 +137,9 @@ _drop_pending(SaveGate *p_gate, _Request *p_req, gboolean b_window_gone) {
       g_message("ggaze: queued request dropped — the window is closing");
       return;
    }
-   p_gate->p_ops->show_status(p_gate->p_host, "Queued request dropped");
+   /* In the user's terms: "Queued request dropped" named the gate's
+    * bookkeeping, not what had happened to their second key press. */
+   p_gate->p_ops->show_status(p_gate->p_host, _DROPPED_MSG);
 }
 
 /* Hand the parked request (if any) back to the gate now that the prompt is
@@ -370,7 +377,7 @@ _is_quit_request(const SaveGate *p_gate, const _Request *p_req) {
 static void
 _save_prompt_show(SaveGate *p_gate, const _Request *p_req) {
    GtkAlertDialog *p_dlg =
-      gtk_alert_dialog_new("Save the enhanced copy before leaving this image?");
+      gtk_alert_dialog_new("Save the edited copy before leaving this image?");
    static const char *const c_btns[] = {"Cancel", "Discard", "Save", NULL};
    gtk_alert_dialog_set_buttons(p_dlg, c_btns);
    gtk_alert_dialog_set_default_button(p_dlg, 2);
@@ -427,7 +434,7 @@ _save_prompt_show(SaveGate *p_gate, const _Request *p_req) {
  * covering the very overlay it paints on and the host's show_status auto-hides
  * it after a couple of seconds anyway (round 4, finding s). It is what happens
  * AFTER the answer: the request either runs (with whatever visible effect it
- * has of its own) or is dropped with an explicit "Queued request dropped". The
+ * has of its own) or is dropped with an explicit _DROPPED_MSG. The
  * line here is kept because a dialog the user has dragged aside does reveal
  * it, and it costs nothing -- but the guarantee lives on the far side of the
  * prompt.
@@ -445,7 +452,7 @@ _save_prompt_queue(SaveGate *p_gate, const _Request *p_req) {
    *p_gate->p_pending = *p_req;
    /* No status line here: the modal dialog covers the overlay, so it was
     * never readable. What the user sees is the far side of the prompt --
-    * the request runs, or "Queued request dropped" (see _drop_pending). */
+    * the request runs, or _DROPPED_MSG is shown (see _drop_pending). */
 }
 
 /* If an enhance preview is active (unsaved), ask Save / Discard / Cancel

@@ -1416,13 +1416,13 @@ test_save_exports_collision_safe_copy(void) {
    ggtest_cleanup_temp_dir(c_dir);
 }
 
-/* Counts the "Enhance-save failed" warnings the controller logs for a
+/* Counts the "Saving the copy failed" warnings the controller logs for a
  * failed export (a status line can be overwritten before a test reads it;
  * the log cannot), and passes every warning on. */
 static void
 count_failed_saves(const gchar *c_domain, GLogLevelFlags e_level,
                    const gchar *c_msg, gpointer p_data) {
-   if (strstr(c_msg, "Enhance-save failed") != NULL) {
+   if (strstr(c_msg, "Saving the copy failed") != NULL) {
       (*(guint *)p_data)++;
    }
    g_log_default_handler(c_domain, e_level, c_msg, NULL);
@@ -1447,7 +1447,7 @@ wait_for_ref_settled(DirtyFixture *p_fx) {
  * name, and "cancelling" the first export did not stop it: both workers
  * wrote plain-enhanced.jpg, the slower one last -- the OLDER edit over the
  * newer export, with the panel saying "Saved" -- and the first was then
- * reported as "Enhance-save failed: Operation was cancelled". Now each
+ * reported as "Saving the copy failed: Operation was cancelled". Now each
  * save reserves its name: two edits, two files, no failure, and the state
  * on screen (the later save's) is the saved one whichever export landed
  * last. */
@@ -2038,7 +2038,7 @@ test_failed_save_keeps_preview_and_aborts(void) {
    g_assert_cmpint(g_chmod(fx.c_dir, 0500), ==, 0); /* r-x: no new files */
    activate_other_cell(&fx);
    answer_prompt(&fx, "Save");
-   wait_for_status_prefix(fx.p_win, "Enhance-save failed"); /* worker done */
+   wait_for_status_prefix(fx.p_win, "Saving the copy failed"); /* worker done */
    g_assert_cmpint(g_chmod(fx.c_dir, 0700), ==, 0); /* restore for cleanup */
 
    /* Nothing was written ... */
@@ -2418,7 +2418,8 @@ test_queued_request_is_dropped_on_cancel(void) {
                     0); /* dropped, not re-prompted */
    g_assert_cmpstr(
       gtk_label_get_text(GTK_LABEL(ggaze_window_get_info_label(fx.p_win))), ==,
-      "Queued request dropped"); /* and the user is told */
+      "Cancelled \u2014 the action waiting behind the prompt was dropped "
+      "too"); /* and the user is told */
    assert_ref_settled(&fx);
 
    g_object_unref(p_target);
@@ -2474,7 +2475,7 @@ test_close_request_failed_save_keeps_window(void) {
    g_signal_emit_by_name(fx.p_win, "close-request", &b_stop);
    g_assert_true(b_stop);
    answer_prompt(&fx, "Save");
-   wait_for_status_prefix(fx.p_win, "Enhance-save failed"); /* worker done */
+   wait_for_status_prefix(fx.p_win, "Saving the copy failed"); /* worker done */
    g_assert_cmpint(g_chmod(fx.c_dir, 0700), ==, 0); /* restore for cleanup */
 
    g_assert_true(ggtest_is_open_toplevel(GTK_WINDOW(fx.p_win)));

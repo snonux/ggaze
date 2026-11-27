@@ -2337,19 +2337,24 @@ _space_released_cb(GtkEventControllerKey *p_c, guint u_keyval, guint u_kc,
    }
    return (GDK_EVENT_PROPAGATE);
 }
-#else  /* !GGAZE_HAVE_GEGL */
+#else /* !GGAZE_HAVE_GEGL */
+/* What every edit key answers in a build without GEGL. In the user's
+ * terms: "GEGL not built in" named a library, not what is missing. */
+#define _NO_GEGL_MSG                                                           \
+   "Editing is not available in this build (compiled without GEGL)"
+
 static void
 _action_enhance(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    (void)p_a;
    (void)p_v;
-   _show_status(GGAZE_WINDOW(p_data), "GEGL not built in");
+   _show_status(GGAZE_WINDOW(p_data), _NO_GEGL_MSG);
 }
 /* x reverts GEGL edits, and there are none to revert: say so, like `a`. */
 static void
 _action_edit_revert(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    (void)p_a;
    (void)p_v;
-   _show_status(GGAZE_WINDOW(p_data), "GEGL not built in");
+   _show_status(GGAZE_WINDOW(p_data), _NO_GEGL_MSG);
 }
 /* The edit undo / redo (the menu's; no key reaches them without the panel,
  * so u / Ctrl+z stay the file undo here): nothing to step through. */
@@ -2357,38 +2362,38 @@ static void
 _action_edit_undo(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    (void)p_a;
    (void)p_v;
-   _show_status(GGAZE_WINDOW(p_data), "GEGL not built in");
+   _show_status(GGAZE_WINDOW(p_data), _NO_GEGL_MSG);
 }
 static void
 _action_edit_redo(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    (void)p_a;
    (void)p_v;
-   _show_status(GGAZE_WINDOW(p_data), "GEGL not built in");
+   _show_status(GGAZE_WINDOW(p_data), _NO_GEGL_MSG);
 }
 /* The c / r / [ / ] tools are GEGL ops too: say so, like `a`. */
 static void
 _action_crop(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    (void)p_a;
    (void)p_v;
-   _show_status(GGAZE_WINDOW(p_data), "GEGL not built in");
+   _show_status(GGAZE_WINDOW(p_data), _NO_GEGL_MSG);
 }
 static void
 _action_straighten(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    (void)p_a;
    (void)p_v;
-   _show_status(GGAZE_WINDOW(p_data), "GEGL not built in");
+   _show_status(GGAZE_WINDOW(p_data), _NO_GEGL_MSG);
 }
 static void
 _action_rotate_cw(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    (void)p_a;
    (void)p_v;
-   _show_status(GGAZE_WINDOW(p_data), "GEGL not built in");
+   _show_status(GGAZE_WINDOW(p_data), _NO_GEGL_MSG);
 }
 static void
 _action_rotate_ccw(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    (void)p_a;
    (void)p_v;
-   _show_status(GGAZE_WINDOW(p_data), "GEGL not built in");
+   _show_status(GGAZE_WINDOW(p_data), _NO_GEGL_MSG);
 }
 
 GgazeTool
@@ -2489,12 +2494,12 @@ static void
 _action_enhance_save(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    (void)p_a;
    (void)p_v;
-   _show_status(GGAZE_WINDOW(p_data), "GEGL not built in");
+   _show_status(GGAZE_WINDOW(p_data), _NO_GEGL_MSG);
 }
 static void
 _action_enhance_n(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    /* Silent no-op: no key reaches it (1-8 are the open panel's keys, and
-    * there is no panel without GEGL -- `a` reports "GEGL not built in"),
+    * there is no panel without GEGL -- `a` reports _NO_GEGL_MSG),
     * but the actions exist in every build so the table's rows resolve. */
    (void)p_a;
    (void)p_v;
@@ -4608,6 +4613,7 @@ static const MenuEntry _MENU_EDIT[] = {
    {"win.move", "Move to..."},
    {"win.open-external", "Open in..."},
    {"win.run-script", "Run script..."},
+#if GGAZE_HAVE_GEGL /* a build without it offers no edit entries at all */
    {"win.enhance", "Edit panel"},
    {"win.crop", "Crop"},
    {"win.straighten", "Straighten"},
@@ -4617,6 +4623,7 @@ static const MenuEntry _MENU_EDIT[] = {
    {"win.edit-revert", "Revert all edits"},
    {"win.edit-undo", "Undo edit"},
    {"win.edit-redo", "Redo edit"},
+#endif
    {NULL, NULL},
 };
 static const MenuEntry _MENU_TRASH[] = {

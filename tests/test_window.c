@@ -291,6 +291,18 @@ test_menu_offers_refresh(void) {
       g_assert_true(g_action_group_has_action(G_ACTION_GROUP(p_win),
                                               ALSO[u] + strlen("win.")));
    }
+   /* uo4: the edit entries are offered where editing exists. A build
+    * without GEGL listed all nine, and each answered only that it could
+    * not do it. */
+   static const char *const EDIT[] = {
+      "win.enhance",     "win.crop",      "win.straighten",
+      "win.rotate-ccw",  "win.rotate-cw", "win.enhance-save",
+      "win.edit-revert", "win.edit-undo", "win.edit-redo",
+   };
+   for (gsize u = 0; u < G_N_ELEMENTS(EDIT); u++) {
+      g_assert_cmpint(menu_has_action(p_model, EDIT[u]), ==,
+                      GGAZE_HAVE_GEGL ? TRUE : FALSE);
+   }
    gtk_window_destroy(GTK_WINDOW(p_win));
 }
 
@@ -811,9 +823,9 @@ test_toggle_view_follows_card(void) {
  * minimal-lane CI run, not just asserted by inspection. */
 #if !GGAZE_HAVE_GEGL
 /* 6i2, minimal build: every edit key -- a, c, r, [, ], s and the new x --
- * says "GEGL not built in" on its own (the label is cleared before each,
- * so no earlier message can stand in for a silent one); no digit and no
- * mode key is ever claimed, and there is no hint bar. */
+ * says "Editing is not available in this build" on its own (the label is
+ * cleared before each, so no earlier message can stand in for a silent one); no
+ * digit and no mode key is ever claimed, and there is no hint bar. */
 static void
 assert_edit_keys_say_no_gegl(GgazeWindow *p_win, GtkWidget *p_lbl) {
    static const char *EDIT_ACTIONS[] = {
@@ -823,7 +835,7 @@ assert_edit_keys_say_no_gegl(GgazeWindow *p_win, GtkWidget *p_lbl) {
       gtk_label_set_text(GTK_LABEL(p_lbl), "");
       fire(p_win, EDIT_ACTIONS[u]);
       g_assert_nonnull(g_strstr_len(gtk_label_get_text(GTK_LABEL(p_lbl)), -1,
-                                    "GEGL not built in"));
+                                    "Editing is not available in this build"));
    }
    g_assert_false(ggaze_window_edit_key(p_win, GDK_KEY_1, 0));
    g_assert_cmpint(ggaze_window_get_key_mode(p_win), ==, GGAZE_KEY_MODE_NONE);
@@ -861,7 +873,7 @@ test_enhance_a_is_safe_with_and_without_gegl(void) {
    GtkWidget *p_lbl = ggaze_window_get_info_label(p_win);
    g_assert_true(gtk_widget_get_visible(p_lbl));
    g_assert_nonnull(g_strstr_len(gtk_label_get_text(GTK_LABEL(p_lbl)), -1,
-                                 "GEGL not built in"));
+                                 "Editing is not available in this build"));
    g_assert_false(ggaze_window_enhance_is_dirty(p_win));
 #endif
    /* Hold-Space and win.enhance-save must also be safe no-ops either way. */
@@ -891,7 +903,7 @@ test_enhance_a_is_safe_with_and_without_gegl(void) {
     * and no tool can ever be active. */
    g_assert_cmpint(ggaze_window_get_tool(p_win), ==, GGAZE_TOOL_NONE);
    g_assert_nonnull(g_strstr_len(gtk_label_get_text(GTK_LABEL(p_lbl)), -1,
-                                 "GEGL not built in"));
+                                 "Editing is not available in this build"));
    fire(p_win, "win.straighten");
    g_assert_cmpint(ggaze_window_get_tool(p_win), ==, GGAZE_TOOL_NONE);
    g_assert_false(ggaze_window_tool_key(p_win, GDK_KEY_Return, 0));

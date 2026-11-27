@@ -335,7 +335,7 @@ key 's' → decode the file, the chain at full resolution, save [GTask thread]
 navigate with dirty preview → prompt: Save (export) / Discard / Cancel
         (all nav paths incl. grid/thumbnail selection, plus quit via 'q' or
          the WM close button; slideshow auto-advance discards silently)
-GEGL disabled? → 'a' shows "GEGL not built in" toast
+GEGL disabled? → 'a' shows "Editing is not available in this build" toast
 ```
 
 ## Data flow (copy to clipboard)

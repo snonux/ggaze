@@ -140,7 +140,9 @@ loader's `#if GGAZE_HAVE_ANY_BACKEND` blocks are compiled and tested only
 there, so a lane that left `jpeg=auto` would never build them) and must stay
 green; the **gegl** lane forces `gegl=enabled`. Never break the minimal build
 when adding an optional backend — gate code with `GGAZE_HAVE_*` from
-`ggaze-config.h` and toast "GEGL not built in" gracefully.
+`ggaze-config.h` and toast "Editing is not available in this build
+(compiled without GEGL)" gracefully; the menu and the `?` help leave the
+edit entries out there.
 
 ## Architecture invariants (do not violate)
 

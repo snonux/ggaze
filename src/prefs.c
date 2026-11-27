@@ -292,7 +292,7 @@ _list_full(const ListSpec *p_spec, guint u_len) {
 /* Why an Add is refused at the cap. Caller frees. */
 static char *
 _full_text(const ListSpec *p_spec) {
-   return (g_strdup_printf("At most %u %s -- remove one to add another.",
+   return (g_strdup_printf("At most %u %s \u2014 remove one to add another.",
                            p_spec->u_max, p_spec->c_what));
 }
 
@@ -304,7 +304,7 @@ _row_subtitle(const ListSpec *p_spec, guint u, const char *c_value) {
       return (g_markup_escape_text(c_value, -1));
    }
    char *c_esc = g_markup_escape_text(c_value, -1);
-   char *c_out = g_strdup_printf("Ignored: over the limit of %u %s -- %s",
+   char *c_out = g_strdup_printf("Ignored: over the limit of %u %s \u2014 %s",
                                  p_spec->u_max, p_spec->c_what, c_esc);
    g_free(c_esc);
    return (c_out);
@@ -607,7 +607,7 @@ _build_general_page(GSettings *p_gs) {
       p_grp, _make_switch_row("Hide RAW sidecars", "hide-raw-sidecars", p_gs));
 #if GGAZE_HAVE_GEGL
    adw_preferences_group_add(
-      p_grp, _make_switch_row("Enhance preview thumbnails (GEGL)",
+      p_grp, _make_switch_row("Preset thumbnails in the edit panel",
                               "enhance-preview-thumbnails", p_gs));
 #endif
    adw_preferences_page_add(p_page, p_grp);
@@ -615,12 +615,12 @@ _build_general_page(GSettings *p_gs) {
 }
 
 #if GGAZE_HAVE_GEGL
-/* The enhance presets' list: each one a row of the edit panel after the
+/* The edit presets' list: each one a row of the edit panel after the
  * built-ins, at most GGAZE_ENHANCE_MAX_USER_PRESETS of them (ai2). */
 static ListSpec
 _preset_list_spec(Settings *p_s) {
    return ((ListSpec){.p_s           = p_s,
-                      .c_title       = "Enhance presets",
+                      .c_title       = "Edit presets",
                       .c_description = "Your own presets: rows of the "
                                        "edit panel (a) after the eight "
                                        "built-ins, in this order (j/k "
@@ -658,7 +658,7 @@ _init_lists(PrefsLists *p_l, Settings *p_s) {
                  .set            = settings_set_destinations};
    p_l->t_specs[p_l->u_n++] =
       (ListSpec){.p_s           = p_s,
-                 .c_title       = "External editors",
+                 .c_title       = "External programs",
                  .c_description = "Programs the e key offers; "
                                   "%f is the image path",
                  .c_placeholder = "Command (e.g. gimp %f)",

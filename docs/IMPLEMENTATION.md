@@ -651,7 +651,7 @@ color management on the enhance/export path is done (xb2, decision #45; see
   preview converted to sRGB; hold-`Space` shows the managed original;
   PNG/JPEG exports keep the source profile, WebP exports come out sRGB. The
   `i` card names the colour space in every build (`icc.{c,h}`).
-- "GEGL not built in" status message (via the info-overlay label; this
+- "Editing is not available in this build (compiled without GEGL)" status message (via the info-overlay label; this
   project has no toast infra) for `a`/`s` when the build has no GEGL; safe no-op for the numeric preset hotkeys.
 
 **Tests**
@@ -791,7 +791,7 @@ color management on the enhance/export path is done (xb2, decision #45; see
 
 **Acceptance:** `a` popover (layered, async apply); `s` copy
 (collision-safe); hold-`Space`; dirty prompt across navigate/trash/delete/
-move/open/quit; minimal build reports "GEGL not built in" cleanly. `c`/`R`/
+move/open/quit; minimal build reports "Editing is not available in this build" cleanly. `c`/`R`/
 `[`/`]` landed with wb2 and ICC with xb2.
 
 ---

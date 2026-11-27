@@ -885,7 +885,7 @@ _save_report(EnhanceCtrl *p_ctrl, GFile *p_out, gboolean b_ok,
    if (b_ok) {
       c_msg = g_strdup_printf("Saved %s", c_saved);
    } else {
-      c_msg = g_strdup_printf("Enhance-save failed: %s",
+      c_msg = g_strdup_printf("Saving the copy failed: %s",
                               p_err != NULL ? p_err->message : "?");
       g_warning("ggaze: %s", c_msg);
    }
@@ -1139,7 +1139,7 @@ enhance_ctrl_save_async(EnhanceCtrl *p_ctrl, EnhanceSaveDoneFn fn_done,
                         gpointer p_done_data) {
    g_return_if_fail(p_ctrl != NULL);
    if (!enhance_ctrl_can_save(p_ctrl)) {
-      _show_status(p_ctrl, "Nothing to save (no preset or transform active)");
+      _show_status(p_ctrl, "Nothing to save \u2014 no edits yet");
       if (fn_done != NULL) {
          fn_done(FALSE, p_done_data);
       }
@@ -1147,7 +1147,7 @@ enhance_ctrl_save_async(EnhanceCtrl *p_ctrl, EnhanceSaveDoneFn fn_done,
    }
    GFile *p_out = enhancer_export_reserve_dest(p_ctrl->p_enhance_file);
    if (p_out == NULL) {
-      _show_status(p_ctrl, "Enhance-save failed: no free file name");
+      _show_status(p_ctrl, "Saving the copy failed: no free file name");
       if (fn_done != NULL) {
          fn_done(FALSE, p_done_data);
       }
@@ -1384,7 +1384,7 @@ _apply_landed(EnhanceCtrl *p_ctrl, const _Req *p_req, GdkTexture *p_tex,
    if (p_req->b_hint) {
       /* Without the panel nothing on screen says how to compare or keep
        * the result; say it once, when the first preview of a file lands. */
-      _show_status(p_ctrl, "Enhanced preview — hold Space to compare, "
+      _show_status(p_ctrl, "Edited preview — hold Space to compare, "
                            "s saves a copy, a shows the presets");
    }
 }

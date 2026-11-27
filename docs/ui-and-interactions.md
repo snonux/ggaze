@@ -861,7 +861,7 @@ Save/Discard/Cancel exactly as for a preset. The title names what is on
 screen (`… · Auto-fix · 90° CW, crop`). Large view only; in the grid `c`,
 `r`, `[` and `]` first open the highlighted image large, and they open the
 edit panel first when it is closed (its *Transform* buttons are the same
-actions). If GEGL is not built in, all four report "GEGL not built in".
+actions). If GEGL is not built in, all four report "Editing is not available in this build (compiled without GEGL)", and neither the menu nor the `?` help lists the edit entries.
 While a tool is up the key-hint bar under the image lists its keys.
 
 - **`c` → crop tool:** a rectangle overlay on the image (outside dimmed,
