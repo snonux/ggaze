@@ -285,6 +285,38 @@ decodes the whole file through GEGL for its source — once per image.
   many, and entries stored past it are listed as *Ignored* and never
   loaded. 32 is far more than a side panel is pleasant with (it scrolls
   past ~10 rows) and keeps the mask one machine word.
+- **A graph is checked while its chain is built (4o4)** — before anything
+  is processed, by the one builder the render, the export and the
+  Preferences entry share (`_make_user_chain`; `enhancer_graph_check` is
+  its dry run on a 1×1 buffer), so what is refused touches neither the
+  image nor the disk:
+  - every operation is installed (`no GEGL operation 'gegl:saturaton'`)
+    and is a **filter** — it has an `input` and an `output` pad. A source
+    (`gegl:load path=…` used to feed *its* file to the rest of the chain:
+    preview, card and saved copy were another picture) and a sink
+    (`gegl:png-save path=…` wrote a file from inside a preview render) are
+    `'gegl:load' is not a filter`;
+  - every `prop=value` names a property of its operation of a type the
+    text can carry (number, boolean, string), and the value is the whole
+    token in the C locale, finite and inside the property's own range; a
+    boolean is `true` or `false`. `exposure=1,5` ran as 1.0, `exposure=abc`
+    as 0 and an int out of range as the op's default, all without a word;
+    each is `bad value '1,5' for property 'exposure'` now.
+
+  Preferences shows the message on the entry's hint line and does not
+  store such a graph. A stored one (written by `gsettings`, or made wrong
+  by another GEGL version) fails when it is toggled, with the preset named
+  in front — and **a failed render steps the edit back** instead of
+  throwing it away: the status line says *Edit failed: preset 'Punch': no
+  GEGL operation 'gegl:saturaton' — fix the preset in Preferences (,)* and
+  the step that could not be rendered is undone (`enhance-ctrl.c`
+  `_render_failed`: the state before the newest step, or under a crop /
+  straighten tool the state the tool started from), so the crop, the
+  angle, the other presets and the undo history stay. A failed render of
+  a state the user has already left is not reported (the latest state is
+  rendered next and speaks for itself). Only when there is no step to go
+  back to — or no preview source at all, the file no longer decoding — is
+  the edit dropped, with the cause on the status line.
 - **Editing the list while presets are on (ai2).** Every Preferences write
   delivers a new list. The edit refers to presets by row, so a changed
   list is *carried*, not reset: `enhancer_presets_map` matches each old

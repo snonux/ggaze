@@ -58,6 +58,7 @@ static void     _sync_panel(EnhanceCtrl *p_ctrl);
 static void     _sync_save_target(EnhanceCtrl *p_ctrl);
 static void     _apply_async(EnhanceCtrl *p_ctrl);
 static void     _render(EnhanceCtrl *p_ctrl);
+static void     _adopt_snapshot(EnhanceCtrl *p_ctrl, const EditSnapshot *p_s);
 static void     _discard(EnhanceCtrl *p_ctrl);
 static void     _throw_away(EnhanceCtrl *p_ctrl);
 static void     _destroy(EnhanceCtrl *p_ctrl);
@@ -1364,12 +1365,127 @@ _apply_landed(EnhanceCtrl *p_ctrl, const _Req *p_req, GdkTexture *p_tex,
    }
 }
 
+/* --- a render that failed (4o4) -------------------------------------------
+ *
+ * A failed render used to throw the whole edit away (_throw_away: every
+ * preset, the crop, the straighten, the undo history) under a status line
+ * that said "Enhance failed" and nothing else; the cause went to the log.
+ * One user preset with a typo in it did that the moment it was toggled.
+ * Now the status line says why, and only the step that could not be
+ * rendered goes: the user is left on the last state that did render. */
+
+/* p_err's message for the status line: without the "enhancer: " the
+ * engine's internal errors start with (a preset graph's, which are written
+ * for the user, have none). */
+static const char *
+_cause(const GError *p_err) {
+   static const char PREFIX[] = "enhancer: ";
+   if (p_err == NULL) {
+      return ("no detail");
+   }
+   return (g_str_has_prefix(p_err->message, PREFIX)
+              ? p_err->message + strlen(PREFIX)
+              : p_err->message);
+}
+
+/* TRUE iff p_err is a preset graph's (the two codes the chain builder
+ * gives: an operation that is not there, an argument that is wrong) while
+ * one of the USER's presets is on -- then Preferences is where it is
+ * fixed. A built-in whose GEGL operation is missing is not the user's to
+ * fix there, and a failure of any other kind says nothing about a graph.
+ * Judged on the mask BEFORE the step back: the state that failed. */
+static gboolean
+_is_user_graph_error(EnhanceCtrl *p_ctrl, const GError *p_err) {
+   guint32 u_builtins = GGAZE_ENHANCE_BIT(GGAZE_ENHANCE_N_BUILTINS) - 1;
+   return (p_err != NULL && (p_ctrl->u_enhance_mask & ~u_builtins) != 0 &&
+           (g_error_matches(p_err, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED) ||
+            g_error_matches(p_err, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT)));
+}
+
+/* "Edit failed: preset 'Punch': no GEGL operation 'gegl:saturaton' -- fix
+ * the preset in Preferences (,)", or just the cause. */
+static void
+_say_failed(EnhanceCtrl *p_ctrl, const GError *p_err, gboolean b_user_graph) {
+   char *c_msg = g_strdup_printf(
+      "Edit failed: %s%s", _cause(p_err),
+      b_user_graph ? " — fix the preset in Preferences (,)" : "");
+   _show_status(p_ctrl, c_msg);
+   g_free(c_msg);
+}
+
+/* The state to go back to when the current one could not be rendered,
+ * into *p_out; FALSE when there is none (no step was recorded: the
+ * original is all there is to go back to).
+ *
+ * Under a tool that has changed what is rendered -- a straighten nudge
+ * (committed only to preview it), the crop tool's base view -- that
+ * unapplied change is the step that failed, so the state is the one the
+ * tool started from (_snapshot under a step base) and no recorded step is
+ * touched: undoing the newest one instead would take an edit the user
+ * applied long before. Otherwise it is the state before the newest step,
+ * the usual undo -- which also leaves that step to redo, should the cause
+ * be fixed. */
+static gboolean
+_state_before_failure(EnhanceCtrl *p_ctrl, EditSnapshot *p_out) {
+   if (p_ctrl->b_step_base &&
+       !transform_equal(_render_transform(p_ctrl), &p_ctrl->t_step_base)) {
+      _snapshot(p_ctrl, p_out);
+      return (TRUE);
+   }
+   const EditSnapshot *p_before = edit_history_undo(p_ctrl->p_history, NULL);
+   if (p_before == NULL) {
+      return (FALSE);
+   }
+   *p_out = *p_before;
+   return (TRUE);
+}
+
+/* The render of the CURRENT state failed: say why and step back to the
+ * state before it (_state_before_failure), rendered afresh -- always: what
+ * is on screen is some earlier render, not known to be that state's. A
+ * running tool ends first, as for any state change made from outside it
+ * (abandon_tool: its working copy would come back on the next nudge).
+ * With nothing to step back to the edit is thrown away, as every failure
+ * was before.
+ *
+ * This cannot go on for ever: each failure ends a tool session or uses up
+ * one recorded step, and the original at the end needs no render. A cause
+ * that fails every state (the engine itself) so walks the steps back to
+ * the original one failed render at a time, each quick -- a chain that
+ * cannot be built fails before anything is processed.
+ *
+ * The status line is written last, so nothing the step back does can be
+ * the last word. */
+static void
+_render_failed(EnhanceCtrl *p_ctrl, const GError *p_err) {
+   g_warning("ggaze: edit render failed: %s", _cause(p_err));
+   gboolean     b_user_graph = _is_user_graph_error(p_ctrl, p_err);
+   EditSnapshot t_back;
+   gboolean     b_have = _state_before_failure(p_ctrl, &t_back);
+   p_ctrl->p_ops->abandon_tool(p_ctrl->p_host);
+   if (b_have) {
+      _adopt_snapshot(p_ctrl, &t_back);
+      _apply_async(p_ctrl);
+      _sync_history(p_ctrl);
+   } else {
+      _throw_away(p_ctrl); /* back to the original */
+   }
+   _say_failed(p_ctrl, p_err, b_user_graph);
+}
+
 /* Async apply completion (tu0): last-write-wins via u_enhance_gen -- a
  * discard, a navigation, or the window closing while this was still
  * processing in its worker thread all bump the generation, so a stale result
  * here is dropped instead of clobbering whatever is now current. A newer
  * STATE is not a reason to drop it: the result is shown (the screen catches
- * up one step) and the latest state rendered right after (b_relaunch). */
+ * up one step) and the latest state rendered right after (b_relaunch).
+ *
+ * A FAILED render steps the edit back (_render_failed) -- unless the state
+ * has moved on meanwhile (b_relaunch): the state that failed is not the
+ * one the user is on, which may well be the fix (the broken preset toggled
+ * off again), so nothing is undone or reported on its account and the
+ * latest state is rendered as after any superseded render; if that one
+ * fails, it is the current state's failure and is handled as such. */
 static void
 _apply_done_cb(GObject *p_src, GAsyncResult *p_res, gpointer p_data) {
    (void)p_src;
@@ -1384,17 +1500,13 @@ _apply_done_cb(GObject *p_src, GAsyncResult *p_res, gpointer p_data) {
       return;
    }
    p_ctrl->b_apply_pending = FALSE;
-   if (p_tex == NULL) {
-      g_warning("ggaze: enhance failed: %s",
-                p_err != NULL ? p_err->message : "(no detail)");
-      g_clear_error(&p_err);
-      _show_status(p_ctrl, "Enhance failed");
-      _throw_away(p_ctrl); /* back to the original; also bumps the gen and
-                            * drops a queued relaunch (it would fail too) */
-   } else {
+   if (p_tex != NULL) {
       _apply_landed(p_ctrl, p_req, p_tex, p_req->i_orig_w, p_req->i_orig_h);
       g_object_unref(p_tex);
+   } else if (!p_ctrl->b_relaunch) {
+      _render_failed(p_ctrl, p_err); /* renders the state before, or none */
    }
+   g_clear_error(&p_err);
    if (p_ctrl->b_relaunch) {
       p_ctrl->b_relaunch = FALSE;
       _render(p_ctrl); /* the state moved on meanwhile: once more, latest */
@@ -1537,9 +1649,12 @@ _reset_source(EnhanceCtrl *p_ctrl) {
 }
 
 /* A render waited for a source that could not be built (the file cannot
- * be decoded any more): the same as a failed render -- back to the
- * original, which says what the loader thinks of the file. Without a
- * waiting render only the cards stay empty. */
+ * be decoded any more): back to the original, which says what the loader
+ * thinks of the file, with the cause on the status line. Unlike a failed
+ * render (_render_failed) there is no state to step back to: no state of
+ * this file can be rendered without a source, so walking the steps back
+ * would only decode the broken file once per step. The edit is thrown
+ * away. Without a waiting render only the cards stay empty. */
 static void
 _source_failed(EnhanceCtrl *p_ctrl, const GError *p_err) {
    _Req *p_wait = g_steal_pointer(&p_ctrl->p_wait_req);
@@ -1549,10 +1664,9 @@ _source_failed(EnhanceCtrl *p_ctrl, const GError *p_err) {
    }
    _req_free(p_wait);
    p_ctrl->b_apply_pending = FALSE;
-   g_warning("ggaze: enhance failed: %s",
-             p_err != NULL ? p_err->message : "(no detail)");
-   _show_status(p_ctrl, "Enhance failed");
+   g_warning("ggaze: edit preview source failed: %s", _cause(p_err));
    _throw_away(p_ctrl);
+   _say_failed(p_ctrl, p_err, FALSE); /* last: see _render_failed */
    _sync_busy(p_ctrl);
 }
 
@@ -1734,7 +1848,9 @@ _apply_async(EnhanceCtrl *p_ctrl) {
  * original: clears the mask + cached texture and reloads the original
  * (_apply_async's mask==0 path also invalidates any in-flight apply via
  * u_enhance_gen). Used by x / the Revert button (explicit, no prompt -- Esc no
- * longer discards, 6i2), the slideshow timer, a failed apply, and after
+ * longer discards, 6i2), the slideshow timer, a failed render with no
+ * step to go back to (_render_failed) or no source to render from
+ * (_source_failed), and after
  * Save/Discard in the navigate-away prompt. The undo history is the
  * callers' business (_throw_away forgets it, x records a step on top of
  * it). Never touches the file on disk -- discarding
@@ -1766,9 +1882,11 @@ _forget_history(EnhanceCtrl *p_ctrl) {
 }
 
 /* _discard as a throw-away, not a step back: the gate's Discard (another
- * image follows), the slideshow, a failed render (its steps would only
- * lead back to the state that failed). The history goes with the edit;
- * x alone is undoable (enhance_ctrl_revert_all). */
+ * image follows), the slideshow, a preview source that cannot be built
+ * (_source_failed: no state of the file renders) and a failed render that
+ * has no step before it (_render_failed -- with one, it steps back and
+ * keeps the rest of the edit, 4o4). The history goes with the edit; x
+ * alone is undoable (enhance_ctrl_revert_all). */
 static void
 _throw_away(EnhanceCtrl *p_ctrl) {
    _discard(p_ctrl);
@@ -2026,6 +2144,18 @@ enhance_ctrl_revert_all(EnhanceCtrl *p_ctrl) {
 
 /* --- undo / redo (7i2) ---------------------------------------------------- */
 
+/* Make *p_s THE edit state -- mask, strengths, committed transform, and no
+ * tool override over it -- without rendering anything: the callers decide
+ * that (_restore_snapshot renders when the picture changes, a failed
+ * render's step back always, _render_failed). */
+static void
+_adopt_snapshot(EnhanceCtrl *p_ctrl, const EditSnapshot *p_s) {
+   p_ctrl->u_enhance_mask = p_s->u_mask;
+   memcpy(p_ctrl->d_strength, p_s->d_strength, sizeof(p_ctrl->d_strength));
+   p_ctrl->t_xf      = p_s->t_xf;
+   p_ctrl->b_preview = FALSE;
+}
+
 /* Put *p_s back as THE edit state and render it the way a toggle does
  * (_apply_async: last-write-wins, saved/dirty re-derived, panel and
  * title). A state that renders the same as the screen (the auto-crop flag
@@ -2037,10 +2167,7 @@ _restore_snapshot(EnhanceCtrl *p_ctrl, const EditSnapshot *p_s) {
       p_ctrl->u_enhance_mask == p_s->u_mask &&
       _strengths_equal(p_ctrl->d_strength, p_s->d_strength, p_s->u_mask) &&
       transform_equal(_render_transform(p_ctrl), &p_s->t_xf);
-   p_ctrl->u_enhance_mask = p_s->u_mask;
-   memcpy(p_ctrl->d_strength, p_s->d_strength, sizeof(p_ctrl->d_strength));
-   p_ctrl->t_xf      = p_s->t_xf;
-   p_ctrl->b_preview = FALSE;
+   _adopt_snapshot(p_ctrl, p_s);
    if (b_same) {
       _refresh_saved(p_ctrl);
       _sync_panel(p_ctrl);

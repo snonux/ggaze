@@ -1037,10 +1037,13 @@ test_grid_select_gate = executable(
 test('grid_select_gate', test_grid_select_gate,
    suite : 'integration', env : fixtures_env)
 
+# gegl_dep (GEGL lanes only), as test_window: main() calls gegl_init() the
+# way GgazeApp does, because the preset entry dialog's check dry-builds a
+# GEGL chain (4o4, /settings/prefs_preset_graph_is_checked).
 test_settings_ui = executable(
    'test_settings_ui', ['test_settings_ui.c', ggaze_conf_h],
    include_directories : [inc, src_inc],
-   dependencies : ggaze_deps,
+   dependencies : ggaze_deps + (gegl_dep.found() ? [gegl_dep] : []),
    link_with : ggaze_lib, install : false,
 )
 test('settings_ui', test_settings_ui,

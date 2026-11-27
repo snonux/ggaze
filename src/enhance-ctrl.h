@@ -52,8 +52,8 @@
  * the same render path a toggle takes (last-write-wins, the saved/dirty
  * re-derivation, the title, the panel). The history belongs to the image:
  * it is cleared when another file becomes current and on every discard
- * that is not x itself (the gate's Discard, the slideshow, a failed
- * render). While a tool runs, the steps record the transform the tool
+ * that is not x itself (the gate's Discard, the slideshow). While a tool
+ * runs, the steps record the transform the tool
  * started from (enhance_ctrl_set_step_base), not its live working copy,
  * so a preset toggled under the straighten tool never brings back an
  * angle that was never applied.
@@ -72,6 +72,24 @@
  * so holding `l` in the straighten tool costs one extra render, not one
  * full decode per repeat. The result on screen is always the latest state
  * (last-write-wins), reached in at most two renders.
+ *
+ * A render that FAILS steps the edit back; it does not discard it (4o4).
+ * The status line says why -- "Edit failed: preset 'Punch': no GEGL
+ * operation 'gegl:saturaton' -- fix the preset in Preferences (,)", the
+ * pointer to Preferences only for a graph error with a user preset on --
+ * and the state becomes the last one before the step that could not be
+ * rendered, rendered again: the state before the newest recorded step
+ * (which stays there to redo), or, under a crop / straighten tool that
+ * had changed the picture, the state the tool started from (the tool
+ * ends; no recorded step is touched). The crop, the angle, the other
+ * presets and the history are kept. If that state fails as well the same
+ * happens again, so a cause that fails everything walks back to the
+ * original, which needs no render. Only with no step to go back to is the
+ * edit thrown away (as enhance_ctrl_discard), and likewise when the
+ * preview SOURCE cannot be built -- the file no longer decodes, so no
+ * state of it can be shown. A failed render of a state that has been
+ * superseded meanwhile is neither reported nor acted on: the latest state
+ * is rendered next and answers for itself.
  *
  * The controller is a plain struct (not a GtkWidget), mirroring SaveGate /
  * DeleteConfirm: it reaches the window through a host vtable (EnhanceUIHostOps)
@@ -140,10 +158,11 @@ typedef struct {
     * present, current NULL -- still reaches the mask-reset branch rather than
     * early-returning. */
    gboolean (*has_navigator)(gpointer p_host);
-   /* The preview is about to be discarded (x / the Revert button, a failed
-    * apply, the gate's Discard, the slideshow): end a crop /
+   /* The preview is about to be discarded (x / the Revert button, the
+    * gate's Discard, the slideshow) or stepped back after a failed render:
+    * end a crop /
     * straighten session over it first, without restoring anything -- the
-    * discard resets the transform and a tool's override together. A tool
+    * caller sets the transform and drops a tool's override itself. A tool
     * left running kept its working angle / turn and re-applied the
     * discarded state on the next nudge or Enter. */
    void (*abandon_tool)(gpointer p_host);

@@ -1819,6 +1819,171 @@ test_user_placeholder_presets(void) {
    enhancer_delete(p_e);
 }
 
+/* --- 4o4: a user graph is checked while it is built ---------------------- */
+
+/* p_in through c_graph as the one user preset: the output, or NULL with
+ * p_err. */
+static GeglBuffer *
+_run_user_graph(const char *c_graph, GeglBuffer *p_in, GError **p_err) {
+   GPtrArray  *p_all = _list_with_user_graph(c_graph);
+   GeglBuffer *p_out =
+      enhancer_apply_chain(p_in, p_all, GGAZE_ENHANCE_BIT(8), NULL, p_err);
+   g_ptr_array_unref(p_all);
+   return (p_out);
+}
+
+/* c_graph is refused as a bad argument whose message holds c_says -- by the
+ * chain (with the preset's name in front, for the status line) and by the
+ * check Preferences runs on it (without: the dialog edits that preset). */
+static void
+_assert_graph_refused(const char *c_graph, const char *c_says) {
+   GeglBuffer *p_in  = gradient_buffer();
+   GError     *p_err = NULL;
+   GeglBuffer *p_out = _run_user_graph(c_graph, p_in, &p_err);
+   if (p_out != NULL) {
+      g_error("'%s' rendered; it must be refused (%s)", c_graph, c_says);
+   }
+   g_assert_error(p_err, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT);
+   if (strstr(p_err->message, c_says) == NULL ||
+       !g_str_has_prefix(p_err->message, "preset 'U': ")) {
+      g_error("'%s': the chain says '%s', not \"preset 'U': ...%s\"", c_graph,
+              p_err->message, c_says);
+   }
+   g_clear_error(&p_err);
+   g_assert_false(enhancer_graph_check(c_graph, &p_err));
+   g_assert_error(p_err, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT);
+   if (!g_str_has_prefix(p_err->message, c_says)) {
+      g_error("'%s': the check says '%s', not '%s'", c_graph, p_err->message,
+              c_says);
+   }
+   g_clear_error(&p_err);
+   g_object_unref(p_in);
+}
+
+/* A preset changes the image it is handed: an op that reads a file of its
+ * own (a source: gegl:load silently replaced the photo -- preview,
+ * thumbnail and saved copy were that other file) or that writes one (a
+ * sink: gegl:png-save, at the end of a graph or in the middle of it) is
+ * not a filter and is refused before anything runs. No file appears. */
+static void
+test_user_graph_must_be_filters(void) {
+   char *c_dir = g_dir_make_tmp("ggaze-graph-XXXXXX", NULL);
+   char *c_png = g_build_filename(c_dir, "tail.png", NULL);
+   char *c_other =
+      g_build_filename(g_getenv("GGAZE_FIXTURES_DIR"), "small.png", NULL);
+   g_assert_true(g_file_test(c_other, G_FILE_TEST_EXISTS));
+   char *c_graph = g_strdup_printf("gegl:load path=%s", c_other);
+   _assert_graph_refused(c_graph, "'gegl:load' is not a filter");
+   g_free(c_graph);
+   c_graph = g_strdup_printf("gegl:png-save path=%s", c_png);
+   _assert_graph_refused(c_graph, "'gegl:png-save' is not a filter");
+   g_free(c_graph);
+   c_graph =
+      g_strdup_printf("gegl:invert gegl:save path=%s gegl:invert", c_png);
+   _assert_graph_refused(c_graph, "'gegl:save' is not a filter");
+   g_free(c_graph);
+   g_assert_false(g_file_test(c_png, G_FILE_TEST_EXISTS));
+   g_assert_cmpint(g_rmdir(c_dir), ==, 0); /* nothing was written into it */
+   g_free(c_other);
+   g_free(c_png);
+   g_free(c_dir);
+}
+
+/* A value must be the whole token, of the property's type and inside its
+ * range. Each of these used to render with something else and no word:
+ * "1,5" as 1.0 (a comma-decimal habit), "abc" as 0, an int past its range
+ * with the op's default, "yes" as false. */
+static void
+test_user_graph_bad_values(void) {
+   static const struct {
+      const char *c_graph;
+      const char *c_says;
+   } CASES[] = {
+      {"gegl:exposure exposure=1,5", "bad value '1,5' for property 'exposure'"},
+      {"gegl:exposure exposure=abc", "bad value 'abc' for property 'exposure'"},
+      {"gegl:exposure exposure=", "bad value '' for property 'exposure'"},
+      {"gegl:exposure exposure=inf", "bad value 'inf' for property 'exposure'"},
+      {"gegl:exposure exposure=nan", "bad value 'nan' for property 'exposure'"},
+      {"gegl:exposure exposure=1e999", "bad value '1e999' for"},
+      {"gegl:unsharp-mask scale=301", "bad value '301' for property 'scale'"},
+      {"gegl:box-blur radius=99999999999", "bad value '99999999999' for"},
+      {"gegl:box-blur radius=1001", "bad value '1001' for property 'radius'"},
+      {"gegl:box-blur radius=-1", "bad value '-1' for property 'radius'"},
+      {"gegl:box-blur radius=2.5", "bad value '2.5' for property 'radius'"},
+      {"gegl:box-blur radius=2x", "bad value '2x' for property 'radius'"},
+      {"gegl:stretch-contrast keep-colors=yes", "bad value 'yes' for"},
+      {"gegl:stretch-contrast keep-colors=1", "bad value '1' for"},
+      {"gegl:exposure exposur=1", "unknown or unsupported property 'exposur'"},
+      {"gegl:exposure =1", "unknown or unsupported property ''"},
+   };
+   for (gsize u = 0; u < G_N_ELEMENTS(CASES); u++) {
+      _assert_graph_refused(CASES[u].c_graph, CASES[u].c_says);
+   }
+}
+
+/* TRUE iff the user graphs c_a and c_b render p_in to the same pixels. */
+static gboolean
+_graphs_render_alike(const char *c_a, const char *c_b, GeglBuffer *p_in) {
+   GError     *p_err = NULL;
+   GeglBuffer *p_a   = _run_user_graph(c_a, p_in, &p_err);
+   g_assert_no_error(p_err);
+   GeglBuffer *p_b = _run_user_graph(c_b, p_in, &p_err);
+   g_assert_no_error(p_err);
+   gboolean b_same = same_pixels(p_a, p_b);
+   g_object_unref(p_a);
+   g_object_unref(p_b);
+   return (b_same);
+}
+
+/* A graph whose one boolean changes the picture: the luminosity kept or
+ * not while red and green are summed. The value is appended. */
+#define _MIXER "gegl:mono-mixer red=1 green=1 blue=0 preserve-luminosity="
+
+/* The values a graph names REACH the ops (/enhancer/user_graph_presets
+ * passes with a property parser that sets nothing): a double renders as
+ * the node made with that double and unlike another value, and so do an
+ * int and a boolean, the latter in either case. The same graphs pass the
+ * Preferences check, as does one with a placeholder. */
+static void
+test_user_graph_values_reach_the_ops(void) {
+   GeglBuffer *p_in  = gradient_buffer();
+   GError     *p_err = NULL;
+   GeglBuffer *p_out =
+      _run_user_graph("gegl:exposure exposure=1.5", p_in, &p_err);
+   g_assert_no_error(p_err);
+   GeglBuffer *p_want = old_builtin(p_in, "gegl:exposure", "exposure", 1.5);
+   g_assert_true(same_pixels(p_out, p_want));
+   g_object_unref(p_out);
+   g_object_unref(p_want);
+   g_assert_false(_graphs_render_alike("gegl:exposure exposure=1.5",
+                                       "gegl:exposure exposure=0.5", p_in));
+   g_assert_true(_graphs_render_alike("gegl:exposure exposure=1.5",
+                                      "gegl:exposure exposure=+1.5e0", p_in));
+   g_assert_false(_graphs_render_alike("gegl:box-blur radius=1",
+                                       "gegl:box-blur radius=3", p_in));
+   g_assert_false(_graphs_render_alike(_MIXER "true", _MIXER "false", p_in));
+   g_assert_true(_graphs_render_alike(_MIXER "true", _MIXER "TRUE", p_in));
+   static const char *const GOOD[] = {
+      "gegl:exposure exposure=1.5",
+      "gegl:box-blur radius=3",
+      "gegl:stretch-contrast keep-colors=false",
+      "gegl:saturation scale={s:1.3:0..2:0.1} gegl:unsharp-mask std-dev=1.5",
+   };
+   for (gsize u = 0; u < G_N_ELEMENTS(GOOD); u++) {
+      g_assert_true(enhancer_graph_check(GOOD[u], &p_err));
+      g_assert_no_error(p_err);
+   }
+   /* What the check refused before 4o4 too, with the codes it had. */
+   g_assert_false(enhancer_graph_check("gegl:no-such-op", &p_err));
+   g_assert_error(p_err, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED);
+   g_assert_cmpstr(p_err->message, ==, "no GEGL operation 'gegl:no-such-op'");
+   g_clear_error(&p_err);
+   g_assert_false(enhancer_graph_check("  ", &p_err));
+   g_assert_error(p_err, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT);
+   g_clear_error(&p_err);
+   g_object_unref(p_in);
+}
+
 /* --- ai2: every user preset is a row ------------------------------------ */
 
 /* A pair list of u_n user presets "U<i>" running c_graph (NULL: a graph
@@ -2098,6 +2263,12 @@ main(int argc, char **argv) {
    g_test_add_func("/enhancer/describe_state", test_describe_state);
    g_test_add_func("/enhancer/user_placeholder_presets",
                    test_user_placeholder_presets);
+   g_test_add_func("/enhancer/user_graph_must_be_filters",
+                   test_user_graph_must_be_filters);
+   g_test_add_func("/enhancer/user_graph_bad_values",
+                   test_user_graph_bad_values);
+   g_test_add_func("/enhancer/user_graph_values_reach_the_ops",
+                   test_user_graph_values_reach_the_ops);
    g_test_add_func("/enhancer/user_presets_capped", test_user_presets_capped);
    g_test_add_func("/enhancer/wide_mask_rows", test_wide_mask_rows);
    g_test_add_func("/enhancer/presets_map", test_presets_map);

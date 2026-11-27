@@ -7,7 +7,8 @@
  * navigator sort. Also exercises the AdwPreferencesDialog end to end: build,
  * present on a window, close, and check it is really destroyed; and (GEGL
  * builds) the enhance-preset list's cap: Add refused at it, an entry
- * stored past it marked ignored (ai2).
+ * stored past it marked ignored (ai2), and its entry dialog's live check
+ * of the graph (4o4).
  * Uses the memory GSettings backend + build-tree schema (set in the meson
  * env), so no dconf is touched. Display-gated; skipped cleanly without a
  * display.
@@ -17,6 +18,7 @@
 :*/
 
 #include "enhancer.h"
+#include "enhancer-gegl.h" /* empty without GEGL */
 #include "ggaze-config.h"
 #include "gridview.h"
 #include "prefs.h"
@@ -27,6 +29,7 @@
 #include <gio/gio.h>
 #include <glib.h>
 #include <gtk/gtk.h>
+#include <string.h>
 
 /* Windows built here are torn down with gtk_window_destroy(), never a plain
  * g_object_unref(): GTK4 hands the caller's reference to its internal
@@ -484,6 +487,147 @@ test_prefs_preset_cap(void) {
    g_settings_reset(settings_get_gsettings(p_cfg), "enhance-presets");
    settings_delete(p_cfg);
 }
+
+/* The first widget of GType t_type under p_root (p_root included), or
+ * NULL. */
+static GtkWidget *
+find_of_type(GtkWidget *p_root, GType t_type) {
+   if (G_TYPE_CHECK_INSTANCE_TYPE(p_root, t_type)) {
+      return (p_root);
+   }
+   for (GtkWidget *p_c = gtk_widget_get_first_child(p_root); p_c != NULL;
+        p_c            = gtk_widget_get_next_sibling(p_c)) {
+      GtkWidget *p_found = find_of_type(p_c, t_type);
+      if (p_found != NULL) {
+         return (p_found);
+      }
+   }
+   return (NULL);
+}
+
+/* The preferences group titled c_title under p_root, or NULL. */
+static GtkWidget *
+find_group(GtkWidget *p_root, const char *c_title) {
+   if (ADW_IS_PREFERENCES_GROUP(p_root) &&
+       g_strcmp0(adw_preferences_group_get_title(ADW_PREFERENCES_GROUP(p_root)),
+                 c_title) == 0) {
+      return (p_root);
+   }
+   for (GtkWidget *p_c = gtk_widget_get_first_child(p_root); p_c != NULL;
+        p_c            = gtk_widget_get_next_sibling(p_c)) {
+      GtkWidget *p_found = find_group(p_c, c_title);
+      if (p_found != NULL) {
+         return (p_found);
+      }
+   }
+   return (NULL);
+}
+
+/* The Add / Edit entry dialog on screen (an AdwAlertDialog in whichever
+ * toplevel libadwaita hosts it), or NULL. */
+static AdwAlertDialog *
+find_entry_dialog(void) {
+   GListModel *p_tops = gtk_window_get_toplevels();
+   for (guint u = 0; u < g_list_model_get_n_items(p_tops); u++) {
+      GtkWidget *p_top   = g_list_model_get_item(p_tops, u);
+      GtkWidget *p_found = find_of_type(p_top, ADW_TYPE_ALERT_DIALOG);
+      g_object_unref(p_top);
+      if (p_found != NULL) {
+         return (ADW_ALERT_DIALOG(p_found));
+      }
+   }
+   return (NULL);
+}
+
+/* The entry dialog's form: its name and value entries and the hint line
+ * under them (prefs.c _edit_form: a box of exactly those three). */
+typedef struct {
+   AdwAlertDialog *p_dlg;
+   GtkEditable    *p_name;
+   GtkEditable    *p_value;
+   GtkLabel       *p_hint;
+} EntryForm;
+
+static void
+entry_form_find(EntryForm *p_form) {
+   p_form->p_dlg = find_entry_dialog();
+   g_assert_nonnull(p_form->p_dlg);
+   GtkWidget *p_name = find_of_type(GTK_WIDGET(p_form->p_dlg), GTK_TYPE_ENTRY);
+   g_assert_nonnull(p_name);
+   GtkWidget *p_value = gtk_widget_get_next_sibling(p_name);
+   GtkWidget *p_hint  = gtk_widget_get_next_sibling(p_value);
+   g_assert_true(GTK_IS_ENTRY(p_value));
+   g_assert_true(GTK_IS_LABEL(p_hint));
+   p_form->p_name  = GTK_EDITABLE(p_name);
+   p_form->p_value = GTK_EDITABLE(p_value);
+   p_form->p_hint  = GTK_LABEL(p_hint);
+}
+
+/* Type c_graph as the preset's graph: the hint line must hold c_says and
+ * the Add response be refused -- or, c_says NULL, the hint be empty and
+ * Add offered. */
+static void
+assert_graph_hint(const EntryForm *p_form, const char *c_graph,
+                  const char *c_says) {
+   gtk_editable_set_text(p_form->p_value, c_graph);
+   const char *c_hint = gtk_label_get_text(p_form->p_hint);
+   gboolean b_ok = adw_alert_dialog_get_response_enabled(p_form->p_dlg, "ok");
+   if (c_says == NULL ? (*c_hint != '\0' || !b_ok)
+                      : (strstr(c_hint, c_says) == NULL || b_ok)) {
+      g_error("graph '%s': hint '%s', Add %s; wanted %s%s", c_graph, c_hint,
+              b_ok ? "offered" : "refused",
+              c_says != NULL ? "it refused with " : "it offered",
+              c_says != NULL ? c_says : "");
+   }
+}
+
+/* 4o4: the entry dialog checks the GRAPH, not only its strength
+ * placeholder -- it dry-builds the chain the render would (the enhancer's
+ * own builder), so what cannot run cannot be stored and the hint line
+ * says why in the render's words. Before, "gegl:saturaton scale=1.3" was
+ * accepted and failed on its first toggle with "Enhance failed". */
+static void
+test_prefs_preset_graph_is_checked(void) {
+   Settings             *p_cfg = settings_new();
+   GgazeWindow          *p_win = new_window();
+   AdwPreferencesDialog *p_dlg = dialog_with_presets(p_cfg, 1, p_win);
+   GtkWidget *p_group = find_group(GTK_WIDGET(p_dlg), "Enhance presets");
+   g_assert_nonnull(p_group);
+   GtkWidget *p_add = find_tip_button(p_group, "Add entry");
+   g_assert_nonnull(p_add);
+   g_signal_emit_by_name(p_add, "clicked");
+   drain_main(200);
+   EntryForm t_form;
+   entry_form_find(&t_form);
+   gtk_editable_set_text(t_form.p_name, "Mine");
+   assert_graph_hint(&t_form, "gegl:saturation scale=1.3", NULL);
+   assert_graph_hint(&t_form, "gegl:saturaton scale=1.3",
+                     "no GEGL operation 'gegl:saturaton'");
+   assert_graph_hint(&t_form, "gegl:exposure exposure=1,5",
+                     "bad value '1,5' for property 'exposure'");
+   assert_graph_hint(&t_form, "gegl:load path=/tmp/other.png",
+                     "'gegl:load' is not a filter");
+   assert_graph_hint(&t_form, "gegl:saturation scal=1.3",
+                     "unknown or unsupported property 'scal'");
+   /* the placeholder check is still the first one, in its own words */
+   assert_graph_hint(&t_form, "gegl:saturation scale={s:1.3}",
+                     "strength placeholder");
+   assert_graph_hint(&t_form,
+                     "gegl:saturation scale={s:1.3:0..2:0.1} "
+                     "gegl:unsharp-mask std-dev=1.5",
+                     NULL);
+   gboolean b_finalized = FALSE;
+   g_object_weak_ref(G_OBJECT(t_form.p_dlg), note_finalized, &b_finalized);
+   adw_dialog_close(ADW_DIALOG(t_form.p_dlg)); /* Cancel: nothing stored */
+   g_assert_true(wait_for_finalized(&b_finalized));
+   GPtrArray *p_now = settings_get_enhance_presets(p_cfg);
+   g_assert_cmpuint(p_now->len, ==, 1);
+   g_ptr_array_unref(p_now);
+   close_dialog(p_dlg);
+   destroy_window_and_wait(p_win);
+   g_settings_reset(settings_get_gsettings(p_cfg), "enhance-presets");
+   settings_delete(p_cfg);
+}
 #endif
 
 int
@@ -500,6 +644,11 @@ main(int i_argc, char **c_argv) {
       g_print("1..0 # SKIP no display available (run under xvfb)\n");
       return (77);
    }
+#if GGAZE_HAVE_GEGL
+   /* As app.c at startup: the preset entry's check builds a GEGL chain. */
+   gegl_init(&i_argc, &c_argv);
+   enhancer_babl_ready();
+#endif
 
    g_test_add_func("/settings/window_thumbnail_size",
                    test_window_uses_thumbnail_size);
@@ -515,6 +664,8 @@ main(int i_argc, char **c_argv) {
                    test_prefs_row_title_is_plain_text);
 #if GGAZE_HAVE_GEGL
    g_test_add_func("/settings/prefs_preset_cap", test_prefs_preset_cap);
+   g_test_add_func("/settings/prefs_preset_graph_is_checked",
+                   test_prefs_preset_graph_is_checked);
 #endif
    return (g_test_run());
 }
