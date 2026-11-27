@@ -229,7 +229,7 @@ src/icc.{c,h}         embedded ICC profile of a PNG/JPEG + its desc name (plain 
 src/streamread.{c,h}  bounded GInputStream reads (exact / skip / JPEG marker, EOF vs error) for icc + intact + detect's frame-header walk
 src/loader/loader.{c,h}   sync + async load API; sniff, dispatch, explicit pixbuf fallback
 src/loader/detect.{c,h}   content-sniff format detection + the one dimension cap
-src/loader/animation.{c,h} animated GIF/WebP: decoder-free frame probe, playback budget, delay clamp, frame store, texture <-> frames channel
+src/loader/animation.{c,h} animated GIF/WebP: decoder-free frame probe, the GIF frame-area cap (frames may exceed the logical screen), playback budget, delay clamp, frame store, texture <-> frames channel
 src/loader/pixbuf-util.{c,h} GdkPixbuf -> upright GdkTexture; bytes -> pixbuf / animation decode; one owned texture per frame
 src/loader/intact.{c,h}   GEGL builds: will GEGL's PNG/JPEG loader get through it? (complete, sound data, libjpeg ok)
 src/loader/backends/       pixbuf.c jpeg.c jxl.c avif.c heif.c

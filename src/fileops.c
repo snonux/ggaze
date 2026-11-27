@@ -490,12 +490,16 @@ _job_start(FileOps *p_fo, Trash *p_trash, GList *p_files) {
       p_fo->p_pool = g_thread_pool_new(_job_run, p_fo, 1, TRUE, NULL);
       p_fo->p_done = g_async_queue_new();
    }
+   /* (A statement of its own: a multi-line one inside the aligned run
+    * below is laid out differently by clang-format 18 and 22.) */
+   gboolean b_kept = navigator_get_current(p_fo->p_nav) != NULL &&
+                     !fileops_files_include_current(p_fo, p_files);
+
    Job *p_job            = g_new0(Job, 1);
    p_job->p_nav          = (Navigator *)g_object_ref(p_fo->p_nav);
    p_job->p_trash        = p_trash;
    p_job->p_files        = p_files;
-   p_job->b_kept_current = navigator_get_current(p_fo->p_nav) != NULL &&
-                           !fileops_files_include_current(p_fo, p_files);
+   p_job->b_kept_current = b_kept;
    p_job->c_raw_note     = _raw_twins_note(p_fo->p_nav, p_files);
    p_job->p_set =
       g_hash_table_new((GHashFunc)g_file_hash, (GEqualFunc)g_file_equal);

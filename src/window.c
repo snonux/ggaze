@@ -595,16 +595,24 @@ _describe_empty_folder(GgazeWindow *p_win) {
       /* Trashed, deleted or moved. The page used to say "All N images
        * trashed -- Press u to restore the last one" in each case, and
        * after a permanent delete `u` answered "Nothing to undo". */
+      /* (The hint is picked in an `if` of its own: a multi-line statement
+       * inside the aligned assignments below is laid out differently by
+       * clang-format 18 and 22 -- AGENTS.md.) */
+      const char *c_hint = "Press Ctrl+r to refresh, or o to open "
+                           "something else";
+      if (_can_undo_file_op(p_win)) {
+         c_hint = "Press u to undo the last trash or move, Ctrl+r to "
+                  "refresh, or o to open something else";
+      }
+
       c_title = g_strdup_printf("No images left in %s", c_folder);
-      c_desc  = g_strdup(_can_undo_file_op(p_win)
-                            ? "Press u to undo the last trash or move, "
-                              "Ctrl+r to refresh, or o to open something else"
-                            : "Press Ctrl+r to refresh, or o to open "
-                              "something else");
+      c_desc  = g_strdup(c_hint);
    } else {
+      const char *c_hint = "Press o to open an image, Shift+o a folder, "
+                           "or drop one here";
+
       c_title = g_strdup_printf("No images in %s", c_folder);
-      c_desc  = g_strdup("Press o to open an image, Shift+o a folder, "
-                         "or drop one here");
+      c_desc  = g_strdup(c_hint);
    }
    adw_status_page_set_title(ADW_STATUS_PAGE(p_win->p_status_page), c_title);
    adw_status_page_set_description(ADW_STATUS_PAGE(p_win->p_status_page),
@@ -3892,8 +3900,9 @@ _title_for_nav(Navigator *p_nav) {
       if (u_marks > 0 && c_title != NULL) {
          GFile   *p_at  = navigator_get_current(p_nav);
          gboolean b_cur = (p_at != NULL && navigator_is_marked(p_nav, p_at));
-         char    *c_tmp = g_strdup_printf("%s  \u00b7  %s%u marked", c_title,
-                                          b_cur ? "\u2713 " : "", u_marks);
+
+         char *c_tmp = g_strdup_printf("%s  \u00b7  %s%u marked", c_title,
+                                       b_cur ? "\u2713 " : "", u_marks);
          g_free(c_title);
          c_title = c_tmp;
       }
