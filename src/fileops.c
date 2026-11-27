@@ -227,9 +227,13 @@ fileops_delete_files(FileOps *p_fo, GList *p_files) {
  * while jobs are pending applies it -- dim the cell, advance past it if it
  * was current, record the undo, say what happened -- exactly as the
  * synchronous functions above do, file by file. A file is dimmed within
- * milliseconds of leaving the disk, well inside the folder monitor's
- * debounce, so its cell is already "removed" (and keeps its place) when
- * the rescan for it comes.
+ * milliseconds of leaving the disk, usually before the rescan for it comes.
+ * Usually is not always -- a debounced rescan for some EARLIER change can
+ * fire in the gap between the worker's rename and the poll -- so every
+ * queued file is announced to the navigator as "removal pending" until its
+ * result is applied: a rescan in that gap then keeps the cell as a removed
+ * placeholder where it was, instead of dropping it and leaving the apply
+ * with a file that is no longer listed.
  *
  * The Trash engine is not thread-safe and the worker borrows it, so the
  * main thread touches it only after fileops_flush(): undo, a folder
@@ -378,6 +382,9 @@ _job_apply(FileOps *p_fo, JobDone *p_d) {
    Job     *p_job  = p_d->p_job;
    gboolean b_here = (p_fo->p_nav != NULL && p_fo->p_nav == p_job->p_nav);
    g_hash_table_remove(p_fo->p_busy, p_d->p_file);
+   /* Decided either way now. On the job's own navigator (it holds a ref),
+    * whether or not that folder is still the open one. */
+   navigator_set_removal_pending(p_job->p_nav, p_d->p_file, FALSE);
    if (!p_d->b_ok) {
       g_message("ggaze: remove failed: %s",
                 p_d->c_error != NULL ? p_d->c_error : "?");
@@ -437,7 +444,8 @@ _drain_tick(gpointer p_data) {
 #define GGAZE_FILEOPS_POLL_MS 10
 
 /* Queue p_files (transfer full) for removal on the worker: into p_trash,
- * or permanently for NULL. */
+ * or permanently for NULL. Each is announced to the navigator as pending
+ * until _job_apply has dealt with it (see "background jobs" above). */
 static void
 _job_start(FileOps *p_fo, Trash *p_trash, GList *p_files) {
    if (p_fo->p_pool == NULL) {
@@ -452,6 +460,7 @@ _job_start(FileOps *p_fo, Trash *p_trash, GList *p_files) {
       g_hash_table_new((GHashFunc)g_file_hash, (GEqualFunc)g_file_equal);
    for (GList *p_it = p_files; p_it != NULL; p_it = p_it->next) {
       g_hash_table_add(p_job->p_set, p_it->data);
+      navigator_set_removal_pending(p_job->p_nav, G_FILE(p_it->data), TRUE);
    }
    g_atomic_int_inc(&p_fo->i_running);
    g_thread_pool_push(p_fo->p_pool, p_job, NULL);

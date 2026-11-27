@@ -245,6 +245,88 @@ test_async_jobs_applied_by_the_drain_tick(void) {
    fx_teardown(&fx);
 }
 
+/* Block until the worker has taken c_name off the disk, WITHOUT iterating
+ * the main context: the drain tick must not get to apply the result, which
+ * is the gap ln4 is about. */
+static void
+wait_gone_unapplied(const char *c_dir, const char *c_name) {
+   gint64 i_deadline = g_get_monotonic_time() +
+                       (gint64)(30 * G_USEC_PER_SEC * ggtest_wait_scale());
+   while (exists(c_dir, c_name) && g_get_monotonic_time() < i_deadline) {
+      g_usleep(200);
+   }
+   g_assert_false(exists(c_dir, c_name));
+}
+
+/* ln4: the folder is re-read (the monitor's debounced rescan, a script
+ * finishing) in the gap after the worker renamed a file into the bin and
+ * before the main thread applied that result. The file was then neither on
+ * disk nor in the removed set, so the rescan dropped its cell -- the grid
+ * reflowed, against "trash / delete keep the grid in place" -- and the
+ * apply added a file that was no longer listed to the removed set: 3 files
+ * read "count 2, removed 1, remaining 1", with a.jpg back at the END of the
+ * listing after the next rescan. The navigator now knows which files are on
+ * their way out and keeps such a one as a placeholder where it was. */
+static void
+test_rescan_before_apply_keeps_placeholder(void) {
+   Fx fx = {0};
+   fx_setup(&fx);
+   GFile *p_a = g_object_ref(nav_file(&fx, 0));
+   GList  t_a = {p_a, NULL, NULL};
+   fileops_trash_async(fx.p_fo, &t_a);
+   wait_gone_unapplied(fx.c_dir, "a.jpg");
+   navigator_rescan(fx.p_nav); /* in the gap */
+   g_assert_cmpuint(navigator_get_count(fx.p_nav), ==, 3);
+   g_assert_true(g_file_equal(nav_file(&fx, 0), p_a));
+   g_assert_true(navigator_is_removed(fx.p_nav, p_a));
+   g_assert_cmpuint(navigator_get_remaining(fx.p_nav), ==, 2);
+
+   fileops_flush(fx.p_fo); /* the apply: same outcome as without a rescan */
+   g_assert_cmpuint(navigator_get_count(fx.p_nav), ==, 3);
+   g_assert_true(g_file_equal(nav_file(&fx, 0), p_a));
+   g_assert_cmpuint(navigator_get_remaining(fx.p_nav), ==, 2);
+   g_assert_cmpint(navigator_get_current_index(fx.p_nav), ==, 1);
+   g_assert_cmpstr(fx.c_last, ==, "Trashed a.jpg — u to undo");
+   navigator_rescan(fx.p_nav); /* and it stays put from here on */
+   g_assert_true(g_file_equal(nav_file(&fx, 0), p_a));
+
+   fileops_undo(fx.p_fo);
+   g_assert_true(exists(fx.c_dir, "a.jpg"));
+   g_assert_false(navigator_is_removed(fx.p_nav, p_a));
+   g_assert_cmpuint(navigator_get_remaining(fx.p_nav), ==, 3);
+   g_object_unref(p_a);
+   fx_teardown(&fx);
+}
+
+/* The one-image folder of the same race: "count 0, removed 1" made the
+ * remaining count 4294967295, so the window never showed its "All images
+ * trashed" page. */
+static void
+test_rescan_before_apply_last_image(void) {
+   Fx fx = {0};
+   fx_setup(&fx);
+   char *c_b = g_build_filename(fx.c_dir, "b.jpg", NULL);
+   char *c_c = g_build_filename(fx.c_dir, "c.jpg", NULL);
+   g_assert_cmpint(g_unlink(c_b), ==, 0);
+   g_assert_cmpint(g_unlink(c_c), ==, 0);
+   g_free(c_b);
+   g_free(c_c);
+   navigator_rescan(fx.p_nav); /* a.jpg is the folder's only image */
+   g_assert_cmpuint(navigator_get_count(fx.p_nav), ==, 1);
+
+   GFile *p_a = g_object_ref(nav_file(&fx, 0));
+   GList  t_a = {p_a, NULL, NULL};
+   fileops_trash_async(fx.p_fo, &t_a);
+   wait_gone_unapplied(fx.c_dir, "a.jpg");
+   navigator_rescan(fx.p_nav); /* in the gap */
+   fileops_flush(fx.p_fo);
+   g_assert_cmpuint(navigator_get_remaining(fx.p_nav), ==, 0);
+   g_assert_cmpuint(navigator_get_count(fx.p_nav), ==, 1); /* placeholder */
+   g_assert_cmpint(navigator_get_current_index(fx.p_nav), ==, -1);
+   g_object_unref(p_a);
+   fx_teardown(&fx);
+}
+
 static void
 test_capture_targets(void) {
    Fx fx = {0};
@@ -354,6 +436,10 @@ main(int i_argc, char **c_argv) {
                    test_async_trash_and_delete);
    g_test_add_func("/fileops/async_jobs_applied_by_the_drain_tick",
                    test_async_jobs_applied_by_the_drain_tick);
+   g_test_add_func("/fileops/rescan_before_apply_keeps_placeholder",
+                   test_rescan_before_apply_keeps_placeholder);
+   g_test_add_func("/fileops/rescan_before_apply_last_image",
+                   test_rescan_before_apply_last_image);
    g_test_add_func("/fileops/move_and_undo", test_move_and_undo);
    g_test_add_func("/fileops/no_folder_is_noop", test_no_folder_is_noop);
    return (g_test_run());
