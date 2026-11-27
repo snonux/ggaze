@@ -216,42 +216,23 @@ char *ggaze_window_get_hint_text(GgazeWindow *p_win);
 void ggaze_window_tool_drag(GgazeWindow *p_win, GgazeViewerDragPhase e_phase,
                             gdouble d_x, gdouble d_y);
 
-/* How many enhance preview renders (a full decode + GEGL chain in a worker)
- * this window has launched so far; always 0 without GEGL. A test seam: the
- * controller coalesces renders (at most one in flight plus one queued), and
- * tests/test_enhance_flow.c pins that a burst of N changes costs at most two
- * launches. */
-guint ggaze_window_enhance_render_count(GgazeWindow *p_win);
+/* The window's edit controller (borrowed; NULL in a build without GEGL,
+ * which has none), for the tests of the edit flows: they read the controller's
+ * own counters and seams (enhance_ctrl_get_render_count, _get_preview_count,
+ * _get_managed_fetch_count, _has_managed_original, _get_source_count,
+ * _get_thumb_launch_count, _set_preview_cap, _get_preview_scale) through
+ * it. Each of those used to have a forwarder here plus a stub for builds
+ * without GEGL -- sixteen functions that only one GEGL-only test file
+ * called, and the reason window.c regrew after every extraction (1p4). */
+struct EnhanceCtrl;
+struct EnhanceCtrl *ggaze_window_get_enhance_ctrl(GgazeWindow *p_win);
 
-/* How many thumbnail-preview batches the enhance side panel has started so
- * far; always 0 without GEGL. A test seam: an open with the panel up
- * re-points it at the new file with ONE batch, a multi-file open with a
- * start file that is not first-sorted included (tests/test_enhance_flow.c,
- * gd2). */
-guint ggaze_window_enhance_preview_count(GgazeWindow *p_win);
-
-/* How many managed-original fetches the enhance controller has launched,
- * and whether it holds a landed one now (enhance_ctrl_get_managed_fetch_
- * count, enhance_ctrl_has_managed_original); 0 / FALSE without GEGL. Test
- * seams for hold-Space's lazy fetch (tests/test_enhance_flow.c). */
-guint    ggaze_window_enhance_managed_fetch_count(GgazeWindow *p_win);
-gboolean ggaze_window_enhance_has_managed_original(GgazeWindow *p_win);
-
-/* The scaled-down live preview (8l2), as test seams; 0 / FALSE / a no-op
- * without GEGL (enhance-ctrl.h "the preview source"): how many preview
- * sources were built, whether no preview work is outstanding
- * (enhance_ctrl_is_settled; TRUE without GEGL), how many card-thumbnail batches
- * really started (they wait for the preview), whether the "Rendering…"
- * indicator is up (the controller's flag AND the pill over the view), a cap on
- * the source's long side so a small fixture gets a scaled preview, and the
- * landed source's scale. */
-guint    ggaze_window_enhance_source_count(GgazeWindow *p_win);
+/* The scaled-down live preview (8l2), as test seams that both builds
+ * have: whether no preview work is outstanding (enhance_ctrl_is_settled;
+ * TRUE without GEGL) and whether the "Rendering…" indicator is up (the
+ * controller's flag AND the pill over the view; FALSE without GEGL). */
 gboolean ggaze_window_enhance_is_settled(GgazeWindow *p_win);
-guint    ggaze_window_enhance_thumb_launch_count(GgazeWindow *p_win);
 gboolean ggaze_window_enhance_busy_shown(GgazeWindow *p_win);
-void ggaze_window_enhance_set_preview_cap(GgazeWindow *p_win, gint i_max_side);
-gboolean ggaze_window_enhance_preview_scale(GgazeWindow *p_win,
-                                            gdouble     *pd_scale);
 
 /* The crop rectangle as the overlay draws it right now (tool_ctrl_get_crop_
  * rect): TRUE with the rectangle and the size of the base it is laid out on

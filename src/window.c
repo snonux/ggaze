@@ -2205,40 +2205,10 @@ ggaze_window_tool_drag(GgazeWindow *p_win, GgazeViewerDragPhase e_phase,
    tool_ctrl_drag(p_win->p_tool_ctrl, e_phase, d_x, d_y);
 }
 
-guint
-ggaze_window_enhance_render_count(GgazeWindow *p_win) {
-   g_return_val_if_fail(GGAZE_IS_WINDOW(p_win), 0);
-   return (enhance_ctrl_get_render_count(p_win->p_enhance_ctrl));
-}
-
-guint
-ggaze_window_enhance_preview_count(GgazeWindow *p_win) {
-   g_return_val_if_fail(GGAZE_IS_WINDOW(p_win), 0);
-   return (enhance_ctrl_get_preview_count(p_win->p_enhance_ctrl));
-}
-
-guint
-ggaze_window_enhance_managed_fetch_count(GgazeWindow *p_win) {
-   g_return_val_if_fail(GGAZE_IS_WINDOW(p_win), 0);
-   return (enhance_ctrl_get_managed_fetch_count(p_win->p_enhance_ctrl));
-}
-
-gboolean
-ggaze_window_enhance_has_managed_original(GgazeWindow *p_win) {
-   g_return_val_if_fail(GGAZE_IS_WINDOW(p_win), FALSE);
-   return (enhance_ctrl_has_managed_original(p_win->p_enhance_ctrl));
-}
-
-guint
-ggaze_window_enhance_source_count(GgazeWindow *p_win) {
-   g_return_val_if_fail(GGAZE_IS_WINDOW(p_win), 0);
-   return (enhance_ctrl_get_source_count(p_win->p_enhance_ctrl));
-}
-
-guint
-ggaze_window_enhance_thumb_launch_count(GgazeWindow *p_win) {
-   g_return_val_if_fail(GGAZE_IS_WINDOW(p_win), 0);
-   return (enhance_ctrl_get_thumb_launch_count(p_win->p_enhance_ctrl));
+struct EnhanceCtrl *
+ggaze_window_get_enhance_ctrl(GgazeWindow *p_win) {
+   g_return_val_if_fail(GGAZE_IS_WINDOW(p_win), NULL);
+   return (p_win->p_enhance_ctrl);
 }
 
 gboolean
@@ -2254,18 +2224,6 @@ ggaze_window_enhance_busy_shown(GgazeWindow *p_win) {
    gboolean b_pill =
       p_win->p_busy != NULL && gtk_widget_get_visible(p_win->p_busy);
    return (b_ctrl && b_pill);
-}
-
-void
-ggaze_window_enhance_set_preview_cap(GgazeWindow *p_win, gint i_max_side) {
-   g_return_if_fail(GGAZE_IS_WINDOW(p_win));
-   enhance_ctrl_set_preview_cap(p_win->p_enhance_ctrl, i_max_side);
-}
-
-gboolean
-ggaze_window_enhance_preview_scale(GgazeWindow *p_win, gdouble *pd_scale) {
-   g_return_val_if_fail(GGAZE_IS_WINDOW(p_win), FALSE);
-   return (enhance_ctrl_get_preview_scale(p_win->p_enhance_ctrl, pd_scale));
 }
 
 gboolean
@@ -2346,58 +2304,27 @@ _space_released_cb(GtkEventControllerKey *p_c, guint u_keyval, guint u_kc,
 #define _NO_GEGL_MSG                                                           \
    "Editing is not available in this build (compiled without GEGL)"
 
+/* The one handler behind every edit action in this build: a (the panel),
+ * x (revert), the menu's edit undo / redo, c / r / [ / ] (the tools are
+ * GEGL operations too) and s (save the edited copy). The actions exist in
+ * every build so the key table's rows resolve; here each of them can only
+ * say why nothing happens. They were nine functions with this one body
+ * (1p4). */
 static void
-_action_enhance(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
+_action_no_gegl(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    (void)p_a;
    (void)p_v;
    _show_status(GGAZE_WINDOW(p_data), _NO_GEGL_MSG);
 }
-/* x reverts GEGL edits, and there are none to revert: say so, like `a`. */
-static void
-_action_edit_revert(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
-   (void)p_a;
-   (void)p_v;
-   _show_status(GGAZE_WINDOW(p_data), _NO_GEGL_MSG);
-}
-/* The edit undo / redo (the menu's; no key reaches them without the panel,
- * so u / Ctrl+z stay the file undo here): nothing to step through. */
-static void
-_action_edit_undo(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
-   (void)p_a;
-   (void)p_v;
-   _show_status(GGAZE_WINDOW(p_data), _NO_GEGL_MSG);
-}
-static void
-_action_edit_redo(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
-   (void)p_a;
-   (void)p_v;
-   _show_status(GGAZE_WINDOW(p_data), _NO_GEGL_MSG);
-}
-/* The c / r / [ / ] tools are GEGL ops too: say so, like `a`. */
-static void
-_action_crop(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
-   (void)p_a;
-   (void)p_v;
-   _show_status(GGAZE_WINDOW(p_data), _NO_GEGL_MSG);
-}
-static void
-_action_straighten(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
-   (void)p_a;
-   (void)p_v;
-   _show_status(GGAZE_WINDOW(p_data), _NO_GEGL_MSG);
-}
-static void
-_action_rotate_cw(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
-   (void)p_a;
-   (void)p_v;
-   _show_status(GGAZE_WINDOW(p_data), _NO_GEGL_MSG);
-}
-static void
-_action_rotate_ccw(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
-   (void)p_a;
-   (void)p_v;
-   _show_status(GGAZE_WINDOW(p_data), _NO_GEGL_MSG);
-}
+#define _action_enhance _action_no_gegl
+#define _action_edit_revert _action_no_gegl
+#define _action_edit_undo _action_no_gegl
+#define _action_edit_redo _action_no_gegl
+#define _action_crop _action_no_gegl
+#define _action_straighten _action_no_gegl
+#define _action_rotate_cw _action_no_gegl
+#define _action_rotate_ccw _action_no_gegl
+#define _action_enhance_save _action_no_gegl
 
 GgazeTool
 ggaze_window_get_tool(GgazeWindow *p_win) {
@@ -2423,40 +2350,10 @@ ggaze_window_tool_drag(GgazeWindow *p_win, GgazeViewerDragPhase e_phase,
    (void)d_y;
 }
 
-guint
-ggaze_window_enhance_render_count(GgazeWindow *p_win) {
-   g_return_val_if_fail(GGAZE_IS_WINDOW(p_win), 0);
-   return (0); /* no GEGL, no renders */
-}
-
-guint
-ggaze_window_enhance_preview_count(GgazeWindow *p_win) {
-   g_return_val_if_fail(GGAZE_IS_WINDOW(p_win), 0);
-   return (0); /* no GEGL, no panel, no previews */
-}
-
-guint
-ggaze_window_enhance_managed_fetch_count(GgazeWindow *p_win) {
-   g_return_val_if_fail(GGAZE_IS_WINDOW(p_win), 0);
-   return (0); /* no GEGL, nothing managed */
-}
-
-gboolean
-ggaze_window_enhance_has_managed_original(GgazeWindow *p_win) {
-   g_return_val_if_fail(GGAZE_IS_WINDOW(p_win), FALSE);
-   return (FALSE);
-}
-
-guint
-ggaze_window_enhance_source_count(GgazeWindow *p_win) {
-   g_return_val_if_fail(GGAZE_IS_WINDOW(p_win), 0);
-   return (0); /* no GEGL, no preview */
-}
-
-guint
-ggaze_window_enhance_thumb_launch_count(GgazeWindow *p_win) {
-   g_return_val_if_fail(GGAZE_IS_WINDOW(p_win), 0);
-   return (0);
+struct EnhanceCtrl *
+ggaze_window_get_enhance_ctrl(GgazeWindow *p_win) {
+   (void)p_win;
+   return (NULL); /* no edit controller without GEGL */
 }
 
 gboolean
@@ -2471,19 +2368,6 @@ ggaze_window_enhance_busy_shown(GgazeWindow *p_win) {
    return (FALSE);
 }
 
-void
-ggaze_window_enhance_set_preview_cap(GgazeWindow *p_win, gint i_max_side) {
-   g_return_if_fail(GGAZE_IS_WINDOW(p_win));
-   (void)i_max_side;
-}
-
-gboolean
-ggaze_window_enhance_preview_scale(GgazeWindow *p_win, gdouble *pd_scale) {
-   g_return_val_if_fail(GGAZE_IS_WINDOW(p_win), FALSE);
-   (void)pd_scale;
-   return (FALSE);
-}
-
 gboolean
 ggaze_window_tool_crop_rect(GgazeWindow *p_win, CropRect *p_rect,
                             gint *p_base_w, gint *p_base_h) {
@@ -2492,12 +2376,6 @@ ggaze_window_tool_crop_rect(GgazeWindow *p_win, CropRect *p_rect,
    (void)p_base_w;
    (void)p_base_h;
    return (FALSE); /* no tool, no rectangle */
-}
-static void
-_action_enhance_save(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
-   (void)p_a;
-   (void)p_v;
-   _show_status(GGAZE_WINDOW(p_data), _NO_GEGL_MSG);
 }
 static void
 _action_enhance_n(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
