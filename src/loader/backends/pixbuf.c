@@ -14,14 +14,26 @@
  * huge sparse memfd sized off a JPEG's declared-but-unvalidated SOF header
  * dimensions and stall ~28s before its own internal cap rejects an oversized
  * file (no crash, but an unbounded-latency DoS). _pixbuf_load() therefore
- * peeks a JPEG's declared dimensions with detect_jpeg_peek_dims() (no
- * decoder invoked) and rejects an oversized one up front, mirroring jpeg.c's
+ * reads a JPEG's declared dimensions with detect.h's frame-header walk (no
+ * decoder invoked) and rejects an oversized one -- or one with no frame
+ * header the walk can vouch for -- up front, mirroring jpeg.c's
  * _jpeg_reject_if_oversized() for its own GdkPixbuf call site. With `jpeg`
  * on this guard is unreachable -- jpeg.c claims every JPEG at dispatch, and
  * one that arrives here anyway (the file changed after the sniff) is
  * refused by the fallback gate below before the guard runs -- so the full
  * build's coverage of it is honestly zero; the minimal lane (jpeg off) is
  * where it is exercised.
+ *
+ * The other formats' size guard (task sn4): gdk-pixbuf has no dimension cap
+ * a caller can rely on -- its PNG loader decoded a 12 KB file declaring
+ * 10001x10001 into 100 megapixels, and glycin does not come back at all
+ * from a 43-byte GIF declaring 20000x20000 -- so _pixbuf_bytes_decodable()
+ * also reads the size a PNG, GIF or WebP header declares
+ * (detect_header_within_bounds()) and refuses one over detect.h's caps
+ * before the loader sees the bytes. For the formats with no header read
+ * here (TIFF, ICO, BMP, ...) the decoded pixbuf's size is checked before
+ * it is turned into a texture (pixbuf_util_decode_bytes()): that bounds
+ * the copy and everything downstream, not the decode itself.
  *
  * What this backend cannot guard against on its own (task tb2): on a glycin
  * desktop (Fedora >= 41) gdk-pixbuf forwards formats it has no module for
@@ -90,22 +102,21 @@
 #include "../pixbuf-util.h"
 
 /* Reject p_buf/u_len (the full file, already read into memory) if it is a
- * JPEG whose declared header dimensions exceed GGAZE_JPEG_MAX_SIDE/
- * GGAZE_JPEG_MAX_PIXELS, before handing it to GdkPixbufLoader. Non-JPEG
- * input and JPEGs with no parseable SOF marker pass through untouched (the
- * real loader below produces whatever error is appropriate). See this
- * file's top-of-file comment for why this check exists. */
+ * JPEG whose frame header declares more than GGAZE_JPEG_MAX_SIDE/
+ * GGAZE_JPEG_MAX_PIXELS -- or has no frame header the decoders would agree
+ * on (detect.h, task rn4) -- before handing it to GdkPixbufLoader. "A
+ * JPEG" is anything that begins with an SOI (FF D8), which is what
+ * gdk-pixbuf's own libjpeg module goes by: the sniffer's three-byte
+ * FF D8 FF would let FF D8 00 ... through to it unchecked. Everything else
+ * passes untouched. See this file's top-of-file comment for why this check
+ * exists. */
 static gboolean
 _pixbuf_reject_if_oversized_jpeg(const guint8 *p_buf, gsize u_len,
                                  GError **p_err) {
-   if (detect_format(p_buf, u_len) != GGAZE_FMT_JPEG) {
-      return (TRUE);
-   }
-   guint32 u_w, u_h;
-   if (!detect_jpeg_peek_dims(p_buf, u_len, &u_w, &u_h)) {
-      return (TRUE);
-   }
-   return (detect_jpeg_dims_within_bounds(u_w, u_h, p_err));
+   guint32             u_w = 0, u_h = 0;
+   GgazeJpegPeekStatus e_status =
+      detect_jpeg_peek_dims_from_bytes(p_buf, u_len, &u_w, &u_h);
+   return (detect_jpeg_peek_admits(e_status, u_w, u_h, p_err));
 }
 
 /* The fallback accepts everything the specific backends did not claim --
@@ -123,14 +134,22 @@ _pixbuf_can_load(const guint8 *p_head, gsize u_len) {
  * libjxl) plus the dispatch rule (nothing a specific backend of this build
  * claims -- with libjxl that is what keeps a JXL out) -- on THESE bytes,
  * so the check and the decode cannot be split by a swap of the file
- * between two opens (top-of-file comment) -- then the declared-size guard
- * for a JPEG. TRUE to decode. */
+ * between two opens (top-of-file comment) -- then the declared-size
+ * guards: the frame-header walk for a JPEG, and the size a PNG, GIF or
+ * WebP header declares against the same caps (detect_header_within_
+ * bounds(); task sn4: this used to be the JPEG check alone, and a 12 KB
+ * PNG declaring 10001x10001 decoded to a 100-megapixel texture). A format
+ * with no header this reads (TIFF, ICO, BMP, ...) is bounded after its
+ * decode, in pixbuf_util_decode_bytes(). TRUE to decode. */
 static gboolean
 _pixbuf_bytes_decodable(const guint8 *p_buf, gsize u_len, GError **p_err) {
    if (!loader_sniff_bytes_for_fallback(p_buf, u_len, p_err)) {
       return (FALSE);
    }
-   return (_pixbuf_reject_if_oversized_jpeg(p_buf, u_len, p_err));
+   if (!_pixbuf_reject_if_oversized_jpeg(p_buf, u_len, p_err)) {
+      return (FALSE);
+   }
+   return (detect_header_within_bounds(p_buf, u_len, p_err));
 }
 
 /* The still path: one GdkPixbuf, upright (decision #26), as a texture. */

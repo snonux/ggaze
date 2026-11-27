@@ -209,12 +209,14 @@ test_loader_pixbuf = executable(
 test('loader_pixbuf', test_loader_pixbuf, suite : 'unit', env : fixtures_env)
 
 if libjpeg_dep.found()
+   # The helpers: jpeg_layouts.h (the crafted marker layouts of rn4) and
+   # wait_until.c's budget scale for the "refused within ..." assertions.
    test_loader_jpeg = executable(
       'test_loader_jpeg',
       ['test_loader_jpeg.c', ggaze_conf_h],
-      include_directories : [inc, src_inc],
+      include_directories : [inc, src_inc, test_helpers_inc],
       dependencies : [gdkpixbuf_dep, gtk4_dep, glib_dep, gio_dep],
-      link_with : ggaze_lib,
+      link_with : [ggaze_lib, test_helpers_lib],
       install : false,
    )
    test('loader_jpeg', test_loader_jpeg, suite : 'unit', env : fixtures_env)

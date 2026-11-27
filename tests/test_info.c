@@ -284,12 +284,16 @@ test_oversized_jpeg(void) {
    g_free(c_tmp);
 }
 
+/* The first 64 KiB of a JPEG were all the loader's size guard used to read
+ * (detect.h's former GGAZE_JPEG_PEEK_LEN); the padded files below put the
+ * frame header past it. */
+#define GGAZE_OLD_JPEG_PEEK_PREFIX 65536u
+
 /* Prepend a maximal-length (65533-byte, the largest a JPEG marker segment may
  * legally declare) filler APP0 segment ahead of p_src's SOI+rest, pushing
- * whatever follows (here, an already huge-patched SOF0) past
- * GGAZE_JPEG_PEEK_LEN. Mirrors tests/test_detect.c's direct-unit version of
- * this same construction. Returns a newly g_malloc'd buffer (caller frees
- * with g_free) via *p_out_len. */
+ * whatever follows (p_src's frame header, huge-patched or honest) past
+ * GGAZE_OLD_JPEG_PEEK_PREFIX. Returns a newly g_malloc'd buffer (caller
+ * frees with g_free) via *p_out_len. */
 static guint8 *
 _build_padded_oversized_jpeg(const guint8 *p_src, gsize u_src_len,
                              gsize *p_out_len) {
@@ -310,16 +314,57 @@ _build_padded_oversized_jpeg(const guint8 *p_src, gsize u_src_len,
    return (g_byte_array_free(p_out, FALSE));
 }
 
-/* mu0 review round 3: the CRITICAL bypass. detect_jpeg_peek_dims_from_path()
- * only scans a bounded GGAZE_JPEG_PEEK_LEN (64KB) prefix; a filler marker
- * segment ahead of the huge-patched SOF0 pushes it past that prefix, so the
- * scan used to come back as plain "no SOF found" and _fill_dims() treated
- * that the same as "not a JPEG, safe to proceed" -- reintroducing the exact
- * ~28-30s GdkPixbuf stall this task exists to close, this time freezing the
- * whole UI (info_new() runs on the GTK main thread). Exercises the REAL
- * public entry point (info_new()) and asserts the fixed fail-closed
- * behavior: dimensions stay at their zero default and the call returns fast,
- * not after a multi-second stall. */
+/* Negative of the test below (task rn4): an HONEST 6x3 frame header behind
+ * the same filler -- the layout of a camera JPEG with a full-size EXIF
+ * preview -- is sized. While the guard read a fixed 64 KiB prefix it could
+ * not see this frame header and failed closed: "Size unknown (not
+ * decodable)" on the card of a picture the viewer was showing (101 of the
+ * 601 JPEGs in the local corpus). */
+static void
+test_padded_past_prefix_small_jpeg(void) {
+   const char *c_dir = g_getenv("GGAZE_FIXTURES_DIR");
+   g_assert_nonnull(c_dir);
+   char  *c_src = g_build_filename(c_dir, "plain.jpg", NULL);
+   gchar *p_buf = NULL;
+   gsize  u_len = 0;
+   g_assert_true(g_file_get_contents(c_src, &p_buf, &u_len, NULL));
+   g_free(c_src);
+   gsize   u_padded_len;
+   guint8 *p_padded =
+      _build_padded_oversized_jpeg((guint8 *)p_buf, u_len, &u_padded_len);
+   g_free(p_buf);
+   g_assert_cmpuint(u_padded_len, >, GGAZE_OLD_JPEG_PEEK_PREFIX);
+
+   gchar *c_tmp = NULL;
+   gint i_fd = g_file_open_tmp("ggaze-info-padded-small-XXXXXX", &c_tmp, NULL);
+   g_assert_cmpint(i_fd, >=, 0);
+   g_assert_cmpint((glong)write(i_fd, p_padded, u_padded_len), ==,
+                   (glong)u_padded_len);
+   close(i_fd);
+   g_free(p_padded);
+
+   GFile     *p_file = g_file_new_for_path(c_tmp);
+   GgazeInfo *p_info = info_new(p_file);
+   g_assert_nonnull(p_info);
+   g_assert_cmpint(p_info->i_width, ==, 6);
+   g_assert_cmpint(p_info->i_height, ==, 3);
+   info_delete(p_info);
+   g_object_unref(p_file);
+   unlink(c_tmp);
+   g_free(c_tmp);
+}
+
+/* mu0 review round 3: the CRITICAL bypass. The loader's size guard only
+ * scanned a bounded 64 KiB prefix then; a filler marker segment ahead of
+ * the huge-patched SOF0 pushes it past that prefix, so the scan used to
+ * come back as plain "no SOF found" and _fill_dims() treated that the same
+ * as "not a JPEG, safe to proceed" -- reintroducing the exact ~28-30s
+ * GdkPixbuf stall the guard exists to close, this time freezing the whole
+ * UI (info_new() runs on the GTK main thread). Since rn4 the guard walks
+ * the segments to the frame header wherever it is, so this file has no
+ * size because of what it declares. Exercises the REAL public entry point
+ * (info_new()): dimensions stay at their zero default and the call returns
+ * fast, not after a multi-second stall. */
 static void
 test_padded_past_prefix_oversized_jpeg(void) {
    const char *c_dir = g_getenv("GGAZE_FIXTURES_DIR");
@@ -335,7 +380,7 @@ test_padded_past_prefix_oversized_jpeg(void) {
    guint8 *p_padded =
       _build_padded_oversized_jpeg((guint8 *)p_buf, u_len, &u_padded_len);
    g_free(p_buf);
-   g_assert_cmpuint(u_padded_len, >, GGAZE_JPEG_PEEK_LEN);
+   g_assert_cmpuint(u_padded_len, >, GGAZE_OLD_JPEG_PEEK_PREFIX);
 
    gchar  *c_tmp = NULL;
    GError *p_sub = NULL;
@@ -780,6 +825,8 @@ main(int i_argc, char **c_argv) {
    g_test_add_func("/info/malformed_exif_orientation_format",
                    test_malformed_exif_orientation_format);
    g_test_add_func("/info/oversized_jpeg", test_oversized_jpeg);
+   g_test_add_func("/info/padded_past_prefix_small_jpeg",
+                   test_padded_past_prefix_small_jpeg);
    g_test_add_func("/info/padded_past_prefix_oversized_jpeg",
                    test_padded_past_prefix_oversized_jpeg);
    g_test_add_func("/info/truncated_jxl_fails_fast",

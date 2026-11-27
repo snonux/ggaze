@@ -99,14 +99,14 @@ every build (`tests/test_loader_pixbuf.c` calls `pixbuf_backend.load`
 directly with garbage and with the smallest real JXLs and asserts the
 refusal under both `GGAZE_HAVE_JXL` values). The thumbnail cache read
 gates its entry the same way and decodes a PNG only (below). Where a
-gdk-pixbuf call must take a **path** --
-`gdk_pixbuf_new_from_file_at_scale()` in `loader_load_pixbuf_scaled()` and
-`gdk_pixbuf_get_file_info()` in `loader_peek_dimensions()` -- the sniff is
-one open and the decode another, and a file replaced in between (a rename
-racing a thumbnail pass) reaches gdk-pixbuf unsniffed. That is a rename
-away from the sniff on a local disk, not something an attacker steers, and
-closing it would cost the at-scale JPEG path its 1/8 DCT decode; it is
-documented, not closed.
+gdk-pixbuf decode opens the file **once more** -- the fit-to-size decode in
+`loader_load_pixbuf_scaled()` (a stream fed to a `GdkPixbufLoader`) and
+`gdk_pixbuf_get_file_info()` in `loader_peek_dimensions()` (by path) -- the
+sniff is one open and the decode another, and a file replaced in between (a
+rename racing a thumbnail pass) reaches gdk-pixbuf unsniffed. That is a
+rename away from the sniff on a local disk, not something an attacker
+steers, and closing it would mean holding every source file of a thumbnail
+pass in memory; it is documented, not closed.
 
 **Per-signature minimum** (`detect.c`; signature plus the fixed-size
 mandatory header structure, never entropy data, optional chunks or trailers,
@@ -139,16 +139,52 @@ JXL -- bare codestream or container -- to gdk-pixbuf at all: a valid one
 costs a "not built in" message, a garbage one costs nothing. AVIF/HEIF stay
 on the gdk-pixbuf fallback because their glycin loaders fail fast.
 
-**`loader_peek_dimensions()` order.** A JPEG's size comes from the
-decoder-free SOF scan in `detect.c` (no gdk-pixbuf, no libjpeg decode, every
-build), and that scan *decides* for two of its outcomes: a declared size
-over the cap and a SOF lying past the 64 KB peek prefix both fail closed
-(`FALSE`, gdk-pixbuf never asked -- the same verdict
-`loader_load_pixbuf_scaled()` gives the same file; a header parse that
-decodes no pixels is still a glycin sandbox spawn). A SOF declaring a zero
-side (a DNL-deferred height, legal JPEG) is never reported as a size; it
-and a malformed marker stream defer to gdk-pixbuf's header parse, whose own
-`> 0` check then answers. A format a specific backend claims
+**The JPEG frame-header walk reads what the decoders read, or nothing.**
+Every JPEG decode -- the jpeg backend's two phases, the gdk-pixbuf
+fallback, the thumbnail's at-scale decode -- is preceded by the
+decoder-free walk in `detect.c`, which refuses a declared size over the
+cap. That guard is only as good as the walk's agreement with the decoders,
+so it follows the marker stream as libjpeg's `next_marker()` does (stray
+and `FF` fill bytes skipped, `FF 00` a stuffed zero and no marker; the step
+is `streamread.c`'s, shared with `icc.c` and `intact.c`) and reports **no
+frame header** -- which every caller refuses exactly like an oversized one
+-- wherever the decoders part ways or would give up: `SOS`/`EOI` before any
+`SOFn`; a restart marker, `TEM` or a second `SOI` ahead of the frame header
+(no length for libjpeg, a length-prefixed segment for glycin's zune-jpeg, so
+the bytes behind one are two different files to the two); a segment length
+under 2; the end of the file. It is bounded by segments (1024) and by 64 KiB
+of stray bytes in total, not by a byte prefix: segments are skipped with a
+seek, so a camera JPEG with 100 KiB of EXIF ahead of its frame header costs
+a few reads. Task rn4 replaced a scan that took `FF 00` for a segment
+(hopping over the real frame header to a decoy), answered "not a JPEG, go
+ahead" for a length under 2, and read a fixed 64 KiB prefix (refusing 101 of
+the 601 JPEGs of the local camera corpus). `tests/helpers/jpeg_layouts.h`
+builds the layouts; `tests/test_detect.c` pins the walk against them.
+
+**The cap covers the gdk-pixbuf fallback as well.** gdk-pixbuf has no
+dimension cap a caller can rely on: its PNG loader decoded a 12 KB file
+declaring 10001x10001 into a 100-megapixel texture (718 MB), and glycin
+does not return at all from a 43-byte GIF declaring 20000x20000. So the
+fallback (`pixbuf.c`) and the thumbnail's at-scale decode
+(`loader_load_pixbuf_scaled()`) read the size a PNG's IHDR, a GIF's logical
+screen or a WebP's VP8X / VP8 / VP8L header declares
+(`detect_header_within_bounds()`, on the sniff bytes) and refuse one over
+`GGAZE_IMAGE_MAX_SIDE` / `GGAZE_IMAGE_MAX_PIXELS` with
+`G_IO_ERROR_NOT_SUPPORTED` before any decoder runs -- the verdict
+`loader_peek_dimensions()` already gave such a file. Formats with no header
+read there (TIFF, ICO, BMP, ...) are checked after the decode
+(`pixbuf_util_within_bounds()`), which bounds the texture copy and
+everything downstream but not the decode itself (task sn4).
+
+**`loader_peek_dimensions()` order.** A JPEG's size comes from that walk
+(no gdk-pixbuf, no libjpeg decode, every build), and the walk *decides* for
+two of its outcomes: a declared size over the cap and a file with no frame
+header both fail closed (`FALSE`, gdk-pixbuf never asked -- the same
+verdict `loader_load()` and `loader_load_pixbuf_scaled()` give the same
+file; a header parse that decodes no pixels is still a glycin sandbox
+spawn). A SOF declaring a zero side (a DNL-deferred height, legal JPEG) is
+never reported as a size; it alone defers to gdk-pixbuf's header parse,
+whose own `> 0` check then answers. A format a specific backend claims
 (JXL/AVIF/HEIF) is sized by that backend's decode and *never* by
 `gdk_pixbuf_get_file_info()`, which on a glycin desktop hangs on garbage JXL
 and spawns a sandbox even for a valid one; only the rest use the gdk-pixbuf
@@ -161,16 +197,18 @@ tail of its unread queue and every open the loader makes is closed before
 the next, so the queue alternates and nothing merges). The kernel queues
 `IN_OPEN` inside `openat()` itself, so once `loader_peek_dimensions()` has
 returned the count is exact -- no helper thread, no deadline, no ordering
-assumption: two (sniff + SOF peek) for an oversized header, three when the
-peek legitimately defers to gdk-pixbuf's header parse (zero-height and
-SOF-less vectors), and flipping either verdict fails the count. An earlier
+assumption: two (sniff + frame-header walk) for an oversized header, for a
+file with no frame header and for a sized one, three when the peek
+legitimately defers to gdk-pixbuf's header parse (the zero-height vector),
+and flipping either verdict fails the count. An earlier
 version counted FIFO writer sessions instead, which is only sound for a
 file shorter than every read made of it (a file that exactly fills a
 `read_all()` is satisfied without EOF, the reader closes first, and the
 next open is served by the still-open session): it flaked ~1.5 % of runs
 and could pass the oversized case with the wrong count. The FIFO harness
-is kept for what it is sound for -- proving the two `read_all()` header
-reads (sniff and SOF peek) cope with a file delivered in two chunks.
+is kept for what it is sound for -- proving the two header reads (the
+sniff's `read_all()` and the walk's `read_all()`s over a buffered stream)
+cope with a file delivered in two chunks.
 
 **The thumbnail cache read is gated too, on the bytes it decodes, and
 bounded.** `~/.cache/thumbnails` is shared with every TMS-compliant app,
@@ -349,9 +387,19 @@ streams a low-res `GdkTexture` first, then replaces it.
 
 - freedesktop Thumbnail Managing Standard: `~/.cache/thumbnails/normal`
   (128×128) and `large` (256×256); shared with other compliant apps.
-- Store PNG with `Thumb::URI`, `Thumb::MTime`, `Thumb::Size` keys.
+- Store PNG with `Thumb::URI`, `Thumb::MTime`, `Thumb::Size` keys, the way
+  the standard says to write one: into a temp file in the bucket directory,
+  mode 0600, renamed over the entry when complete (a second window or
+  Nautilus never reads a half-written PNG, and a thumbnail of a private
+  picture is not world-readable); the temp file is removed when the write
+  or the rename fails.
+- A picture smaller than the bucket is cached at its own size, never
+  enlarged to fill it (the cache is shared; a 5x2 PNG is a 5x2 entry).
 - Verify before trust, and re-decode on any mismatch: `Thumb::MTime` must equal
-  the source file's mtime (staleness), and `Thumb::URI`, when present, must
+  the source file's mtime (staleness), `Thumb::Size`, when present, must
+  equal its byte length (the mtime is whole seconds, and `cp -p` /
+  `touch -r` / `exiftool -P` put another picture under the same second),
+  and `Thumb::URI`, when present, must
   equal the source URI — the entry is named only `md5(URI)`, so this is what
   stops a hash collision or another app's entry from displaying the wrong
   picture.

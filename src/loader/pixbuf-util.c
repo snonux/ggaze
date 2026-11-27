@@ -15,6 +15,7 @@
 #include <glib.h>
 
 #include "animation.h"
+#include "detect.h"
 
 GdkPixbuf *
 pixbuf_util_upright(GdkPixbuf *p_pix) {
@@ -68,6 +69,20 @@ pixbuf_util_to_upright_texture(GdkPixbuf *p_pix) {
    return (p_tex);
 }
 
+gboolean
+pixbuf_util_within_bounds(GdkPixbuf *p_pix, GError **p_err) {
+   g_return_val_if_fail(GDK_IS_PIXBUF(p_pix), FALSE);
+   int i_w = gdk_pixbuf_get_width(p_pix);
+   int i_h = gdk_pixbuf_get_height(p_pix);
+   if (i_w <= 0 || i_h <= 0) {
+      g_set_error(p_err, G_IO_ERROR, G_IO_ERROR_FAILED,
+                  "decoded image has no pixels (%dx%d)", i_w, i_h);
+      return (FALSE);
+   }
+   return (detect_dims_within_bounds("decoded image", (guint64)i_w,
+                                     (guint64)i_h, NULL, p_err));
+}
+
 /* Feed p_buf to a fresh GdkPixbufLoader and close it: the one decode both
  * pixbuf_util_decode_bytes() and pixbuf_util_decode_animation_bytes()
  * read their result from. Returns the closed loader (caller unrefs), or
@@ -104,9 +119,122 @@ pixbuf_util_decode_bytes(const guchar *p_buf, gsize u_len, GError **p_err) {
    if (p_pix == NULL) {
       g_set_error(p_err, G_IO_ERROR, G_IO_ERROR_FAILED,
                   "could not decode image (GdkPixbuf produced no pixbuf)");
+   } else if (!pixbuf_util_within_bounds(p_pix, p_err)) {
+      p_pix = NULL; /* the loader's own ref goes with the loader */
    } else {
       g_object_ref(p_pix);
    }
+   g_object_unref(p_loader);
+   return (p_pix);
+}
+
+/* --- decode to fit (pixbuf-util.h, task xn4) ------------------------------ */
+
+/* One read of the source per loader write: gdk-pixbuf's own at-scale
+ * reader uses the same size. */
+#define GGAZE_FIT_CHUNK (64u * 1024u)
+
+/* What the "size-prepared" handler is told and what it found out. */
+typedef struct {
+   int      i_max_px;   /* the box to fit */
+   gboolean b_over_cap; /* the declared size is over detect.h's caps */
+   int      i_w, i_h;   /* that size, for the error message */
+} FitRequest;
+
+/* The module knows the image's size and has not decoded a pixel yet: ask
+ * for a smaller decode when the image does not fit, and for nothing when
+ * it does (the default is the image's own size -- asking for i_max_px
+ * there is what enlarged small pictures). A size over the caps is only
+ * noted; the feeder stops and reports it. */
+static void
+_fit_on_size_prepared(GdkPixbufLoader *p_loader, int i_w, int i_h,
+                      gpointer p_data) {
+   FitRequest *p_fit = (FitRequest *)p_data;
+   if (i_w <= 0 || i_h <= 0) {
+      return; /* nothing to scale; the module reports its own error */
+   }
+   if (!detect_dims_within_bounds("image", (guint64)i_w, (guint64)i_h, NULL,
+                                  NULL)) {
+      p_fit->b_over_cap = TRUE;
+      p_fit->i_w        = i_w;
+      p_fit->i_h        = i_h;
+      return;
+   }
+   int i_long = MAX(i_w, i_h);
+   if (i_long <= p_fit->i_max_px) {
+      return;
+   }
+   gdouble d_scale = (gdouble)p_fit->i_max_px / (gdouble)i_long;
+   gdk_pixbuf_loader_set_size(p_loader, MAX(1, (int)(i_w * d_scale + 0.5)),
+                              MAX(1, (int)(i_h * d_scale + 0.5)));
+}
+
+/* Read p_in to its end into p_loader, a chunk at a time, stopping early
+ * once the handler has seen an over-cap size. FALSE with p_err set when a
+ * read or a write fails (a cancelled read included). */
+static gboolean
+_fit_feed(GdkPixbufLoader *p_loader, GInputStream *p_in,
+          const FitRequest *p_fit, GCancellable *p_cancel, GError **p_err) {
+   guint8  *p_chunk = g_malloc(GGAZE_FIT_CHUNK);
+   gboolean b_ok    = TRUE;
+   while (b_ok && !p_fit->b_over_cap) {
+      gssize i_n =
+         g_input_stream_read(p_in, p_chunk, GGAZE_FIT_CHUNK, p_cancel, p_err);
+      if (i_n <= 0) {
+         b_ok = (i_n == 0);
+         break;
+      }
+      b_ok = gdk_pixbuf_loader_write(p_loader, p_chunk, (gsize)i_n, p_err);
+   }
+   g_free(p_chunk);
+   return (b_ok);
+}
+
+/* Close p_loader after its feed and take its pixbuf (a new ref), or NULL
+ * with p_err set. A loader is always closed before it is dropped (see
+ * _closed_loader_over_bytes()); the close's own error only counts when the
+ * feed went well and the size was acceptable, as it did for
+ * gdk_pixbuf_new_from_file_at_scale(). */
+static GdkPixbuf *
+_fit_finish(GdkPixbufLoader *p_loader, const FitRequest *p_fit, gboolean b_fed,
+            GError **p_err) {
+   gboolean b_closed = gdk_pixbuf_loader_close(
+      p_loader, (b_fed && !p_fit->b_over_cap) ? p_err : NULL);
+   if (p_fit->b_over_cap) {
+      /* Reported whether or not an error is pending from the feed: the
+       * size is the reason the file is refused. */
+      g_clear_error(p_err);
+      detect_dims_within_bounds("image", (guint64)p_fit->i_w,
+                                (guint64)p_fit->i_h, NULL, p_err);
+      return (NULL);
+   }
+   if (!b_fed || !b_closed) {
+      return (NULL);
+   }
+   GdkPixbuf *p_pix = gdk_pixbuf_loader_get_pixbuf(p_loader);
+   if (p_pix == NULL) {
+      g_set_error(p_err, G_IO_ERROR, G_IO_ERROR_FAILED,
+                  "could not decode image (GdkPixbuf produced no pixbuf)");
+      return (NULL);
+   }
+   /* A module that never announced its size was never asked to fit. */
+   if (!pixbuf_util_within_bounds(p_pix, p_err)) {
+      return (NULL);
+   }
+   return (GDK_PIXBUF(g_object_ref(p_pix)));
+}
+
+GdkPixbuf *
+pixbuf_util_decode_stream_to_fit(GInputStream *p_in, int i_max_px,
+                                 GCancellable *p_cancel, GError **p_err) {
+   g_return_val_if_fail(G_IS_INPUT_STREAM(p_in), NULL);
+   g_return_val_if_fail(i_max_px > 0, NULL);
+   FitRequest       st_fit   = {.i_max_px = i_max_px};
+   GdkPixbufLoader *p_loader = gdk_pixbuf_loader_new();
+   g_signal_connect(p_loader, "size-prepared",
+                    G_CALLBACK(_fit_on_size_prepared), &st_fit);
+   gboolean   b_fed = _fit_feed(p_loader, p_in, &st_fit, p_cancel, p_err);
+   GdkPixbuf *p_pix = _fit_finish(p_loader, &st_fit, b_fed, p_err);
    g_object_unref(p_loader);
    return (p_pix);
 }
