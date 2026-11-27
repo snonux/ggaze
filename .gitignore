@@ -2,6 +2,8 @@
 /build/
 /sample-images
 /build-*/
+# ...but not the build helper scripts (the pattern above matches the name)
+!/build-aux/
 *.o
 *.obj
 *.gcno

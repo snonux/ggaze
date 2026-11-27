@@ -66,8 +66,8 @@ src_inc = include_directories('src')
 
 # --- ggaze library: the app + window (shared between the executable and
 #     tests so the GApplication/GtkApplicationWindow code is exercised without
-#     duplicating sources). Plain-C modules will join this library as they
-#     land (navigator, trash, mover, ...).
+#     duplicating sources). Every module is in it: the plain-C ones too,
+#     so their unit tests link the same objects the app runs.
 ggaze_src = files(
       'src/app.c',
       'src/window.c',

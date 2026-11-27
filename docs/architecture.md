@@ -3,62 +3,14 @@
 Layered: a thin GTK shell over a small set of focused C modules. Each module
 has one job and a narrow interface; the UI never calls decoders directly.
 
-## Module sketch
+## Modules
 
-```
-ggaze
-├── main.c                # entry point, CLI arg parsing, GtkApplication setup
-├── app/                  # GApplication, GActions (open, quit, prefs), single-instance
-├── window.{c,h}          # GgazeWindow : GtkApplicationWindow — owns the layout, switches grid/large
-├── viewer.{c,h}          # GgazeViewer : GtkWidget — large single-image canvas, zoom/pan, displays a GdkTexture
-├── gridview.{c,h}        # GgazeGrid : GtkGridView/FlowLayout — thumbnail overview of the folder
-├── trash.{c,h}          # .Trash folder management + permanent delete; restore/undo
-├── mover.{c,h}          # configurable move destinations; move marked set into a dir (undoable)
-├── opener.{c,h}         # configurable external programs; launch current image (GSubprocess)
-├── runner.{c,h}          # configurable shell scripts; async run via /bin/sh -c, rescan on done
-├── enhancer.{c,h}        # (optional) GEGL quick-enhance presets; non-destructive apply + export copy
-├── enhancer-preview.c    # (optional) the live preview's scaled-down source, its render, the card thumbnails (enhancer-gegl.h; enhancer-private.h shares enhancer.c's load/chain)
-├── preview-scale.{c,h}   # how far the live preview is scaled down + which GEGL properties are pixel lengths, plain C
-├── logical-size.{c,h}    # the image size a (scaled-down) texture stands for, as qdata on the texture
-├── clipboard.{c,h}       # image/png (displayed texture) or file-URI content providers (no state)
-├── viewload.{c,h}        # large-view load pipeline: texture LRU, one active load, prefetch, last-write-wins
-├── info-overlay.{c,h}    # EXIF card + histogram + status line over the stack (async gather, auto-hide)
-├── histogram.{c,h}       # RGB/luminance binner over the displayed texture (plain C, subsampled)
-├── histogram-view.{c,h}  # GgazeHistogramView : GtkWidget — snapshot-drawn plot inside the card
-├── save-gate.{c,h}       # Save/Discard/Cancel prompt gate every discarding continuation funnels through
-├── delete-confirm.{c,h}  # >1-target permanent-delete confirm (captured targets, folder re-check)
-├── dialog-util.{c,h}     # alert-dialog toplevel lookup shared by the two dialog modules
-├── enhance-ctrl.{c,h}    # (optional) enhance feature controller: mask, previews, side panel, saved flag, async save, edit undo/redo
-├── edit-history.{c,h}    # bounded undo/redo of edit steps over whole edit snapshots (32-bit mask + strengths + transform), with runs and a remap for a changed preset list, plain C
-├── preset-strength.{c,h} # a preset graph's one tunable number {s:DEFAULT:MIN..MAX[:STEP]}: parse, clamp, step, C-locale text, plain C
-├── enhance-ui.{c,h}      # (optional) pure enhance side-panel widget construction
-├── popup_list.{c,h}      # shared hotkey list popover (e / ! / m)
-├── undo.{c,h}            # which of trash/move `u` undoes
-├── pathutil.{c,h}        # stem/ext split, safe mkdir -p, non-colliding child names
-├── settings-pair.{c,h}   # the (name, value) pair of the a(ss) settings lists
-├── ggaze-enums.h         # the shared preference enums (sort, background, scroll)
-├── loader/
-│   ├── loader.{c,h}      # sync + async load API; sniff, dispatch, explicit pixbuf fallback
-│   ├── detect.{c,h}      # sniff format from contents (magic), not extension; dimension caps
-│   ├── animation.{c,h}   # animated GIF/WebP: decoder-free frame probe, playback budget, delay clamp, frame store, texture <-> frames channel
-│   ├── pixbuf-util.{c,h} # GdkPixbuf -> upright GdkTexture (shared by three decoders); bytes -> pixbuf / animation decode; animation -> one owned texture per frame
-│   └── backends/         # one file per format family, behind a backend struct
-│       ├── pixbuf.c      # fallback via GdkPixbuf (PNG/GIF/WebP/TIFF/ICO, JPEG without libjpeg)
-│       ├── jpeg.c        # libjpeg-turbo: progressive low-res preview + full decode
-│       ├── jxl.c         # libjxl
-│       ├── avif.c        # libavif
-│       └── heif.c        # libheif
-├── croprect.{c,h}        # crop rectangle rules (move/resize/aspect/hit/drag/turn), plain C
-├── gesture-math.{c,h}    # zoom about a point + pinch / swipe / two-finger-tap rules, plain C
-├── transform.{c,h}       # rotate 90 / straighten / crop state + the sizes everyone agrees on, plain C
-├── tool-ctrl.{c,h}       # the modal c / R tool session over the viewer (GEGL only)
-├── navigator.{c,h}       # directory listing, sort, filter, prev/next, wrap, marks, monitor; "changed" carries flags
-├── thumbnail.{c,h}      # freedesktop thumbnail cache (normal/large/x-large), bounded pool
-├── texturecache.{c,h}   # bounded LRU of decoded textures, stamp-validated
-├── settings.{c,h}       # GSettings schema wrapper
-├── prefs.{c,h}          # Preferences dialog
-└── shortcuts.{c,h}      # the ONE key table: bindings, ? help, header tooltips, menu labels
-```
+The module list -- one line per `src/` file, what it owns -- is the "Module
+map" in [`AGENTS.md`](../AGENTS.md#module-map). It lives there only (a
+second copy here drifted: it lacked `fileops`, `edit-mode`, `icc`,
+`streamread` and `loader/intact`), and a unit test fails when a source file
+is missing from it. The sections below describe how the modules work
+together.
 
 ## Responsibilities
 
@@ -121,8 +73,8 @@ ggaze
   `GtkGestureSwipe` emits `navigate` (the window gates it like `h`/`l`),
   and a two-finger tap emits `toggle-info` (the window activates
   `win.info`) — intents only, no window action names in the viewer.
-- **gridview** — the *thumbnail* view. A `GtkGridView` (or `GtkFlowBox`)
-  backed by a `GListModel` of the navigator's files, each cell rendered from
+- **gridview** — the *thumbnail* view. A `GtkFlowBox` whose cells are
+  reconciled in place with the navigator's listing, each cell rendered from
   the `thumbnail` cache. Thumbnail size is adjustable (`+`/`-`); cells reflow
   to fit the window. Size comes from GSettings `thumbnail-size`. Selection
   follows the navigator cursor. Double-click / `Enter` switches to large view

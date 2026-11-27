@@ -1,4 +1,4 @@
-# ggaze executable. The app/window code lives in libggae (see meson.build); the
+# ggaze executable. The app/window code lives in libggaze (see meson.build); the
 # executable only adds the entry point and the --version CLI option.
 
 ggaze_exe = executable('ggaze',

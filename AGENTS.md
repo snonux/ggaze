@@ -25,6 +25,10 @@ meson test -C build --suite integration
 meson setup -Db_coverage=true build-cov && ninja -C build-cov
 meson test -C build-cov && ninja -C build-cov coverage
 
+# run the tree's build without installing (builds build/, points
+# GSETTINGS_SCHEMA_DIR at it; no args = the current directory)
+./run-ggaze [FILE|FOLDER]
+
 # leak check (run after every major feature — see "Memory" below)
 meson setup build-asan -Db_sanitize=address,undefined
 ASAN_OPTIONS=detect_leaks=1:abort_on_error=1 G_DEBUG=gc-friendly \
@@ -146,13 +150,15 @@ when adding an optional backend — gate code with `GGAZE_HAVE_*` from
   whose path == `navigator.current` (**last-write-wins**).
 - Bounded `GdkTexture` LRU (cap 4) to bound memory.
 - Plain-C modules (`navigator`, `loader`, `detect`, `animation`,
-  `thumbnail`, `trash`, `mover`, `opener`, `runner`, `enhancer`, `info`,
+  `thumbnail`, `trash`, `fileops`, `mover`, `opener`, `runner`,
+  `enhancer`, `info`,
   `histogram`, `texturecache`, `clipboard`, `viewload`, `pathutil`,
   `settings-pair`, `undo`, `croprect`, `transform`, `gesture-math`, `icc`,
   `streamread`, `intact`, `edit-history`, `preset-strength`,
   `preview-scale`, `logical-size`) own no
   GtkWidget and are
-  unit-tested standalone.
+  unit-tested standalone (`clipboard` is the exception: its content
+  providers need a GdkDisplay, so its tests sit in the integration track).
 - An animated GIF/WebP is **one texture per file** like any still: the
   loader returns its first frame with the other frames attached as
   textures of their own (`loader/animation.h`, decoded and COPIED on the
@@ -169,6 +175,10 @@ starting the next feature: ASan build + `G_DEBUG=gc-friendly`, full test suite
 the next milestone. See `docs/IMPLEMENTATION.md` "Memory-leak profiling".
 
 ## Module map
+
+This is the ONE module list (`docs/architecture.md` links here). Every
+`src/**/*.c` must appear in it: `build-aux/check-module-map.sh`, run by the
+`module_map` unit test, fails otherwise.
 
 ```
 src/main.c            entry, CLI, GtkApplication
@@ -187,6 +197,7 @@ src/delete-confirm.{c,h} >1-target permanent-delete confirm
 src/dialog-util.{c,h} alert-dialog toplevel lookup shared by the dialog modules
 src/navigator.{c,h}   dir listing, sort/filter, marks, GFileMonitor; "changed" carries GgazeNavChange flags
 src/trash.{c,h}       .Trash bin + permanent delete + restore + empty
+src/fileops.{c,h}     trash / delete / move / undo POLICY over navigator + trash + mover + undo: targets, background worker (key-press order), placeholders, cursor after a removal, the status wording (plain C)
 src/mover.{c,h}       configurable move destinations (undoable)
 src/opener.{c,h}      configurable external programs
 src/runner.{c,h}      configurable shell scripts (async /bin/sh -c, single-pass %f/%d)

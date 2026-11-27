@@ -115,6 +115,14 @@ test_bootstrap = executable(
 )
 test('bootstrap', test_bootstrap, suite : 'unit')
 
+# The AGENTS.md module map must list every source file (0p4): it is the one
+# module list, and nothing kept it complete before -- src/fileops.c was
+# missing from it for two months.
+test('module_map',
+   find_program('../build-aux/check-module-map.sh'),
+   args : [meson.project_source_root()],
+   suite : 'unit')
+
 # test_app runs the ggaze binary as a subprocess; meson passes its path.
 test_app = executable(
    'test_app',
