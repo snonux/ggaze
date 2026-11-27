@@ -1,43 +1,115 @@
 # ggaze CI — Woodpecker (codeberg-native).
 #
-# Three lanes (see docs/IMPLEMENTATION.md Phase 0):
-#   minimal  all optional backends disabled (jpeg included: only then is
+# Five lanes, one build each. Two feature sets:
+#   minimal  every optional backend disabled (jpeg included: only then is
 #            GGAZE_HAVE_ANY_BACKEND 0 and the loader's #else branches
-#            compiled at all); plain GdkPixbuf viewer.
-#   gegl     gegl=enabled (+ jxl/avif/heif/jpeg auto) — keeps the optional
-#            path from bit-rotting. libjpeg-turbo-devel is installed so
-#            jpeg=auto finds it: colour-managed JPEGs on the enhance path
-#            need the libjpeg check pass (loader/intact.c), without which
-#            every JPEG keeps the loader path (the tests cover both).
-#            lcms2-devel: the enhancer opens CMYK profiles with LCMS before
-#            babl does (babl-devel pulls it in; named for clarity). The
-#            lane also builds gegl=enabled jpeg=disabled a second time and
-#            runs its unit suite only: that build is the one where every
-#            JPEG must keep the loader path (no libjpeg to check it with),
-#            which no other lane compiles; its integration suites add
-#            nothing the unit ones do not pin for that branch.
-#   asan     the same minimal build (jpeg disabled too) under
-#            AddressSanitizer + UBSan (also drives the per-feature
-#            leak-check tasks).
+#            compiled at all); the plain GdkPixbuf viewer.
+#   full     gegl, jxl, avif, heif and jpeg all `enabled`, not `auto`: a
+#            missing -devel package then fails `meson setup` instead of
+#            quietly building a smaller ggaze. This is the only place the
+#            three src/loader/backends/{jxl,avif,heif}.c and their unit
+#            suites are compiled. libjpeg-turbo-devel: colour-managed JPEGs
+#            on the enhance path need the libjpeg check pass
+#            (loader/intact.c). lcms2-devel: the enhancer opens CMYK
+#            profiles with LCMS before babl does (babl-devel pulls it in;
+#            named for clarity).
 #
-# The coverage gate runs in the minimal lane and is "warn" until M10, after
-# which it is flipped to fail (see docs/IMPLEMENTATION.md Cross-cutting).
+# The lanes:
+#   minimal    minimal features.
+#   gegl       full features. Also builds gegl=enabled jpeg=disabled a
+#              second time and runs its unit suite only: that build is the
+#              one where every JPEG must keep the loader path (no libjpeg to
+#              check it with), which no other lane compiles; its integration
+#              suites add nothing the unit ones do not pin for that branch.
+#   coverage   full features with -Db_coverage=true, both test tracks, then
+#              build-aux/coverage-gate.sh: every plain-C module of the
+#              AGENTS.md list must have at least 80 % of its lines run, or
+#              the lane fails. Full features because `enhancer` and
+#              `loader/intact` exist only with GEGL; both tracks because
+#              `clipboard` is a plain-C module whose tests need a display.
+#              A lane of its own, so no other lane tests an instrumented
+#              binary and none builds twice for it.
+#   asan       minimal features under AddressSanitizer + UBSan.
+#   asan-gegl  full features under AddressSanitizer + UBSan: the GEGL edit
+#              code, loader/intact.c (setjmp/longjmp around libjpeg) and the
+#              four optional decode backends. The local leak check
+#              (AGENTS.md, "Memory") is this build with the features left
+#              on `auto`.
+#
+# Sanitizer lanes. ASAN_OPTIONS and G_DEBUG are the leak check's own
+# (AGENTS.md). UBSAN_OPTIONS is deliberately NOT set: `meson test` then
+# supplies halt_on_error=1:abort_on_error=1:print_stacktrace=1, so an
+# undefined-behaviour report fails its suite instead of scrolling past in a
+# green one. LSAN_OPTIONS is not set either: tests/meson.build points each
+# suite that needs it at tests/lsan_suppressions.txt by absolute path, the
+# same wiring a local run gets; a lane-wide setting would only hand the
+# third-party suppressions to suites that have no use for them.
+#
+# asan-gegl links libgomp into every executable (-Dc_link_args). ggaze does
+# not use OpenMP; four of fedora:40's GEGL modules do, and gegl_init()
+# loads modules (gegl_module_new) that are unloaded again before the
+# process ends. When that takes libgomp out with them, the 96 bytes its
+# constructor allocated are lost -- twice per process -- and LSan cannot
+# say whose they were: its frame-pointer unwinder stops inside libgomp,
+# which is no longer mapped when the report is written, so the stack reads
+# `calloc <- <unknown module>` and no suppression can name it. Seven suites
+# failed on those 192 bytes (enhancer, enhancer_preview, enhancer_icc,
+# window, settings_ui, shortcut, enhance_flow). With libgomp resident its
+# constructor runs once and its memory stays reachable.
+# (fast_unwind_on_malloc=0 works too -- the full stack ends in
+# gegl_post_parse_hook <- gegl_init, which tests/lsan_suppressions.txt
+# names -- but the integration track then takes nearly three times as long,
+# long enough to trip a wall-clock assertion in enhance_flow.)
+#
+# The display. The integration track is `xvfb-run -a` around ONE `meson
+# test` per lane (lanes never share a display; AGENTS.md, "Run integration
+# lanes one at a time"). The screen is named: fedora:40's xvfb-run defaults
+# to 640x480, and the suites lay out windows up to 1280x800 -- on the
+# default three of them fail on geometry (settings_ui, grid_cancel,
+# enhance_flow), not on anything they test.
+#
+# TEST_TIMEOUT_MULT multiplies every suite's meson timeout (`meson test
+# -t`). It is 3 even in the plain lanes because of one subtest:
+# loader_pixbuf's /loader/pixbuf/gif_too_large_to_walk_is_refused_unread
+# hands gdk-pixbuf a 64 MiB file of junk behind a GIF header, and
+# fedora:40's gdk-pixbuf 2.42 GIF loader spends most of a minute over it
+# in memmove (gif_read() -> g_array_remove_range()): the suite takes 38 to
+# 44 s in a plain build and 55 s with coverage (measured in a fedora:40
+# container), against the 30 s it has by default. The instrumented lanes
+# get 4, their binaries being slower throughout.
+#
+# KNOWN RED: no multiplier gets that subtest through the two asan lanes.
+# ASan's memmove is a plain byte loop, and under it the subtest alone had
+# not finished after 15 minutes; both lanes time out in loader_pixbuf (at
+# 120 s) and stop there, before their integration track -- which passes
+# when run regardless. The cure is in the subtest or in what the loader
+# feeds gdk-pixbuf, not here -- see task zo4.
 
 matrix:
   include:
     - LANE: minimal
       MESON_OPTS: "-Dgegl=disabled -Djxl=disabled -Davif=disabled -Dheif=disabled -Djpeg=disabled"
-      RUN_COVERAGE: "yes"
+      TEST_TIMEOUT_MULT: "3"
       G_DEBUG: ""
       ASAN_OPTIONS: ""
     - LANE: gegl
-      MESON_OPTS: "-Dgegl=enabled"
-      RUN_COVERAGE: "no"
+      MESON_OPTS: "-Dgegl=enabled -Djxl=enabled -Davif=enabled -Dheif=enabled -Djpeg=enabled"
+      TEST_TIMEOUT_MULT: "3"
+      G_DEBUG: ""
+      ASAN_OPTIONS: ""
+    - LANE: coverage
+      MESON_OPTS: "-Dgegl=enabled -Djxl=enabled -Davif=enabled -Dheif=enabled -Djpeg=enabled -Db_coverage=true"
+      TEST_TIMEOUT_MULT: "4"
       G_DEBUG: ""
       ASAN_OPTIONS: ""
     - LANE: asan
       MESON_OPTS: "-Dgegl=disabled -Djxl=disabled -Davif=disabled -Dheif=disabled -Djpeg=disabled -Db_sanitize=address,undefined"
-      RUN_COVERAGE: "no"
+      TEST_TIMEOUT_MULT: "4"
+      G_DEBUG: "gc-friendly"
+      ASAN_OPTIONS: "detect_leaks=1:abort_on_error=1"
+    - LANE: asan-gegl
+      MESON_OPTS: "-Dgegl=enabled -Djxl=enabled -Davif=enabled -Dheif=enabled -Djpeg=enabled -Db_sanitize=address,undefined -Dc_link_args=-Wl,--no-as-needed,-lgomp,--as-needed"
+      TEST_TIMEOUT_MULT: "4"
       G_DEBUG: "gc-friendly"
       ASAN_OPTIONS: "detect_leaks=1:abort_on_error=1"
 
@@ -49,12 +121,13 @@ steps:
     image: fedora:40
     # One map entry per variable: Woodpecker substitutes matrix values as
     # text, so a single "VAR=value VAR=value" matrix string would make
-    # `environment` a string, not the map it must be. Empty outside asan.
+    # `environment` a string, not the map it must be. Empty outside the
+    # sanitizer lanes.
     environment:
       G_DEBUG: "${G_DEBUG}"
       ASAN_OPTIONS: "${ASAN_OPTIONS}"
     commands:
-      # fedora:40 package names (verified in a fedora:40 container, gg2):
+      # fedora:40 package names (each verified in a fedora:40 container):
       # clang-format ships in clang-tools-extra; libexif-devel is the
       # mandatory EXIF dependency (meson.build); desktop-file-utils provides
       # update-desktop-database for data/meson.build's gnome.post_install();
@@ -64,29 +137,48 @@ steps:
           pkgconf-pkg-config xorg-x11-server-Xvfb
           gtk4-devel glib2-devel libadwaita-devel libexif-devel
           desktop-file-utils libasan libubsan
+      # The full feature set. libjxl-devel (0.8.4), libavif-devel (1.0.4)
+      # and libheif-devel (1.19.7) are all in fedora:40's own repositories.
+      # Fedora's libheif carries no HEVC decoder, though, and HEIC is HEVC:
+      # with it alone the heif backend builds and then cannot decode
+      # tests/fixtures/tiny.heic ("No decoding plugin installed for this
+      # compression format"), which fails the loader_heif suite -- it has
+      # no skip for a missing decoder. The decoder plugin (libde265) is
+      # RPM Fusion's libheif-freeworld, built against the same libheif
+      # version; installing it is what makes the heif backend's decode path
+      # run in CI at all.
       - |
-        if [ "$LANE" = "gegl" ]; then
-          dnf install -y --setopt=install_weak_deps=False gegl04-devel babl-devel \
-            lcms2-devel libjpeg-turbo-devel
+        case "$LANE" in
+          gegl|coverage|asan-gegl)
+            dnf install -y --setopt=install_weak_deps=False \
+              gegl04-devel babl-devel lcms2-devel libjpeg-turbo-devel \
+              libjxl-devel libavif-devel libheif-devel
+            dnf install -y --setopt=install_weak_deps=False \
+              https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-40.noarch.rpm
+            dnf install -y --setopt=install_weak_deps=False libheif-freeworld
+            ;;
+        esac
+      # gcovr (7.2 on fedora:40) reads the gcov counters for the gate.
+      - |
+        if [ "$LANE" = "coverage" ]; then
+          dnf install -y --setopt=install_weak_deps=False gcovr
         fi
       - meson setup build $MESON_OPTS
       - ninja -C build
       - clang-format --dry-run --Werror $(git ls-files '*.c' '*.h')
+      - meson test -C build --suite unit --print-errorlogs
+          -t $TEST_TIMEOUT_MULT
+      - xvfb-run -a -s "-screen 0 1280x1024x24"
+          meson test -C build --suite integration --print-errorlogs
+          -t $TEST_TIMEOUT_MULT
       - |
-        if [ "$RUN_COVERAGE" = "yes" ]; then
-          # lcov/genhtml not installed in Phase 0 (gate warns until M10);
-          # add lcov + (perl-Dot-Graph or genhtml) here when M10 flips the
-          # coverage gate to fail.
-          meson setup -Db_coverage=true build-cov $MESON_OPTS
-          ninja -C build-cov
-          meson test -C build-cov
-          ninja -C build-cov coverage || echo "coverage: lcov/genhtml not installed (warn)"
+        if [ "$LANE" = "coverage" ]; then
+          build-aux/coverage-gate.sh build
         fi
-      - meson test -C build --suite unit
-      - xvfb-run -a meson test -C build --suite integration
       - |
         if [ "$LANE" = "gegl" ]; then
           meson setup build-nojpeg $MESON_OPTS -Djpeg=disabled
           ninja -C build-nojpeg
-          meson test -C build-nojpeg --suite unit
+          meson test -C build-nojpeg --suite unit --print-errorlogs \
+            -t $TEST_TIMEOUT_MULT
         fi
