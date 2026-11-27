@@ -14,6 +14,7 @@
 #include <gio/gio.h>
 #include <glib.h>
 #include <glib/gstdio.h>
+#include <unistd.h>
 
 #include "temp_dir.h"
 
@@ -731,6 +732,152 @@ add_restore_tests(void) {
                    test_empty_clears_every_batch);
 }
 
+/* --- an Empty Trash that does not get through (8p4) -------------------------
+ */
+
+/* Make the binned copy .Trash/c_name impossible to delete, for any user: it
+ * becomes a directory with a file in it (g_file_delete does not recurse). */
+static void
+make_undeletable(const char *c_dir, const char *c_name) {
+   char *c_path  = g_build_filename(c_dir, ".Trash", c_name, NULL);
+   char *c_child = g_build_filename(c_path, "x", NULL);
+   g_assert_cmpint(g_unlink(c_path), ==, 0);
+   g_assert_cmpint(g_mkdir(c_path, 0700), ==, 0);
+   g_assert_true(g_file_set_contents(c_child, "x", 1, NULL));
+   g_free(c_child);
+   g_free(c_path);
+}
+
+/* 8p4: Empty Trash stops at a file it cannot delete. It used to clear the
+ * undo all the same, so what was LEFT in .Trash -- the very file the error
+ * was about -- could no longer be brought back with `u`. The record is kept
+ * for what is still there, and goes once the file really is deleted. */
+static void
+test_empty_failure_keeps_what_is_left_undoable(void) {
+   char   *c_dir  = make_temp_dir();
+   GFile  *p_a    = write_file(c_dir, "a.jpg");
+   GFile  *p_dirf = g_file_new_for_path(c_dir);
+   Trash  *p_t    = trash_new(p_dirf);
+   GError *p_err  = NULL;
+   g_assert_true(trash_bin(p_t, p_a, &p_err));
+   g_assert_no_error(p_err);
+   make_undeletable(c_dir, "a.jpg");
+
+   guint u_done = 99;
+   g_assert_false(trash_empty(p_t, &u_done, &p_err));
+   g_assert_error(p_err, G_IO_ERROR, G_IO_ERROR_NOT_EMPTY);
+   g_clear_error(&p_err);
+   g_assert_cmpuint(u_done, ==, 0);
+   g_assert_cmpuint(trash_count(p_t), ==, 1);
+   g_assert_true(trash_can_undo(p_t)); /* it is still in .Trash */
+
+   char *c_child = g_build_filename(c_dir, ".Trash", "a.jpg", "x", NULL);
+   g_assert_cmpint(g_unlink(c_child), ==, 0); /* deletable now */
+   g_free(c_child);
+   g_assert_true(trash_empty(p_t, &u_done, &p_err));
+   g_assert_no_error(p_err);
+   g_assert_cmpuint(u_done, ==, 1);
+   g_assert_false(trash_can_undo(p_t));
+
+   trash_delete(p_t);
+   g_object_unref(p_a);
+   g_object_unref(p_dirf);
+   ggtest_cleanup_temp_dir(c_dir);
+}
+
+/* The other half: what a failed Empty Trash DID delete is forgotten, what
+ * it left is remembered -- whichever of the two files the directory listing
+ * yields first (a.jpg cannot be deleted; b.jpg can, and is if it comes
+ * first). Every restore that is still offered must then succeed. */
+static void
+test_empty_failure_forgets_only_what_it_deleted(void) {
+   char   *c_dir  = make_temp_dir();
+   GFile  *p_a    = write_file(c_dir, "a.jpg");
+   GFile  *p_b    = write_file(c_dir, "b.jpg");
+   GFile  *p_dirf = g_file_new_for_path(c_dir);
+   Trash  *p_t    = trash_new(p_dirf);
+   GError *p_err  = NULL;
+   g_assert_true(trash_bin(p_t, p_a, &p_err));
+   g_assert_true(trash_bin(p_t, p_b, &p_err));
+   g_assert_no_error(p_err);
+   make_undeletable(c_dir, "a.jpg");
+
+   guint u_done = 99;
+   g_assert_false(trash_empty(p_t, &u_done, &p_err));
+   g_assert_error(p_err, G_IO_ERROR, G_IO_ERROR_NOT_EMPTY);
+   g_clear_error(&p_err);
+   g_assert_cmpuint(u_done, <=, 1);
+   guint u_left = trash_count(p_t);
+   g_assert_cmpuint(u_left, ==, 2 - u_done);
+   g_assert_true(trash_can_undo(p_t));
+
+   guint u_back = 0;
+   while (trash_can_undo(p_t)) {
+      u_back += restore_count(p_t, TRUE); /* asserts: no failed restore */
+   }
+   g_assert_cmpuint(u_back, ==, u_left);
+   g_assert_true(g_file_query_exists(p_a, NULL));
+   g_assert_true(g_file_query_exists(p_b, NULL) == (u_done == 0));
+   g_assert_cmpuint(trash_count(p_t), ==, 0);
+
+   trash_delete(p_t);
+   g_object_unref(p_a);
+   g_object_unref(p_b);
+   g_object_unref(p_dirf);
+   ggtest_cleanup_temp_dir(c_dir);
+}
+
+/* A .Trash that cannot be LISTED is an error, not an empty Trash: nothing
+ * is reported as emptied and the undo is left alone. (The listing failing
+ * part-way cannot be provoked on a local folder; this is the same contract
+ * at its first step.) Not as root, which a permission bit does not stop. */
+static void
+test_empty_unreadable_trash_is_an_error(void) {
+   if (geteuid() == 0) {
+      g_test_skip("root can list a directory without the read bit");
+      return;
+   }
+   char   *c_dir   = make_temp_dir();
+   GFile  *p_a     = write_file(c_dir, "a.jpg");
+   GFile  *p_dirf  = g_file_new_for_path(c_dir);
+   Trash  *p_t     = trash_new(p_dirf);
+   GError *p_err   = NULL;
+   char   *c_trash = g_build_filename(c_dir, ".Trash", NULL);
+   g_assert_true(trash_bin(p_t, p_a, &p_err));
+   g_assert_no_error(p_err);
+
+   g_assert_cmpint(g_chmod(c_trash, 0300), ==, 0); /* no listing */
+   guint    u_done  = 99;
+   gboolean b_ok    = trash_empty(p_t, &u_done, &p_err);
+   guint    u_count = trash_count(p_t);
+   g_assert_cmpint(g_chmod(c_trash, 0700), ==, 0); /* before any assert */
+   g_assert_false(b_ok);
+   g_assert_error(p_err, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED);
+   g_clear_error(&p_err);
+   g_assert_cmpuint(u_done, ==, 0);
+   g_assert_cmpuint(u_count, ==, 0); /* a lower bound: nothing was listed */
+   g_assert_cmpuint(trash_count(p_t), ==, 1);
+   g_assert_true(trash_can_undo(p_t));
+   g_assert_cmpuint(restore_count(p_t, TRUE), ==, 1);
+   g_assert_true(g_file_query_exists(p_a, NULL));
+
+   g_free(c_trash);
+   trash_delete(p_t);
+   g_object_unref(p_a);
+   g_object_unref(p_dirf);
+   ggtest_cleanup_temp_dir(c_dir);
+}
+
+static void
+add_empty_failure_tests(void) {
+   g_test_add_func("/trash/empty_failure_keeps_what_is_left_undoable",
+                   test_empty_failure_keeps_what_is_left_undoable);
+   g_test_add_func("/trash/empty_failure_forgets_only_what_it_deleted",
+                   test_empty_failure_forgets_only_what_it_deleted);
+   g_test_add_func("/trash/empty_unreadable_trash_is_an_error",
+                   test_empty_unreadable_trash_is_an_error);
+}
+
 static void
 add_empty_tests(void) {
    g_test_add_func("/trash/empty_deletes_only_trash_children",
@@ -759,5 +906,6 @@ main(int i_argc, char **c_argv) {
                    test_bin_accepts_preexisting_real_dir);
    add_restore_tests();
    add_empty_tests();
+   add_empty_failure_tests();
    return (g_test_run());
 }

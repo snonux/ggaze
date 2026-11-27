@@ -473,7 +473,8 @@ image's histogram.
   undoes as trash, move, trash. Reopening a folder gives both trash and move
   a fresh undo state for that folder, so `u` never reaches back into a
   folder you've since navigated away from, and Empty Trash clears the trash
-  steps. With nothing left, `u` says "Nothing to undo" — or, when `.Trash`
+  steps (one that fails part-way — "Empty Trash failed after N: …" — keeps
+  the steps for the files it left in `.Trash`). With nothing left, `u` says "Nothing to undo" — or, when `.Trash`
   still holds files it cannot reach (binned before the folder was opened, or
   more than 64 steps ago), "Nothing more to undo — N earlier files are still
   in .Trash". An undo puts back **every file that will go back**: one that

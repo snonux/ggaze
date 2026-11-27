@@ -230,23 +230,86 @@ _enumerate_trash(GFile *p_td, GError **p_err) {
 }
 
 /* 0 for a .Trash that is not a real directory, so the window never raises
- * the Empty Trash confirm for one (trash_empty refuses it all the same). */
+ * the Empty Trash confirm for one (trash_empty refuses it all the same).
+ *
+ * A listing that FAILS part-way (an I/O error, a network mount going away)
+ * ends the count where it got to -- a lower bound, which is logged: the
+ * error used to be discarded, so the loop read it as "end of directory"
+ * and the count was silently short. */
 guint
 trash_count(Trash *p_t) {
    g_return_val_if_fail(p_t != NULL, 0);
-   GFile           *p_td = _trash_dir(p_t);
-   GFileEnumerator *p_e  = _enumerate_trash(p_td, NULL);
-   guint            u_n  = 0;
+   GFile           *p_td  = _trash_dir(p_t);
+   GFileEnumerator *p_e   = _enumerate_trash(p_td, NULL);
+   GError          *p_err = NULL;
+   guint            u_n   = 0;
    if (p_e != NULL) {
-      GFileInfo *p_info;
-      while ((p_info = g_file_enumerator_next_file(p_e, NULL, NULL)) != NULL) {
+      GFileInfo *p_info = g_file_enumerator_next_file(p_e, NULL, &p_err);
+      while (p_info != NULL) {
          u_n++;
          g_object_unref(p_info);
+         p_info = g_file_enumerator_next_file(p_e, NULL, &p_err);
       }
       g_object_unref(p_e);
    }
+   if (p_err != NULL) {
+      g_message("ggaze: listing .Trash stopped after %u entries: %s", u_n,
+                p_err->message);
+      g_clear_error(&p_err);
+   }
    g_object_unref(p_td);
    return (u_n);
+}
+
+/* Permanently delete the children of p_td that p_e lists, one by one,
+ * counting them in *p_done. TRUE only when the listing ran to its END and
+ * every delete worked. It stops at the first delete that fails -- and at a
+ * listing that fails: g_file_enumerator_next_file returns NULL for "no more
+ * files" and for an error alike, and with the error discarded an I/O
+ * failure half-way read as a Trash that had been emptied. */
+static gboolean
+_delete_listed(GFile *p_td, GFileEnumerator *p_e, guint *p_done,
+               GError **p_err) {
+   GError    *p_local = NULL;
+   GFileInfo *p_info  = NULL;
+   while (p_local == NULL &&
+          (p_info = g_file_enumerator_next_file(p_e, NULL, &p_local)) != NULL) {
+      GFile *p_f = g_file_get_child(p_td, g_file_info_get_name(p_info));
+      if (g_file_delete(p_f, NULL, &p_local)) {
+         (*p_done)++;
+      }
+      g_object_unref(p_f);
+      g_object_unref(p_info);
+   }
+   if (p_local != NULL) {
+      g_propagate_error(p_err, p_local);
+      return (FALSE);
+   }
+   return (TRUE);
+}
+
+/* Drop from the undo stack every pair whose binned copy is no longer in
+ * .Trash, and every batch that leaves empty: what an Empty Trash that did
+ * not get through has deleted. The pairs whose copy is still there stay
+ * restorable. (Not followed: a binned symlink is there whether or not its
+ * target is.) */
+static void
+_forget_deleted(Trash *p_t) {
+   GPtrArray *p_all = p_t->p_batches;
+   for (guint u_b = p_all->len; u_b >= 1; u_b--) {
+      GPtrArray *p_batch = (GPtrArray *)g_ptr_array_index(p_all, u_b - 1);
+      for (guint u_i = p_batch->len; u_i >= 2; u_i -= 2) {
+         GFile *p_binned = (GFile *)g_ptr_array_index(p_batch, u_i - 1);
+         if (g_file_query_file_type(p_binned,
+                                    G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS,
+                                    NULL) == G_FILE_TYPE_UNKNOWN) {
+            g_ptr_array_remove_range(p_batch, u_i - 2, 2);
+         }
+      }
+      if (p_batch->len == 0) {
+         g_ptr_array_remove_index(p_all, u_b - 1);
+      }
+   }
 }
 
 gboolean
@@ -265,21 +328,19 @@ trash_empty(Trash *p_t, guint *p_deleted, GError **p_err) {
       g_object_unref(p_td);
       return (FALSE);
    }
-   guint      u_done = 0;
-   gboolean   b_ok   = TRUE;
-   GFileInfo *p_info;
-   while (p_e != NULL && b_ok &&
-          (p_info = g_file_enumerator_next_file(p_e, NULL, NULL)) != NULL) {
-      GFile *p_f = g_file_get_child(p_td, g_file_info_get_name(p_info));
-      b_ok       = g_file_delete(p_f, NULL, p_err);
-      u_done += b_ok ? 1 : 0;
-      g_object_unref(p_f);
-      g_object_unref(p_info);
-   }
+   guint    u_done = 0;
+   gboolean b_ok   = (p_e == NULL) || _delete_listed(p_td, p_e, &u_done, p_err);
    g_clear_object(&p_e);
    g_object_unref(p_td);
-   /* Whatever was restorable is gone now: every batch of the stack. */
-   g_ptr_array_set_size(p_t->p_batches, 0);
+   if (b_ok) {
+      /* Whatever was restorable is gone now: every batch of the stack. */
+      g_ptr_array_set_size(p_t->p_batches, 0);
+   } else {
+      /* It did not get through: the files still in .Trash -- the one the
+       * error is about among them -- stay restorable. Clearing the whole
+       * stack here left them there with `u` saying "Nothing to undo". */
+      _forget_deleted(p_t);
+   }
    p_t->b_open = FALSE;
    if (p_deleted != NULL) {
       *p_deleted = u_done;

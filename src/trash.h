@@ -68,16 +68,24 @@ gboolean trash_restore_last(Trash *p_t, GList **p_restored, guint *p_failed,
 gboolean trash_can_undo(Trash *p_t);
 
 /* Permanently delete every file in the folder's .Trash (the "Empty Trash"
- * menu action). Stops at the first failure with p_err set; *p_deleted counts
- * the files removed either way. Clears the whole undo stack. A missing .Trash
- * is an empty one (TRUE, 0 deleted). A .Trash that is not a real directory
- * -- a symlink above all, whose TARGET's files this would delete -- is
- * refused like trash_bin refuses it: FALSE, G_IO_ERROR_NOT_DIRECTORY,
- * nothing deleted and the undo left as it was. */
+ * menu action). TRUE only when ALL of it is gone: the whole undo stack is
+ * cleared then. It stops at the first failure -- a file that will not be
+ * deleted, or the directory listing itself failing part-way -- and returns
+ * FALSE with p_err set; *p_deleted counts the files removed either way, and
+ * the undo keeps exactly the files that are still in .Trash, so `u` can
+ * bring them back.
+ *
+ * A missing .Trash is an empty one (TRUE, 0 deleted). A .Trash that is not
+ * a real directory -- a symlink above all, whose TARGET's files this would
+ * delete -- is refused like trash_bin refuses it: FALSE,
+ * G_IO_ERROR_NOT_DIRECTORY, nothing deleted and the undo left as it was. */
 gboolean trash_empty(Trash *p_t, guint *p_deleted, GError **p_err);
 
 /* Number of files currently in the folder's .Trash: 0 when it is absent,
- * and 0 when it is not a real directory (what trash_empty would refuse). */
+ * and 0 when it is not a real directory (what trash_empty would refuse) or
+ * cannot be listed. When the listing fails part-way the result is what was
+ * counted until then -- a LOWER BOUND (the failure is logged): good enough
+ * for a prompt or a status line, never proof that .Trash holds no more. */
 guint trash_count(Trash *p_t);
 
 G_END_DECLS
