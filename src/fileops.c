@@ -143,40 +143,16 @@ fileops_files_include_current(FileOps *p_fo, GList *p_files) {
 }
 
 /* --- trash / delete --------------------------------------------------------
- */
+ *
+ * There is ONE implementation of `d` and `D`: the background jobs below.
+ * A synchronous fileops_trash / fileops_delete_files pair used to sit here
+ * as well; the window stopped calling it when the jobs arrived, and it had
+ * since drifted (another cursor rule, its own copy of the wording) while
+ * holding most of the tests. A caller that needs the result at once queues
+ * the job and calls fileops_flush(). */
 
-void
-fileops_trash(FileOps *p_fo, GFile *p_target) {
-   g_return_if_fail(p_fo != NULL);
-   if (p_fo->p_nav == NULL || p_fo->p_trash == NULL || p_target == NULL) {
-      return;
-   }
-   if (!fileops_target_still_in_folder(p_fo, p_target)) {
-      _report(p_fo, "Nothing trashed — the file is gone");
-      return;
-   }
-   GFile   *p_cur         = navigator_get_current(p_fo->p_nav);
-   gboolean b_was_current = (p_cur != NULL && g_file_equal(p_cur, p_target));
-   GError  *p_err         = NULL;
-   char    *c_name        = g_file_get_basename(p_target);
-   if (trash_bin(p_fo->p_trash, p_target, &p_err)) {
-      navigator_mark_removed(p_fo->p_nav, p_target); /* dim; emits changed */
-      if (b_was_current) {
-         navigator_next(p_fo->p_nav); /* advance; emits changed */
-      }
-      undo_record_trash(p_fo->p_undo);
-      _reportf(p_fo, "Trashed %s — u to undo", c_name);
-   } else {
-      g_message("ggaze: trash failed for %s: %s", c_name,
-                p_err != NULL ? p_err->message : "?");
-      _reportf(p_fo, "Trash failed for %s: %s", c_name,
-               p_err != NULL ? p_err->message : "?");
-      g_clear_error(&p_err);
-   }
-   g_free(c_name);
-}
-
-/* Report the outcome of a delete over u_n targets. */
+/* Report the outcome of a permanent delete over p_files, u_failed of which
+ * could not be removed. */
 static void
 _report_delete(FileOps *p_fo, GList *p_files, guint u_failed) {
    guint u_done = g_list_length(p_files) - u_failed;
@@ -192,31 +168,6 @@ _report_delete(FileOps *p_fo, GList *p_files, guint u_failed) {
    }
 }
 
-void
-fileops_delete_files(FileOps *p_fo, GList *p_files) {
-   g_return_if_fail(p_fo != NULL);
-   if (p_fo->p_nav == NULL || p_files == NULL) {
-      return;
-   }
-   gboolean b_was_current = fileops_files_include_current(p_fo, p_files);
-   guint    u_failed      = 0;
-   for (GList *p_it = p_files; p_it != NULL; p_it = p_it->next) {
-      GFile  *p_f   = G_FILE(p_it->data);
-      GError *p_err = NULL;
-      if (trash_permanently_delete(p_f, &p_err)) {
-         navigator_mark_removed(p_fo->p_nav, p_f);
-      } else {
-         g_message("ggaze: delete failed: %s", p_err->message);
-         g_clear_error(&p_err);
-         u_failed++;
-      }
-   }
-   _report_delete(p_fo, p_files, u_failed);
-   if (b_was_current) {
-      navigator_next(p_fo->p_nav); /* skip removed -> next live, or park */
-   }
-}
-
 /* --- background jobs --------------------------------------------------------
  *
  * `d` and `D` from the window: the disk work (a rename into .Trash, an
@@ -224,9 +175,9 @@ fileops_delete_files(FileOps *p_fo, GList *p_files) {
  * files) runs on ONE worker thread, in key-press order, so the UI never
  * waits for it. Everything else stays on the main thread: the worker hands
  * each finished file back through p_done, and a short poll that only runs
- * while jobs are pending applies it -- dim the cell, advance past it if it
- * was current, record the undo, say what happened -- exactly as the
- * synchronous functions above do, file by file. A file is dimmed within
+ * while jobs are pending applies it, file by file -- dim the cell, step off
+ * it if it was current (_leave_removed_current), record the undo -- and
+ * says how the whole job went after its last one. A file is dimmed within
  * milliseconds of leaving the disk, usually before the rescan for it comes.
  * Usually is not always -- a debounced rescan for some EARLIER change can
  * fire in the gap between the worker's rename and the poll -- so every
