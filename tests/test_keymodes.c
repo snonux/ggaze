@@ -20,6 +20,9 @@
 
 #include <glib.h>
 #include <gtk/gtk.h>
+#include <string.h>
+
+#include "ggaze-config.h"
 
 /* The panel's own keys: the digits fire the preset actions only in the
  * PANEL mode; nothing is a panel key while browsing. */
@@ -618,6 +621,94 @@ test_key_gaps_closed(void) {
    g_assert_null(shortcuts_global_action(GDK_KEY_y, GDK_CONTROL_MASK));
 }
 
+/* so4: the one prose key table is docs/ui-and-interactions.md, and every
+ * key the table binds globally is written there, in the UI's own notation
+ * and in backticks (`Ctrl+r`). The documents used to be kept by hand from
+ * memory: the man page lacked a dozen keys, the README described Backspace
+ * as it was three commits earlier. Every missing key is listed before the
+ * test fails, so one run tells the whole of it. */
+typedef struct {
+   const char *c_doc;
+   GString    *p_missing;
+   guint       u_rows;
+} DocCheck;
+
+static void
+doc_has_key_cb(const char *c_action, guint u_keyval, GdkModifierType e_mods,
+               gpointer p_data) {
+   DocCheck *p_d     = (DocCheck *)p_data;
+   char     *c_label = shortcuts_key_label(u_keyval, e_mods);
+   char     *c_quote = g_strdup_printf("`%s`", c_label);
+   if (strstr(p_d->c_doc, c_quote) == NULL) {
+      g_string_append_printf(p_d->p_missing, " %s (%s)", c_quote, c_action);
+   }
+   p_d->u_rows++;
+   g_free(c_quote);
+   g_free(c_label);
+}
+
+static void
+test_every_bound_key_is_documented(void) {
+   const char *c_dir = g_getenv("GGAZE_DOCS_DIR");
+   g_assert_nonnull(c_dir);
+   char *c_path = g_build_filename(c_dir, "ui-and-interactions.md", NULL);
+   char *c_doc  = NULL;
+   g_assert_true(g_file_get_contents(c_path, &c_doc, NULL, NULL));
+   DocCheck t_check = {c_doc, g_string_new(NULL), 0};
+   shortcuts_foreach_global(doc_has_key_cb, &t_check);
+   g_assert_cmpuint(t_check.u_rows, >, 60);
+   if (t_check.p_missing->len > 0) {
+      g_error("%s does not mention these bound keys:%s", c_path,
+              t_check.p_missing->str);
+   }
+   g_string_free(t_check.p_missing, TRUE);
+   g_free(c_doc);
+   g_free(c_path);
+}
+
+/* so4: the man page's KEYBINDINGS section is this text (data/meson.build
+ * generates ggaze.1 from it), so every bound key is in the man page by
+ * construction: one .SS per help group, one .TP entry per help row with
+ * the keys in the UI's notation, and roff's own characters made literal
+ * (a hyphen in a key or a title must stay a hyphen). */
+static void
+roff_has_key_cb(const char *c_action, guint u_keyval, GdkModifierType e_mods,
+                gpointer p_data) {
+   (void)c_action;
+   char    *c_label = shortcuts_key_label(u_keyval, e_mods);
+   GString *p_esc   = g_string_new(c_label);
+   g_string_replace(p_esc, "-", "\\-", 0);
+   if (strstr((const char *)p_data, p_esc->str) == NULL) {
+      g_error("the man page text lacks the key '%s'", c_label);
+   }
+   g_string_free(p_esc, TRUE);
+   g_free(c_label);
+}
+
+static void
+test_man_page_keys_come_from_the_table(void) {
+   char *c_roff = shortcuts_dump_roff();
+   g_assert_nonnull(strstr(c_roff, ".SS Navigation\n"));
+   g_assert_nonnull(strstr(c_roff, ".SS General\n"));
+   g_assert_nonnull(strstr(c_roff, ".TP\n.B h / Left\nPrevious image\n"));
+   g_assert_nonnull(strstr(c_roff, "Ctrl+\\-")); /* zoom out: a real hyphen */
+   g_assert_null(strstr(c_roff, "Ctrl+-"));
+#if GGAZE_HAVE_GEGL
+   shortcuts_foreach_global(roff_has_key_cb, c_roff);
+#else
+   /* Without GEGL the edit groups are left out of the help and the man
+    * page, while their keys stay bound (to say why nothing happens): "["
+    * is bound and not listed. The complete walk runs in the GEGL lanes. */
+   (void)roff_has_key_cb;
+   g_assert_null(strstr(c_roff, ".SS Edit panel\n"));
+#endif
+   for (const char *c_p = c_roff; (c_p = strchr(c_p, '\n')) != NULL; c_p++) {
+      g_assert_true(c_p[1] != '\'' && (c_p[1] != '.' || c_p[2] == 'S' ||
+                                       c_p[2] == 'T' || c_p[2] == 'B'));
+   }
+   g_free(c_roff);
+}
+
 int
 main(int i_argc, char **c_argv) {
    g_test_init(&i_argc, &c_argv, NULL);
@@ -645,5 +736,9 @@ main(int i_argc, char **c_argv) {
    g_test_add_func("/keymodes/key_labels_one_notation",
                    test_key_labels_one_notation);
    g_test_add_func("/keymodes/key_gaps_closed", test_key_gaps_closed);
+   g_test_add_func("/keymodes/man_page_keys_come_from_the_table",
+                   test_man_page_keys_come_from_the_table);
+   g_test_add_func("/keymodes/every_bound_key_is_documented",
+                   test_every_bound_key_is_documented);
    return (g_test_run());
 }

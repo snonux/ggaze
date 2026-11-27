@@ -48,6 +48,10 @@ fixtures_env.set('XDG_CACHE_HOME', ggaze_test_cache_dir)
 fixtures_env.set('GIO_USE_VFS', 'local')
 fixtures_env.set('GGAZE_FIXTURES_DIR',
    join_paths(meson.project_source_root(), 'tests', 'fixtures'))
+# The documents a test reads (the key table of docs/ui-and-interactions.md
+# against the bindings, so4).
+fixtures_env.set('GGAZE_DOCS_DIR',
+   join_paths(meson.project_source_root(), 'docs'))
 fixtures_env.set('GGAZE_SAMPLE_DIR',
    join_paths(meson.project_source_root(), 'sample-images'))
 # Every test that constructs a GgazeWindow calls g_settings_new(); point it at

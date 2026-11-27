@@ -985,8 +985,9 @@ _help_groups(void) {
  * and merging same-title entries (h+Left, 1..8, plus+equal, ...) into one row.
  */
 static GPtrArray *
-_help_rows_for_group(const char *c_group) {
-   GPtrArray *p_rows =
+_help_rows_for_group(const char *c_group, gboolean b_labels) {
+   const char *c_sep = b_labels ? " / " : " ";
+   GPtrArray  *p_rows =
       g_ptr_array_new_with_free_func((GDestroyNotify)_help_row_free);
    for (gsize u_i = 0; u_i < G_N_ELEMENTS(SHORTCUTS); u_i++) {
       if (SHORTCUTS[u_i].c_title == NULL ||
@@ -994,8 +995,10 @@ _help_rows_for_group(const char *c_group) {
          continue;
       }
       /* One-keystroke rows are merged by title (h Left, 1..8, ...). */
-      char *c_accel =
-         gtk_accelerator_name(SHORTCUTS[u_i].u_keyval, SHORTCUTS[u_i].e_mods);
+      char *c_accel  = b_labels ? shortcuts_key_label(SHORTCUTS[u_i].u_keyval,
+                                                      SHORTCUTS[u_i].e_mods)
+                                : gtk_accelerator_name(SHORTCUTS[u_i].u_keyval,
+                                                       SHORTCUTS[u_i].e_mods);
       HelpRow *p_row = NULL;
       for (guint u_j = 0; u_j < p_rows->len; u_j++) {
          HelpRow *p_existing = (HelpRow *)g_ptr_array_index(p_rows, u_j);
@@ -1008,12 +1011,58 @@ _help_rows_for_group(const char *c_group) {
          p_row = _help_row_new(SHORTCUTS[u_i].c_title, c_accel);
          g_ptr_array_add(p_rows, p_row);
       } else {
-         g_string_append_c(p_row->p_accels, ' ');
+         g_string_append(p_row->p_accels, c_sep);
          g_string_append(p_row->p_accels, c_accel);
       }
       g_free(c_accel);
    }
    return (p_rows);
+}
+
+/* c_text with what roff would read as markup made literal: a backslash,
+ * a hyphen (else typeset as a typographic one that cannot be searched or
+ * pasted as the key it is), and a control character at the start. Caller
+ * frees. */
+static char *
+_roff_escape(const char *c_text) {
+   GString *p_out = g_string_new(NULL);
+   if (c_text[0] == '.' || c_text[0] == '\'') {
+      g_string_append(p_out, "\\&");
+   }
+   for (const char *c_p = c_text; *c_p != '\0'; c_p++) {
+      if (*c_p == '\\') {
+         g_string_append(p_out, "\\e");
+      } else if (*c_p == '-') {
+         g_string_append(p_out, "\\-");
+      } else {
+         g_string_append_c(p_out, *c_p);
+      }
+   }
+   return (g_string_free(p_out, FALSE));
+}
+
+char *
+shortcuts_dump_roff(void) {
+   GString   *p_out    = g_string_new(NULL);
+   GPtrArray *p_groups = _help_groups();
+   for (guint u_g = 0; u_g < p_groups->len; u_g++) {
+      const char *c_group = (const char *)g_ptr_array_index(p_groups, u_g);
+      char       *c_head  = _roff_escape(c_group);
+      g_string_append_printf(p_out, ".SS %s\n", c_head);
+      g_free(c_head);
+      GPtrArray *p_rows = _help_rows_for_group(c_group, TRUE);
+      for (guint u_r = 0; u_r < p_rows->len; u_r++) {
+         HelpRow *p_row   = (HelpRow *)g_ptr_array_index(p_rows, u_r);
+         char    *c_keys  = _roff_escape(p_row->p_accels->str);
+         char    *c_title = _roff_escape(p_row->c_title);
+         g_string_append_printf(p_out, ".TP\n.B %s\n%s\n", c_keys, c_title);
+         g_free(c_title);
+         g_free(c_keys);
+      }
+      g_ptr_array_unref(p_rows);
+   }
+   g_ptr_array_unref(p_groups);
+   return (g_string_free(p_out, FALSE));
 }
 
 GtkShortcutsWindow *
@@ -1031,7 +1080,7 @@ shortcuts_build_help(GtkWindow *p_parent) {
       const char *c_group = (const char *)g_ptr_array_index(p_groups, u_g);
       GtkShortcutsGroup *p_grp =
          g_object_new(GTK_TYPE_SHORTCUTS_GROUP, "title", c_group, NULL);
-      GPtrArray *p_rows = _help_rows_for_group(c_group);
+      GPtrArray *p_rows = _help_rows_for_group(c_group, FALSE);
       for (guint u_r = 0; u_r < p_rows->len; u_r++) {
          HelpRow *p_row = (HelpRow *)g_ptr_array_index(p_rows, u_r);
          GtkShortcutsShortcut *p_s =

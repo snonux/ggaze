@@ -1,0 +1,72 @@
+.TH GGAZE 1 "2026-11-27" "ggaze @VERSION@" "User Commands"
+.SH NAME
+ggaze \- fast native image viewer for culling camera shoots
+.SH SYNOPSIS
+.B ggaze
+[\fIFILE\fR... | \fIFOLDER\fR] [\fI--version\fR] [\fI--help\fR]
+.SH DESCRIPTION
+ggaze (GTK Gaze) is a small, fast, native image viewer for Fedora Linux,
+written in C with GTK4. It opens a file or folder, shows a thumbnail grid,
+and lets you flip through the shoot with vi-style keys, check EXIF, trash
+rejects, and move on. No library, no database, no sidecars.
+.PP
+A single
+.I FILE
+opens in the large view with its folder as the navigator; a
+.I FOLDER
+opens as a thumbnail grid. Several
+.I FILE
+arguments (or a multi-file drop onto the window) open the first one's
+folder in the grid with that file selected. The first argument decides the
+folder and the remaining ones are ignored beyond asking for the grid: a
+folder given first opens that folder itself, and a first argument that does
+not exist, is not an image, is a hidden dotfile (never listed), or is a RAW
+sidecar hidden by the
+.B Hide RAW sidecars
+preference opens its folder on the first image with the status line saying
+why. A single
+.I FILE
+in any of those cases is reported the same way.
+.SH OPTIONS
+.TP
+.B \-\-version
+Print the version and exit.
+.TP
+.B \-h, \-\-help
+Print the usage and exit.
+.PP
+A running ggaze is reused: a second
+.B ggaze
+.I FILE
+hands the file to the window that is already open.
+.SH KEYBINDINGS
+Every key is listed here as the \fB?\fR help in ggaze lists it; this
+section is generated from the same table the program binds its keys from.
+A capital letter is written as its Shift chord (\fBShift+g\fR is \fBG\fR).
+The keys of the edit panel and of the crop and straighten tools work only
+while that panel or tool is on screen; they are absent from a build
+without GEGL.
+@KEYBINDINGS@
+.SH ENHANCE PRESETS
+Your own presets (Preferences, key \fB,\fR; stored in the \fBenhance\-presets\fR
+GSettings key as name / GEGL graph pairs) are rows of the edit panel after
+the eight built\-ins, in their Preferences order, up to 24 of them (more
+are ignored, and Preferences marks them). One number in a graph may be made
+tunable with
+.B {s:DEFAULT:MIN..MAX}
+or
+.BR {s:DEFAULT:MIN..MAX:STEP} ,
+which \fBh\fR / \fBl\fR and the preset's slider then adjust. Editing,
+moving or removing presets in Preferences while some are on keeps each
+preset's state with it; a removed preset drops out of the edit.
+.SH FILES
+.TP
+.I ~/.cache/thumbnails/
+freedesktop thumbnail cache (shared with other compliant apps)
+.TP
+.I .Trash/
+Local trash folder beside the images (recoverable, not the system trash)
+.SH SEE ALSO
+.BR feh (1),
+.BR nsxiv (1),
+.BR gthumb (1)

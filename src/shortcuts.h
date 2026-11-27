@@ -98,6 +98,13 @@ void shortcuts_install(GtkWidget *p_widget);
  * p_parent which may be NULL); the caller presents it. */
 GtkShortcutsWindow *shortcuts_build_help(GtkWindow *p_parent);
 
+/* The same help as roff text, for the man page's KEYBINDINGS section: one
+ * ".SS" per help group and one ".TP" entry per help row, the keys in the
+ * UI's notation ("Shift+g / End"). The man page is generated from this at
+ * build time (build-aux/man-keys.c, data/meson.build) -- it was kept by
+ * hand and had lost a dozen keys. Needs no display. Caller frees. */
+char *shortcuts_dump_roff(void);
+
 /* Lookups into the same table, so the header-bar buttons and the main menu
  * can carry the live key in their labels/tooltips instead of a second copy
  * of the binding. c_action is the full name ("win.next"). */

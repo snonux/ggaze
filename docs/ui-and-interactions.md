@@ -10,7 +10,8 @@ image-app users.
 The **KISS** part — things gthumb has that ggaze deliberately drops:
 - No folder/sidebar tree (single folder; you point ggaze at a path).
 - No catalogs, albums, tags, or search bar.
-- No status bar clutter — the header subtitle carries `n / total` + filename.
+- No status bar clutter — the header title carries the filename, `n/total`
+  and `✓ N marked`.
 - No batch-tools or editing toolbars; every edit lives in one narrow side
   panel (`a`) that is only there while you use it.
 - No location/path entry; the current folder is shown, not editable.
@@ -20,8 +21,9 @@ The **KISS** part — things gthumb has that ggaze deliberately drops:
 - `GtkApplicationWindow` holding a `GtkStack` with two views:
   - **Grid view** — `GgazeGrid`: a flow/grid of thumbnails for the whole folder.
   - **Large view** — `GgazeViewer`: the single-image canvas, fills the window.
-- An overlay on top (auto-hide) carries the header bar — title = filename,
-  subtitle = `n / total` (remaining) · `N marked` when marks exist.
+- A header bar above them (always there; hidden in fullscreen) — its title
+  is `filename · n/total`, plus `· N marked` when marks exist, with a `✓`
+  in front of the count when the image on screen is one of them.
 - Header bar actions (icons): prev, next, toggle-grid on the left;
   slideshow, fullscreen and the menu on the right. Everything else a key
   does is in the menu (below); sort order, background and the other
@@ -76,22 +78,27 @@ The **KISS** part — things gthumb has that ggaze deliberately drops:
   Preferences …"),
   exactly as a single-file open of that entry would. A drop highlight shows
   the window is a drop target.
-- **`o`** opens a file dialog that can pick a file or a folder.
+- **`o`** opens a file dialog (image filter; "All files" available);
+  **`Shift+o`** opens a folder dialog.
 
 ## Views & modes
 
 - **Grid view** — default on launch (when opening a file, jump straight to
   large view on that file; `Esc` returns to grid). Thumbnails from the cache,
   selection follows the navigator cursor.
-- **Large view** — one image, header bar visible (auto-hide after inactivity).
+- **Large view** — one image under the header bar.
 - **Fullscreen** — `f` toggles (from large view); header hidden, image centered
   on a dark backdrop. `Esc` exits fullscreen back to large; `q` quits.
-- **Slideshow** — auto-advance every N seconds (GSettings), fullscreen-only by
-  default; any manual key pauses/resumes.
+- **Slideshow** — `Shift+s` / `F5` in the large view (windowed or
+  fullscreen): auto-advance every N seconds (`slideshow-delay`, 0.1 s to
+  an hour). The same key, `Esc`, any navigation key, a swipe and a
+  navigate-mode wheel notch stop it; starting it over an unsaved edit asks
+  first.
 
 View switching never loses the cursor: grid→large opens on the selected cell;
 large→grid scrolls that cell into view and focuses it. **Marks persist across
-views** (a check badge in grid, an indicator in large), so you can mark in
+views** (an accent-coloured frame and tint on the grid cell; `N marked` in
+the title, with a `✓` when the image on screen is marked), so you can mark in
 detail view and move from either.
 
 ### Animated GIF / WebP
@@ -143,35 +150,40 @@ traditional one, and `shortcuts.c`'s single table is what the `?` help, the
 header-bar tooltips and the main menu are built from, so none of them can
 drift from the live bindings.
 
+Keys are written the way the UI prints them (menu, hint bar, status
+lines): a capital letter is its Shift chord, so `Shift+g` is the key `G`.
+This is the one full key table; `tests/test_keymodes.c` fails when a key
+the table in `shortcuts.c` binds is not written here.
+
 | Key            | Action |
 |----------------|--------|
 | `h` / `Left`   | previous image |
 | `l` / `Right` | next image |
-| `PageUp` / `PageDown` | grid: cursor (and view) one full page up / down — as many rows as are visible; large view: previous / next image |
-| `H`/`J`/`K`/`L`, `Shift`+arrows | grid: extend the marks from where the run of such moves began to the new cell (moving back unmarks again); it stays when the keys are released and is dropped by the next cursor move without `Shift` (marks set with `v` elsewhere stay); large view: pan |
+| `PageUp` / `PageDown`, `Ctrl+b` / `Ctrl+f` | grid: cursor (and view) one full page up / down — as many rows as are visible; large view: previous / next image |
+| `Shift+h` / `Shift+j` / `Shift+k` / `Shift+l`, `Shift+Up` / `Shift+Down` (and `Shift+Left` / `Shift+Right`) | grid: extend the marks from where the run of such moves began to the new cell (moving back unmarks again); it stays when the keys are released and is dropped by the next cursor move without `Shift` (marks set with `v` elsewhere stay); large view: pan |
 | `j` / `Down`   | cursor down one row (grid) / pan down (large) |
 | `k` / `Up`     | cursor up one row (grid) / pan up (large) |
-| `H` / `L`, `Shift+Left` / `Shift+Right` | pan left / right (large) |
+| `Shift+h` / `Shift+l`, `Shift+Left` / `Shift+Right` | pan left / right (large) |
 | `v`            | toggle mark on the highlighted / current image |
-| `V`            | range-mark from last mark to current |
+| `Shift+v`      | range-mark from last mark to current (says so when there is no mark to start from) |
 | `Ctrl+a`       | mark all images |
-| `Ctrl+c`       | copy image (or marked files) to clipboard |
+| `y` / `Ctrl+c` | copy image (or the marked images) to clipboard |
 | `g` / `Home`   | first image |
-| `G` / `End`    | last image |
+| `Shift+g` / `End` | last image |
 | `Enter`        | grid → large (open highlighted) |
 | `Esc`          | one step back: stop slideshow → cancel a crop/straighten tool → close the edit panel (the edit stays; large view only — beside the grid the panel is hidden and `Esc` skips it) → leave fullscreen → clear marks → large → grid; in the grid a second `Esc` within 2 s quits (the order `_action_back` in window.c implements). **`Esc` never discards an edit** — `x` does |
 | `t`            | toggle grid ↔ large |
-| `+` / `=`, `Ctrl++` | zoom in (large) / grow thumbnails (grid) |
-| `-` / `_`, `Ctrl+-` | zoom out (large) / shrink thumbnails (grid) |
-| `0`, `Ctrl+0`  | zoom fit ↔ 100% (large) / reset thumbnail size (grid) — nothing else, in every mode |
+| `+` / `=`, `Ctrl++` / `Ctrl+=`, `keypad +` | zoom in (large) / grow thumbnails (grid) |
+| `-` / `_`, `Ctrl+-`, `keypad -` | zoom out (large) / shrink thumbnails (grid) |
+| `0`, `Ctrl+0`, `keypad 0` | zoom fit ↔ 100% (large) / reset thumbnail size (grid) — nothing else, in every mode |
 | `Space`        | hold to compare original vs modified (large, enhance; a colour-managed preview compares against the managed original) |
 | `f` / `F11`    | toggle fullscreen |
-| `s`            | save an edited copy (GEGL); no auto-save |
-| `S` / `F5`     | start / stop slideshow (large view; any navigation key, a swipe and a navigate-mode wheel notch stop it) |
+| `s` / `Ctrl+s` | save an edited copy (GEGL); no auto-save |
+| `Shift+s` / `F5` | start / stop slideshow (large view; any navigation key, a swipe and a navigate-mode wheel notch stop it) |
 | `i`            | show / hide the info card (hides itself after 5 s; follows `h` / `l` while it is up) |
 | `d` / `Delete` | move the marked images (else the current one) to `.Trash` (status line offers `u`), then next; `u` restores the whole batch, another `u` the `d` before it |
-| `D` / `Shift+Delete` | delete permanently (no trash), then next; no undo. Acts on the marked images if there are any and then asks first (also for a single marked image that is not the one on screen); the image on screen alone is deleted without a question |
-| `E`            | empty this folder's `.Trash` (confirm dialog; no undo) |
+| `Shift+d` / `Shift+Delete` | delete permanently (no trash), then next; no undo. Acts on the marked images if there are any and then asks first (also for a single marked image that is not the one on screen); the image on screen alone is deleted without a question |
+| `Shift+e`      | empty this folder's `.Trash` (confirm dialog; no undo) |
 | `Ctrl+r`       | refresh the folder: re-read it and drop the grey placeholders of trashed / deleted images, so the grid closes up |
 | `m`            | move marks (or current) → destination popup |
 | `e`            | open current image in an external program → popup |
@@ -186,19 +198,22 @@ drift from the live bindings.
 | `]` / `[`      | rotate 90° clockwise / counter-clockwise (GEGL, one-shot; opens the edit panel first; repeat for 180°/270°) |
 | `x`            | revert every edit — presets and transform (edit panel open, large view; with it closed or in the grid a status line says where it works) |
 | `u` / `Ctrl+z` | undo the last `d` / `m` (restore from `.Trash` or move back); press again to walk back through the earlier `d`s, newest first — **with the edit panel open and on screen, undo the last edit step instead** (see "Undo / redo of edit steps") |
-| `U` / `Ctrl+Shift+Z` | redo the edit step undone last (edit panel open, large view only; elsewhere nothing) |
+| `Shift+u` / `Ctrl+Shift+z` | redo the edit step undone last (edit panel open, large view only; elsewhere nothing) |
 | `o` / `Ctrl+o` | open image dialog (image filter) |
-| `O` / `Ctrl+Shift+o` | open folder dialog |
-| `Backspace` | large view, one step per press: stop slideshow → cancel tool → close the visible edit panel (keeps edits) → leave fullscreen → grid (keeps marks and cursor); in the grid, up to the parent folder, bounded by the folder that was opened. Never clears marks or quits; navigating away from an unsaved edit still prompts Save/Discard/Cancel |
+| `Shift+o` / `Ctrl+Shift+o` | open folder dialog |
+| `Backspace` / `Alt+Up` | large view, one step per press: stop slideshow → cancel tool → close the visible edit panel (keeps edits) → leave fullscreen → grid (keeps marks and cursor); in the grid, up to the parent folder, bounded by the folder that was opened. Never clears marks or quits; navigating away from an unsaved edit still prompts Save/Discard/Cancel |
 | `,` / `Ctrl+,` | preferences (destinations, editors, scripts, presets, sort, …) |
-| `F10`          | main menu (every action, with its keys) |
+| `F10`          | main menu: every action that needs no mode, each labelled with its keys (the edit entries only in a build with GEGL) |
 | `?` / `F1`     | shortcuts overlay |
-| `q` / `Ctrl+q` | quit |
+| `q` / `Ctrl+q` / `Ctrl+w` | quit |
 
 
-`Esc` is *contextual back*: if there are marks, it clears them first; then in
-fullscreen it returns to large view, in large view it returns to the grid, in
-the grid it quits. `q` always quits outright (exiting fullscreen first).
+`Esc` is *contextual back*, one step per press, in the order of its row
+above: a running slideshow stops; a crop / straighten tool is cancelled; an
+open edit panel closes (the edit stays); fullscreen is left; marks are
+cleared (the status line says how many, and that `Backspace` goes back
+without clearing them); the large view returns to the grid; and in the
+grid a second `Esc` within a moment quits. `q` always quits outright.
 
 Caps Lock never turns a letter into its Shift chord: with it on, `h` still
 moves the crop rectangle (`Shift+h` grows it), `a` is still the tool's
@@ -372,7 +387,7 @@ and then `h` / `l` compares a burst. A status line ("Trashed …", "Cannot
 show …") replaces the card.
 
 Small card, top-left or bottom-right:
-- filename, dimensions, format, file size
+- dimensions, format, file size (the filename is in the window title)
 - EXIF: camera, lens, focal length, aperture, shutter, ISO, date taken,
   orientation (auto-applied on load)
 - **histogram** of the image on screen: red, green and blue as translucent
@@ -432,9 +447,11 @@ image's histogram.
 
 - Thumbnails load from the `thumbnail` cache (M7), decoding lazily as cells
   scroll into view; never block the grid on a full decode.
-- Trashed (`.Trash`) and permanently-deleted items stay listed but **dimmed**
-  with a small badge, so you can see culling progress at a glance. (Toggle to
-  hide them entirely via a menu option / setting.)
+- Trashed (`.Trash`), moved and permanently-deleted items stay in place as
+  a **grey box** of the cell's size with a dimmed name and the hint "Press
+  Ctrl+r to refresh", so the grid does not reflow under the cursor
+  while culling; `Ctrl+r` (or *Refresh folder* in the menu) closes the grid
+  up. The **Hide trashed items** preference leaves them out from the start.
 - `h`/`l`/`j`/`k`, arrow keys, `g`/`G`, and click all move the cursor: `h`/`l` prev/next cell, `j`/`k` row
   down/up. `Enter` opens large; `d`/`D` work here too.
 - Re-sorting (name / capture time / size) reflows the grid and keeps the
@@ -443,9 +460,11 @@ image's histogram.
   auto-reflows (GtkFlowBox/GtkGridView) to fit the window — more columns when
   small, fewer when large. Size persists in GSettings (`thumbnail-size`) and
   is restored on next launch; `0` resets to default.
-- Marks: `v` toggles a check badge on the current cell; `V` range-marks;
-  `Ctrl+a` marks all; middle-click a cell toggles its mark. `D`/`m` act on the
-  marked set (or current if none); `d` always trashes just the current image.
+- Marks: `v` toggles the mark of the current cell (an accent frame and
+  tint); `Shift+v` range-marks from the last mark (and says so when there
+  is none); `Ctrl+a` marks all; middle-click a cell toggles its mark.
+  `d`, `Shift+d` and `m` all act on the marked set, or on the current image
+  when nothing is marked.
 
 ## Selection & moving
 
@@ -1038,11 +1057,11 @@ likewise fully operable by keyboard and by mouse.
 The UI explains itself; the manual is a bonus, not a requirement.
 
 - Hotkeys are printed on their elements (see Hotkey visibility).
-- Tooltips on every header-bar button and menu item: name + key + a one-line
-  hint.
+- A tooltip on every header-bar button (name + keys); every menu item
+  carries its keys in its label.
 - `?` opens a shortcuts overlay listing every action and its key.
 - The header shows `n / total` + filename (+ `N marked` when marks exist);
-  the grid dim-marks trashed/deleted items and check-badges marks; the move
+  the grid greys out trashed/deleted items and frames marked ones; the move
   popup shows each destination's hotkey and the count being moved ("Move 3
   images to:").
 - The info overlay (`i`) shows EXIF, format, and size on demand.

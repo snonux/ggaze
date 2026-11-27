@@ -102,7 +102,7 @@
       <key name="editors" type="a(ss)">
          <default>[]</default>
          <summary>External editors</summary>
-         <description>Ordered (name, command) pairs for the `e` open-in popup; %f = current file.</description>
+         <description>Ordered (name, command) pairs for the `e` open-in popup; %f = current file (appended when the command names none).</description>
       </key>
 
       <key name="scripts" type="a(ss)">
@@ -114,7 +114,7 @@
       <key name="enhance-presets" type="a(ss)">
          <default>[]</default>
          <summary>Enhance presets</summary>
-         <description>Ordered (name, gegl-graph) pairs for the `a` enhance popup (GEGL only).</description>
+         <description>Ordered (name, gegl-graph) pairs: your own presets, rows of the edit panel (`a`) after the built-in ones (GEGL builds only).</description>
       </key>
    </schema>
 </schemalist>

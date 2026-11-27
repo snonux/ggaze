@@ -46,7 +46,24 @@ install_data('org.buetow.ggaze.gschema.xml',
 install_data('icons/hicolor/scalable/apps/ggaze.svg',
    install_dir : join_paths(get_option('datadir'), 'icons/hicolor/scalable/apps'))
 
-install_man('ggaze.1')
+# The man page is made from its template at build time: the KEYBINDINGS
+# section comes out of the key table the binary binds its keys from
+# (shortcuts_dump_roff via build-aux/man-keys.c), so it cannot drift from
+# the program -- the hand-kept page had lost a dozen keys. (A build-time
+# run of a built program: a cross build needs an exe wrapper for it.)
+man_keys = executable('ggaze-man-keys',
+   ['../build-aux/man-keys.c', ggaze_conf_h],
+   include_directories : [inc, src_inc],
+   dependencies : ggaze_deps,
+   link_with : ggaze_lib,
+   install : false)
+ggaze_man = custom_target('ggaze.1',
+   input : 'ggaze.1.in',
+   output : 'ggaze.1',
+   command : [man_keys, '@INPUT@'],
+   capture : true,
+   install : true,
+   install_dir : join_paths(get_option('mandir'), 'man1'))
 
 gnome = import('gnome')
 gnome.post_install(

@@ -25,78 +25,53 @@ re-renders them and re-takes both shots under Xvfb.*
 ggaze ~/Downloads/Camera/IMG_0001.jpg
 ```
 
-`ggaze FOLDER` opens the folder as a grid; `ggaze FILE...` (several files,
-or a multi-file drop onto the window) opens the first file's folder in the
-grid with that file selected — the first entry decides the folder, the rest
-only ask for the grid.
+`ggaze FILE` opens that image in the large view, with its folder to flip
+through. `ggaze FOLDER` opens the folder as a thumbnail grid; `Enter` drops
+into the large view. `ggaze FILE...` (several files, or a multi-file drop
+onto the window) opens the first file's folder in the grid with that file
+selected — the first entry decides the folder, the rest only ask for the
+grid.
 
-### Install on Fedora (local user + GNOME launcher)
+Keyboard first: every action has a vi-style key and a traditional one, and
+everything a key does is also in the menu (`F10`). The most used:
+
+| Key | Action |
+|-----|--------|
+| `h` / `l`, `←` / `→` | previous / next image |
+| `Enter` / `Esc` | grid → large view / one step back (`Esc` twice in the grid quits; `Backspace` goes back without clearing marks) |
+| `v`, `Shift+v`, `Ctrl+a` | mark, range-mark, mark all |
+| `d` / `Delete` | trash the marked images (else the current one) to `.Trash`; `u` undoes it |
+| `Shift+d` | delete permanently (asks first, unless it is just the image on screen) |
+| `m` | move the marked images → destination popup (`1`, `2`, …); `u` undoes it |
+| `i` | info card: EXIF, colour space, histogram |
+| `+` / `-`, `0` | zoom in / out (thumbnail size in the grid), fit ↔ 100% |
+| `a` | the edit panel (with GEGL): presets, crop (`c`), straighten (`r`), rotate (`[` `]`); `s` saves an edited copy, the original is never modified |
+| `f`, `Shift+s` | fullscreen, slideshow |
+| `?` | **the full, always-current key table** |
+
+On a touchscreen: pinch to zoom, swipe left / right for the next / previous
+image, tap with two fingers for the info card. With a mouse: double-click
+toggles fit ↔ 100%, middle-click toggles fullscreen.
+
+The whole key table with every detail, and the mouse / touch gestures:
+`docs/ui-and-interactions.md` (and `man ggaze`, whose key section is
+generated from the program's own table).
+
+## Install
+
+On Fedora, the script does everything — build dependencies (via `dnf`),
+build, and install into `~/.local`, including `org.buetow.ggaze.desktop`
+and the app icon, so ggaze shows up in the GNOME Activities overview:
 
 ```sh
 ./packaging/install-fedora.sh
 ```
 
-Installs build deps (via `dnf`), builds, and installs into `~/.local` by
-default — including `org.buetow.ggaze.desktop` and the `ggaze` app icon so
-the app shows up in the GNOME Activities overview. Override with
-`PREFIX=/usr/local` (needs write access) or skip packages with `SKIP_DEPS=1`.
+Override with `PREFIX=/usr/local` (needs write access) or skip the packages
+with `SKIP_DEPS=1`.
 
-Opens the folder as a thumbnail grid, `Enter` drops into the large view, and
-you flip through the shoot:
-
-Keyboard first: every action has a vi-style key and a traditional one
-(`?` shows the full, always-current table). The most used:
-
-| Key | Action |
-|-----|--------|
-| `h` / `l`, `←`/`→` | previous / next image |
-| `PgUp` / `PgDn` | grid: cursor one page up / down; large view: previous / next image |
-| `H`/`J`/`K`/`L`, `Shift`+arrows | grid: multi-select (extends the marks; moving back unmarks; a cursor move without `Shift` drops the selection); large view: pan |
-| `g` / `G`, `Home` / `End` | first / last image |
-| `Enter` / `Esc`    | grid → large / large → grid (`t` toggles; `Esc` twice in the grid quits) |
-| `j` / `k`, `↓`/`↑` | cursor row down / up (grid) · pan (large) |
-| `H` / `L`, `Shift+←`/`→` | pan left / right (large) |
-| `+` / `-`, `Ctrl+±` | zoom in / out (large) · grow / shrink thumbnails (grid) |
-| `0` / `Ctrl+0`     | zoom fit ↔ 100% (large) · reset thumbnail size (grid) |
-| `i`               | toggle info overlay (EXIF + colour space + RGB/luminance histogram) |
-| `v` / `V` / `Ctrl+a` | mark / range-mark / mark all |
-| `d` / `Delete`     | trash the marked images (else the current one) to `.Trash`, then next; `u` restores the whole batch, another `u` the `d` before it |
-| `D` / `Shift+Delete` | delete permanently: the marked images (asks first), else the image on screen (no question, no undo) |
-| `u` / `Ctrl+z`     | undo the last `d` or `m`; again to walk back through earlier `d`s (the status line names what came back) — with the edit panel open, undo the last **edit step** instead |
-| `U` / `Ctrl+Shift+Z` | redo the edit step undone last (edit panel open) |
-| `E`               | empty this folder's `.Trash` (asks first) |
-| `m`               | move marks → destination popup (`1`, `2`, …) |
-| `e`               | open in external program popup |
-| `!`               | run a shell script popup |
-| `Ctrl+c`          | copy image (or marked files) to the clipboard |
-| `a`               | the GEGL **edit panel** (optional): presets, crop, straighten, rotate, save, revert — every button shows its key, and a key-hint bar under the image lists the live keys |
-| `1`–`8`           | toggle preset N (layered) — only while the edit panel is open (large view) |
-| `j`/`k`, `Enter`, `h`/`l` | with the edit panel open: select a preset card (any row — your own presets from Preferences follow the eight built-ins, and the list scrolls), toggle it, lower / raise its **strength** (`Shift` five steps) — the selected card also shows a strength slider; the arrows stay global, so `←`/`→` (or `Page Up`/`Page Down`) change the image meanwhile |
-| `c`               | crop tool (GEGL; opens the panel): drag, or `h`/`j`/`k`/`l` move, `Shift+h/j/k/l` grow / `Ctrl+h/j/k/l` shrink that side, `a` cycles the aspect (free, 1:1, 3:2, 4:3, 16:9, original); `Enter` applies, `Esc` cancels |
-| `r`               | straighten tool (GEGL; opens the panel): drag along the horizon or `h`/`l` nudge ±0.5°, `a` auto-crop; `Enter` / `Esc` |
-| `]` / `[`         | rotate 90° clockwise / counter-clockwise (GEGL, non-destructive; opens the panel; repeat for 180°/270°) |
-| `x`               | revert every edit (edit panel open, large view; `u` undoes it) — `Esc` closes the panel and **keeps** the edit |
-| `s` / `Ctrl+S`     | save an edited copy — presets, crop, straighten and rotation composed (original is never modified; a saved preview no longer prompts; with GEGL a PNG/JPEG copy keeps its embedded ICC profile) |
-| `Space` (hold)     | compare original vs modified |
-| `f` / `F11`        | fullscreen |
-| `S` / `F5`         | slideshow |
-| `o` / `O`          | open image / open folder dialog (`Ctrl+o`, `Ctrl+Shift+o`) |
-| `Ctrl+r` | refresh the folder (clears the grey boxes left by trashed / deleted images) |
-| `Enter` / `Backspace` | grid: open the highlighted image/folder / go to the parent (bounded by the opened folder) |
-| `Backspace` | large view, one step per press: stop slideshow → cancel tool → close edit panel (keeps edits) → leave fullscreen → grid (keeps marks/cursor); never quits |
-| `,`               | preferences |
-| `F10`             | main menu |
-| `?` / `F1`         | shortcuts overlay |
-| `q` / `Ctrl+q`     | quit |
-
-On a touchscreen: pinch to zoom, swipe left / right for the next / previous
-image, tap with two fingers for the info card.
-
-Full keybindings and mouse/touch gestures: `docs/ui-and-interactions.md`.
-
-## Install
-
-Install the Fedora build dependencies (see below), then from the checkout:
+By hand: install the build dependencies (see below), then from the
+checkout:
 
 ```sh
 make install                      # release build into ~/.local (no root)
