@@ -2601,15 +2601,34 @@ _sync_info_plot(GgazeWindow *p_win) {
       p_win->p_info, p_cur != NULL ? _info_texture_for(p_win, p_cur) : NULL);
 }
 
-/* Hide the info overlay because the current file changed: reached from
- * _nav_changed_cb (the choke point every navigation path funnels through)
- * and from _open_leave_previous (an open does not reliably emit "changed",
- * see _open_build_navigator). The card must never keep showing a PREVIOUS
+/* Hide the info overlay because another folder is being opened (reached
+ * from _open_leave_previous: an open does not reliably emit "changed", see
+ * _open_build_navigator). The card must never keep showing a PREVIOUS
  * file's data over the new one; a status line shown right after re-shows
  * the label with its own fresh timer. */
 static void
 _dismiss_info_for_nav(GgazeWindow *p_win) {
    info_overlay_dismiss(p_win->p_info);
+}
+
+/* The current file changed (_nav_changed_cb, the choke point of every
+ * navigation): the card of the previous file goes down at once -- it must
+ * never show that file's data over the new picture -- and, if it was up
+ * (or on its way), comes up again for the file navigated TO, so `i` once
+ * and then h / l compares a burst. It used to stay down, and `i` had to be
+ * pressed on every image. The new card has no plot until the picture has
+ * landed (_sync_info_plot fills it in); a status line shown after this
+ * still wins (info_overlay_show_status replaces a card on its way). */
+static void
+_info_follows_nav(GgazeWindow *p_win) {
+   gboolean b_card = info_overlay_card_is_wanted(p_win->p_info);
+   info_overlay_dismiss(p_win->p_info);
+   GFile *p_cur =
+      p_win->p_nav != NULL ? navigator_get_current(p_win->p_nav) : NULL;
+   if (b_card && p_cur != NULL) {
+      info_overlay_show_for_file(p_win->p_info, p_cur,
+                                 _info_texture_for(p_win, p_cur));
+   }
 }
 
 /* Transient status line (the project's toast): visible in both views. */
@@ -3381,15 +3400,12 @@ _nav_changed_cb(Navigator *p_nav, guint u_flags, gpointer p_data) {
 #endif
    /* This signal is the single choke point every navigation path funnels
     * through (prev/next/first/last, slideshow auto-advance, grid selection,
-    * trash/delete/move advancing past a target, rescan after undo, ...). The
-    * info overlay (`i`) shows the PREVIOUS current file's EXIF/dimensions
-    * until its 5s timer expires unless dismissed here, so a caller could
-    * navigate away and see stale metadata for whatever is newly displayed.
-    * Hiding unconditionally (rather than refreshing to the new file) is the
-    * simplest contract that can never show wrong-file data; any status
-    * message a caller shows immediately after this (e.g. move/undo) still
-    * wins because it re-shows the label with its own fresh timer afterward. */
-   _dismiss_info_for_nav(p_win);
+    * trash/delete/move advancing past a target, rescan after undo, ...):
+    * the info card (`i`) of the PREVIOUS file is taken down here, and a
+    * card that was up follows to the new file (_info_follows_nav). Any
+    * status message a caller shows right after this (e.g. move / undo)
+    * still wins. */
+   _info_follows_nav(p_win);
    _load_current(p_win);
    _update_empty_state(p_win);
 }

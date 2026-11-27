@@ -163,7 +163,7 @@ drift from the live bindings.
 | `f` / `F11`    | toggle fullscreen |
 | `s`            | save an edited copy (GEGL); no auto-save |
 | `S` / `F5`     | start / stop slideshow (large view; any navigation key, a swipe and a navigate-mode wheel notch stop it) |
-| `i`            | toggle info overlay |
+| `i`            | show / hide the info card (hides itself after 5 s; follows `h` / `l` while it is up) |
 | `d` / `Delete` | move the marked images (else the current one) to `.Trash` (status line offers `u`), then next; `u` restores the whole batch, another `u` the `d` before it |
 | `D` / `Shift+Delete` | delete permanently (no trash), then next; no undo. Acts on the marked images if there are any and then asks first (also for a single marked image that is not the one on screen); the image on screen alone is deleted without a question |
 | `E`            | empty this folder's `.Trash` (confirm dialog; no undo) |
@@ -357,6 +357,13 @@ pans); elsewhere it is ignored, so `Shift+Enter` applies a crop and
   never for a full-resolution picture.
 
 ## Info overlay (`i`)
+
+`i` shows the card for the image on screen; it hides itself after 5 s, and
+`i` again hides it at once. While it is up it **follows the navigation**:
+the card goes down the moment the file changes (it never shows one file's
+data over another's picture) and comes back for the new image, so `i` once
+and then `h` / `l` compares a burst. A status line ("Trashed …", "Cannot
+show …") replaces the card.
 
 Small card, top-left or bottom-right:
 - filename, dimensions, format, file size

@@ -9,7 +9,7 @@
  *
  * Also covers gu0: the info overlay (`i`) must never keep showing a
  * PREVIOUS file's EXIF/dimensions after navigation displays a new one. See
- * test_info_hides_on_navigation() below, plus test_info_hides_on_reopen()
+ * test_info_follows_navigation() below, plus test_info_hides_on_reopen()
  * for the ggaze_window_open() gap (File->Open / drag-and-drop / single-
  * instance re-activation into a different folder) that the "changed" signal
  * alone does not cover.
@@ -301,22 +301,20 @@ test_open_titles_window(void) {
    g_free(c_path);
 }
 
-/* gu0 regression: _show_info's overlay used to stay visible with the OLD
- * current file's EXIF/dimensions until its 5s auto-hide timer expired, even
- * after navigation had already moved the displayed image on to a different
- * file. Shows info for A (plain.jpg, 6x3), navigates to B (rot6.jpg, 8x4)
- * via win.next well before the timer would fire, and asserts the overlay is
- * hidden immediately rather than lingering with A's stale "6x3" text. win.next
- * -> Navigator's "changed" -> nav_changed_cb, the single choke point every
- * navigation path (arrows, slideshow, grid, trash/move/delete advance, ...)
- * funnels through, so this one path is representative of all of them. */
+/* mo4: the info card follows the navigation. It never shows the previous
+ * file's data over the new picture -- it goes down the moment the file
+ * changes -- and comes back with the NEW file's, so `i` once and then
+ * h / l compares shutter, ISO and histogram across a burst. (It used to
+ * stay down, and `i` had to be pressed again on every image.) A status
+ * line that follows the navigation wins: the card does not come back over
+ * it. */
 static void
-test_info_hides_on_navigation(void) {
+test_info_follows_navigation(void) {
    GError *p_err = NULL;
    char   *c_dir = g_dir_make_tmp("ggaze-info-nav-XXXXXX", &p_err);
    g_assert_no_error(p_err);
    copy_fixture(c_dir, "plain.jpg"); /* A: 6x3, sorts first */
-   copy_fixture(c_dir, "rot6.jpg");  /* B: 8x4, sorts second */
+   copy_fixture(c_dir, "rot6.jpg");  /* B: 8x4 as stored, sorts second */
 
    char        *c_p0  = g_build_filename(c_dir, "plain.jpg", NULL);
    GFile       *p_f0  = g_file_new_for_path(c_p0);
@@ -330,10 +328,32 @@ test_info_hides_on_navigation(void) {
    g_assert_nonnull(
       g_strstr_len(gtk_label_get_text(GTK_LABEL(p_lbl)), -1, "6×3"));
 
-   fire(p_win, "win.next"); /* -> B, long before the 5s timer would fire */
-   g_assert_false(gtk_widget_get_visible(p_lbl));
+   fire(p_win, "win.next");                       /* -> B */
+   g_assert_false(gtk_widget_get_visible(p_lbl)); /* A's card is gone ... */
    wait_for_load(p_win);
-   g_assert_false(gtk_widget_get_visible(p_lbl)); /* still hidden after load */
+   wait_for_info(p_win); /* ... and B's comes up by itself */
+   g_assert_nonnull(
+      g_strstr_len(gtk_label_get_text(GTK_LABEL(p_lbl)), -1, "8×4"));
+   g_assert_null(g_strstr_len(gtk_label_get_text(GTK_LABEL(p_lbl)), -1, "6×3"));
+
+   /* `i` still closes it, and then navigation brings nothing up. */
+   fire(p_win, "win.info");
+   g_assert_false(gtk_widget_get_visible(p_lbl));
+   fire(p_win, "win.prev");
+   wait_for_load(p_win);
+   drain_main(300);
+   g_assert_false(gtk_widget_get_visible(p_lbl));
+
+   /* A status line right after the navigation is not overwritten by the
+    * card that was on its way. */
+   fire(p_win, "win.info");
+   wait_for_info(p_win);
+   fire(p_win, "win.next");
+   fire(p_win, "win.mark"); /* "Marked rot6.jpg ..." */
+   wait_for_load(p_win);
+   drain_main(500);
+   g_assert_nonnull(
+      g_strstr_len(gtk_label_get_text(GTK_LABEL(p_lbl)), -1, "Marked"));
 
    g_object_unref(p_f0);
    g_free(c_p0);
@@ -522,7 +542,9 @@ test_info_shows_histogram(void) {
    assert_no_plot(p_win);
    wait_for_load(p_win);
 
-   const Histogram *p_b = show_info_expect_plot(p_win, 4 * 8);
+   /* ... and B's card follows by itself (mo4), with B's own plot. */
+   wait_for_info(p_win);
+   const Histogram *p_b = wait_for_plot(p_win, 4 * 8);
    g_assert_cmpint(memcmp(hist_a.u_bins, p_b->u_bins, sizeof(hist_a.u_bins)),
                    !=, 0);
 
@@ -897,8 +919,7 @@ test_info_shows_color_space(void) {
    fire(p_win, "win.next"); /* -> swapped.png; the card went with plain */
    g_assert_false(gtk_widget_get_visible(p_lbl));
    wait_for_load(p_win);
-   fire(p_win, "win.info");
-   wait_for_info(p_win);
+   wait_for_info(p_win); /* and comes back for the new file (mo4) */
    c_text = gtk_label_get_text(GTK_LABEL(p_lbl));
    g_assert_nonnull(
       g_strstr_len(c_text, -1, "Color space: ggaze swapped RGB (embedded"));
@@ -955,8 +976,8 @@ main(int i_argc, char **c_argv) {
    g_test_add_func("/window/menu_offers_refresh", test_menu_offers_refresh);
    g_test_add_func("/window/unreadable_folder_keeps_its_reason",
                    test_unreadable_folder_keeps_its_reason);
-   g_test_add_func("/window/info_hides_on_navigation",
-                   test_info_hides_on_navigation);
+   g_test_add_func("/window/info_follows_navigation",
+                   test_info_follows_navigation);
    g_test_add_func("/window/info_hides_on_reopen", test_info_hides_on_reopen);
    g_test_add_func("/window/info_shows_histogram", test_info_shows_histogram);
    g_test_add_func("/window/info_shows_color_space",

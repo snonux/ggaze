@@ -204,6 +204,8 @@ info_overlay_show_status(InfoOverlay *p_io, const char *c_msg) {
    /* A short confirmation vanishes quickly; a long failure text gets time to
     * be read: 2 s + 1 s per 40 characters, capped at 8 s. */
    guint u_secs = (guint)CLAMP(2 + strlen(c_msg) / 40, 2, 8);
+   _cancel_async(p_io); /* a card on its way must not land over the status */
+   g_clear_object(&p_io->p_pending);
    g_clear_object(&p_io->p_info_file); /* a status is not a file card */
    g_clear_object(&p_io->p_plot_tex);  /* ... carries no plot ... */
    _set_histogram(p_io, NULL);         /* ... and texture changes skip it */
@@ -372,6 +374,16 @@ info_overlay_toggle_for_file(InfoOverlay *p_io, GFile *p_file,
       return;
    }
    info_overlay_show_for_file(p_io, p_file, p_tex);
+}
+
+gboolean
+info_overlay_card_is_wanted(InfoOverlay *p_io) {
+   g_return_val_if_fail(p_io != NULL, FALSE);
+   if (p_io->b_disposed) {
+      return (FALSE);
+   }
+   return (p_io->p_pending != NULL ||
+           (p_io->p_info_file != NULL && gtk_widget_get_visible(p_io->p_box)));
 }
 
 void

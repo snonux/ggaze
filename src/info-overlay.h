@@ -47,7 +47,10 @@ void info_overlay_delete(InfoOverlay *p_io);
 
 /* Show a transient status line. The auto-hide delay grows with the message
  * length (2 s for a short confirmation, up to 8 s for a long failure text)
- * so an error is readable before it disappears. */
+ * so an error is readable before it disappears. It replaces a file card,
+ * one still being gathered included: a card that landed a moment later
+ * used to overwrite the status ("Cannot show ...", "Trashed ...") that
+ * the user had not read yet. */
 void info_overlay_show_status(InfoOverlay *p_io, const char *c_msg);
 
 /* Gather + show the EXIF/dimensions card for p_file, with a histogram of
@@ -87,6 +90,11 @@ void info_overlay_texture_changed(InfoOverlay *p_io, GdkTexture *p_tex);
 /* Hide the label, cancel the timer and any in-flight request (navigation:
  * the previous file's card must never outlive the file it describes). */
 void info_overlay_dismiss(InfoOverlay *p_io);
+
+/* TRUE iff a file card is on screen or on its way (its gather in flight):
+ * what the owner asks before a navigation dismisses it, to bring the card
+ * up again for the file it navigated to. A status line is no card. */
+gboolean info_overlay_card_is_wanted(InfoOverlay *p_io);
 
 /* The label widget (borrowed) -- tests assert on its visibility/text. Its
  * own visible flag follows the card's, so "is the card up" reads the same
