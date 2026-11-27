@@ -131,6 +131,23 @@ _expand(const char *c_cmd) {
    return (g_string_free(p_out, FALSE));
 }
 
+gboolean
+runner_command_uses_file(const char *c_command) {
+   g_return_val_if_fail(c_command != NULL, FALSE);
+   for (const char *p = c_command; *p != '\0'; p++) {
+      if (p[0] != '%') {
+         continue;
+      }
+      if (p[1] == 'f') {
+         return (TRUE);
+      }
+      if (p[1] == '%') {
+         p++; /* "%%": a literal %, whatever follows it */
+      }
+   }
+   return (FALSE);
+}
+
 /* The path of p_file for the shell's argument list ("" for none). */
 static char *
 _path_arg(GFile *p_file) {

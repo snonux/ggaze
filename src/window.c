@@ -592,7 +592,12 @@ _update_empty_state(GgazeWindow *p_win) {
        * text carries the folder's path: a '&' or '<' in it made the page
        * drop the whole description. */
       const char *c_error = navigator_get_error(p_win->p_nav);
-      c_desc = g_markup_escape_text((c_error != NULL) ? c_error : "", -1);
+      char  *c_why = g_markup_escape_text((c_error != NULL) ? c_error : "", -1);
+      GFile *p_up  = _browse_parent(p_win);
+      c_desc       = g_strdup_printf(
+         "%s%s", c_why, (p_up != NULL) ? "\nPress Backspace to go back" : "");
+      g_clear_object(&p_up);
+      g_free(c_why);
    } else if (u_total > 0) {
       /* Every listed image is a placeholder now: trashed, deleted or
        * moved. The page used to say "All N images trashed -- Press u to
@@ -620,6 +625,19 @@ _update_empty_state(GgazeWindow *p_win) {
 }
 
 /* --- actions ------------------------------------------------------------- */
+
+/* TRUE iff there is an image to put on the large view. Otherwise say so:
+ * the slideshow key on an empty folder, and `t` or a tool key in a grid of
+ * folder cells only, used to switch to a blank large view -- and the page
+ * that explained the folder did not come back. */
+static gboolean
+_has_image_to_show(GgazeWindow *p_win) {
+   if (p_win->p_nav != NULL && navigator_get_remaining(p_win->p_nav) > 0) {
+      return (TRUE);
+   }
+   _show_status(p_win, "No image to show");
+   return (FALSE);
+}
 
 /* Manual navigation stops a running slideshow before the gate runs. */
 static void
@@ -1194,7 +1212,7 @@ _action_toggle_view(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
       _set_view(p_win, GGAZE_VIEW_GRID);
       return;
    }
-   if (_get_view(p_win) == GGAZE_VIEW_EMPTY) {
+   if (_get_view(p_win) == GGAZE_VIEW_EMPTY || !_has_image_to_show(p_win)) {
       return; /* nothing to show large */
    }
    _enter_large_from_grid(p_win);
@@ -1503,7 +1521,7 @@ _action_slideshow(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    if (p_win->u_slideshow != 0) {
       _slideshow_stop(p_win, "Slideshow stopped");
    } else {
-      if (!_require_folder(p_win)) {
+      if (!_require_folder(p_win) || !_has_image_to_show(p_win)) {
          return;
       }
       if (_get_view(p_win) != GGAZE_VIEW_LARGE) {
@@ -2014,7 +2032,7 @@ static const ToolCtrlHostOps _TOOL_OPS = {
  * is open or the large view could not be reached (an empty folder). */
 static gboolean
 _ready_for_tool(GgazeWindow *p_win) {
-   if (!_require_folder(p_win)) {
+   if (!_require_folder(p_win) || !_has_image_to_show(p_win)) {
       return (FALSE);
    }
    if (_get_view(p_win) == GGAZE_VIEW_GRID) {
@@ -2968,6 +2986,39 @@ _action_run_script(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
  * status) on a launch error, an out-of-range index, or when nothing is open /
  * no scripts are configured. This is the testable run path the `!` popup (and
  * its hotkeys) invoke. See window.h. */
+/* The script could not be started: say why. */
+static void
+_report_script_not_started(GgazeWindow *p_win, const char *c_name,
+                           const GError *p_err) {
+   const char *c_why = (p_err != NULL) ? p_err->message : "(no detail)";
+   g_warning("ggaze: run-script '%s' failed to start: %s", c_name, c_why);
+   char *c_msg =
+      g_strdup_printf("Script '%s' failed to start: %s", c_name, c_why);
+   if (!p_win->b_disposed) {
+      _show_status(p_win, c_msg);
+   }
+   g_free(c_msg);
+}
+
+/* TRUE iff p_sc can run now. A script that names the image (%f) needs
+ * one: with no current image %f used to expand to nothing, and with a
+ * folder cell highlighted it meant navigator.current -- an image the user
+ * is not looking at (d / D / m / v refuse there for the same reason). A
+ * script that only uses the folder (%d) runs either way. */
+static gboolean
+_script_has_its_image(GgazeWindow *p_win, const SettingsPair *p_sc) {
+   if (!runner_command_uses_file(p_sc->c_value) ||
+       (navigator_get_current(p_win->p_nav) != NULL &&
+        !_folder_cell_selected(p_win))) {
+      return (TRUE);
+   }
+   char *c_msg = g_strdup_printf("Select an image to run '%s' on",
+                                 p_sc->c_name != NULL ? p_sc->c_name : "");
+   _show_status(p_win, c_msg);
+   g_free(c_msg);
+   return (FALSE);
+}
+
 gboolean
 ggaze_window_run_script_index(GgazeWindow *p_win, guint u_idx) {
    g_return_val_if_fail(GGAZE_IS_WINDOW(p_win), FALSE);
@@ -2975,37 +3026,27 @@ ggaze_window_run_script_index(GgazeWindow *p_win, guint u_idx) {
       return (FALSE);
    }
    const GPtrArray *p_scripts = runner_get_scripts(p_win->p_runner);
-   if (p_scripts == NULL || u_idx >= p_scripts->len) {
+   GFile           *p_dir     = navigator_get_dir(p_win->p_nav);
+   if (p_scripts == NULL || u_idx >= p_scripts->len || p_dir == NULL) {
       return (FALSE);
    }
-   GFile *p_cur = navigator_get_current(p_win->p_nav);
-   GFile *p_dir = navigator_get_dir(p_win->p_nav);
-   if (p_dir == NULL) {
+   const SettingsPair *p_sc = g_ptr_array_index((GPtrArray *)p_scripts, u_idx);
+   if (!_script_has_its_image(p_win, p_sc)) {
       return (FALSE);
    }
-   const SettingsPair *p_sc  = g_ptr_array_index((GPtrArray *)p_scripts, u_idx);
-   _RunCtx            *p_ctx = g_new(_RunCtx, 1);
-   p_ctx->p_win              = (GgazeWindow *)g_object_ref(p_win);
-   p_ctx->p_dir              = (GFile *)g_object_ref(p_dir);
+   _RunCtx *p_ctx = g_new(_RunCtx, 1);
+   p_ctx->p_win   = (GgazeWindow *)g_object_ref(p_win);
+   p_ctx->p_dir   = (GFile *)g_object_ref(p_dir);
    p_ctx->c_name  = g_strdup(p_sc->c_name != NULL ? p_sc->c_name : "(unnamed)");
-   GError  *p_err = NULL;
-   gboolean b_ok = runner_run(p_win->p_runner, p_cur, p_dir, p_sc, _run_done_cb,
-                              p_ctx, &p_err);
-   if (!b_ok) {
-      g_warning("ggaze: run-script '%s' failed to start: %s", p_ctx->c_name,
-                p_err != NULL ? p_err->message : "(no detail)");
-      char *c_msg =
-         g_strdup_printf("Script '%s' failed to start: %s", p_ctx->c_name,
-                         p_err != NULL ? p_err->message : "(no detail)");
-      if (!p_win->b_disposed) {
-         _show_status(p_win, c_msg);
-      }
-      g_free(c_msg);
+   GError *p_err  = NULL;
+   if (!runner_run(p_win->p_runner, navigator_get_current(p_win->p_nav), p_dir,
+                   p_sc, _run_done_cb, p_ctx, &p_err)) {
+      _report_script_not_started(p_win, p_ctx->c_name, p_err);
       g_clear_error(&p_err);
       _run_ctx_free(p_ctx);
       return (FALSE);
    }
-   char *c_msg = g_strdup_printf("Running '%s'…", p_ctx->c_name);
+   char *c_msg = g_strdup_printf("Running '%s'\u2026", p_ctx->c_name);
    if (!p_win->b_disposed) {
       _show_status(p_win, c_msg);
    }
@@ -3320,6 +3361,9 @@ static void
 _on_grid_activate(GgazeGrid *p_grid, gpointer p_data) {
    (void)p_grid;
    GgazeWindow *p_win = GGAZE_WINDOW(p_data);
+   if (!_has_image_to_show(p_win)) {
+      return; /* Enter with nothing but placeholders and folders */
+   }
    _set_view(p_win, GGAZE_VIEW_LARGE);
    _load_current(p_win);
 }
@@ -3375,7 +3419,10 @@ _action_parent_folder(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
       }
       return;
    }
-   if (p_win->p_nav == NULL || _get_view(p_win) != GGAZE_VIEW_GRID) {
+   /* The grid, and the page that stands in for it: a sub-folder that
+    * cannot be read (or holds nothing) shows that page, which has no ".."
+    * cell -- the key was a no-op there and the folder a dead end. */
+   if (p_win->p_nav == NULL) {
       return;
    }
    GFile *p_up = _browse_parent(p_win);

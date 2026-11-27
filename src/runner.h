@@ -34,6 +34,11 @@ gboolean runner_run(Runner *p_r, GFile *p_file, GFile *p_dir,
                     const SettingsPair *p_script, GAsyncReadyCallback p_cb,
                     gpointer p_data, GError **p_err);
 
+/* TRUE iff the template c_command names the image: it has a %f placeholder
+ * ("%%f" is a literal "%f", not one). A script that does cannot run
+ * without an image; one that only uses %d works on the folder. */
+gboolean runner_command_uses_file(const char *c_command);
+
 /* Finish: returns the exit code, or -1 on error. Stateless (no Runner). */
 int runner_run_finish(GAsyncResult *p_res, GError **p_err);
 

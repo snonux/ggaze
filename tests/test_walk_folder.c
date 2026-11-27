@@ -12,12 +12,15 @@
  *:*/
 
 #include "viewer.h"
+#include "gridview.h"
 #include "window.h"
 
 #include <gdk/gdk.h>
 #include <gio/gio.h>
 #include <glib.h>
 #include <gtk/gtk.h>
+#include <unistd.h>
+#include <glib/gstdio.h>
 #include <string.h>
 
 static void
@@ -163,6 +166,96 @@ test_walk_temp(void) {
    cleanup_temp_dir(c_dir);
 }
 
+static const char *
+visible_page(GgazeWindow *p_win) {
+   return (gtk_stack_get_visible_child_name(ggaze_window_get_stack(p_win)));
+}
+
+/* 9o4: browsing into a sub-folder that cannot be read used to strand the
+ * user on the "Cannot read ..." page: it has no ".." cell, and Backspace
+ * (the parent-folder key) did nothing there because the page is not the
+ * grid. The only exits were o / O, which forget where one came from. */
+static void
+test_unreadable_sub_folder_is_no_dead_end(void) {
+   if (geteuid() == 0) {
+      g_test_skip("root reads a mode-000 folder");
+      return;
+   }
+   char *c_root = g_dir_make_tmp("ggaze-walk-XXXXXX", NULL);
+   g_assert_nonnull(c_root);
+   copy_fixture(c_root, "plain.jpg");
+   char *c_locked = g_build_filename(c_root, "locked", NULL);
+   g_assert_cmpint(g_mkdir(c_locked, 0700), ==, 0);
+   g_assert_cmpint(g_chmod(c_locked, 0000), ==, 0);
+   GFile *p_root   = g_file_new_for_path(c_root);
+   GFile *p_locked = g_file_new_for_path(c_locked);
+
+   GgazeWindow *p_win = new_window();
+   ggaze_window_open(p_win, p_root);
+   drain_main(200);
+   g_assert_cmpstr(visible_page(p_win), ==, "grid");
+   GgazeGrid *p_grid = GGAZE_GRID(
+      gtk_stack_get_child_by_name(ggaze_window_get_stack(p_win), "grid"));
+   g_assert_true(ggaze_grid_select_folder(p_grid, p_locked));
+   gtk_widget_activate_action(GTK_WIDGET(p_win), "win.enter-large", NULL);
+   drain_main(200);
+   g_assert_cmpstr(visible_page(p_win), ==, "empty");
+   assert_title_has(p_win, "locked");
+
+   gtk_widget_activate_action(GTK_WIDGET(p_win), "win.parent-folder", NULL);
+   drain_main(200);
+   g_assert_cmpstr(visible_page(p_win), ==, "grid");
+   assert_title_has(p_win, "plain.jpg");
+
+   gtk_window_destroy(GTK_WINDOW(p_win));
+   drain_main(300);
+   g_object_unref(p_locked);
+   g_object_unref(p_root);
+   g_assert_cmpint(g_chmod(c_locked, 0700), ==, 0);
+   g_assert_cmpint(g_rmdir(c_locked), ==, 0);
+   g_free(c_locked);
+   cleanup_temp_dir(c_root);
+}
+
+/* 9o4: nothing to show, nothing to enter. The slideshow key on an empty
+ * folder -- and `t` (or a tool key) in a grid that holds only folder cells
+ * -- switched to a blank large view, and the page that explained the
+ * folder was gone for good. */
+static void
+test_no_image_no_large_view(void) {
+   char *c_empty = g_dir_make_tmp("ggaze-walk-XXXXXX", NULL);
+   g_assert_nonnull(c_empty);
+   GFile       *p_empty = g_file_new_for_path(c_empty);
+   GgazeWindow *p_win   = new_window();
+   ggaze_window_open(p_win, p_empty);
+   drain_main(200);
+   g_assert_cmpstr(visible_page(p_win), ==, "empty");
+   gtk_widget_activate_action(GTK_WIDGET(p_win), "win.slideshow", NULL);
+   drain_main(100);
+   g_assert_cmpstr(visible_page(p_win), ==, "empty");
+
+   /* A folder with a sub-folder and no image: the grid stays. */
+   char *c_sub = g_build_filename(c_empty, "sub", NULL);
+   g_assert_cmpint(g_mkdir(c_sub, 0700), ==, 0);
+   ggaze_window_open(p_win, p_empty);
+   drain_main(200);
+   g_assert_cmpstr(visible_page(p_win), ==, "grid");
+   static const char *const ACTIONS[] = {"win.toggle-view", "win.slideshow",
+                                         "win.crop"};
+   for (gsize u = 0; u < G_N_ELEMENTS(ACTIONS); u++) {
+      gtk_widget_activate_action(GTK_WIDGET(p_win), ACTIONS[u], NULL);
+      drain_main(100);
+      g_assert_cmpstr(visible_page(p_win), ==, "grid");
+   }
+
+   gtk_window_destroy(GTK_WINDOW(p_win));
+   drain_main(300);
+   g_object_unref(p_empty);
+   g_assert_cmpint(g_rmdir(c_sub), ==, 0);
+   g_free(c_sub);
+   cleanup_temp_dir(c_empty);
+}
+
 static void
 test_walk_sample(void) {
    const gchar *c_dir = g_getenv("GGAZE_SAMPLE_DIR");
@@ -233,6 +326,9 @@ main(int i_argc, char **c_argv) {
       return (77);
    }
    g_test_add_func("/walk/temp", test_walk_temp);
+   g_test_add_func("/walk/unreadable_sub_folder_is_no_dead_end",
+                   test_unreadable_sub_folder_is_no_dead_end);
+   g_test_add_func("/walk/no_image_no_large_view", test_no_image_no_large_view);
    g_test_add_func("/walk/sample", test_walk_sample);
    return (g_test_run());
 }

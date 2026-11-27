@@ -351,6 +351,19 @@ test_awkward_name_is_one_argument(void) {
    g_free(c_dir);
 }
 
+/* co4: whether a template names the image (%f), so the caller can refuse
+ * to run it with none. "%%f" is a literal "%f", not the placeholder. */
+static void
+test_command_uses_file(void) {
+   g_assert_true(runner_command_uses_file("identify %f"));
+   g_assert_true(runner_command_uses_file("cp \"%f\" %d/keep/"));
+   g_assert_true(runner_command_uses_file("echo 100%%%f"));
+   g_assert_false(runner_command_uses_file("~/bin/usbimport %d"));
+   g_assert_false(runner_command_uses_file("printf '%%f\\n'"));
+   g_assert_false(runner_command_uses_file("true"));
+   g_assert_false(runner_command_uses_file(""));
+}
+
 int
 main(int argc, char **argv) {
    g_test_init(&argc, &argv, NULL);
@@ -363,6 +376,7 @@ main(int argc, char **argv) {
    g_test_add_func("/runner/pipeline", test_pipeline);
    g_test_add_func("/runner/redirection", test_redirection);
    g_test_add_func("/runner/spaces_in_args", test_spaces_in_args);
+   g_test_add_func("/runner/command_uses_file", test_command_uses_file);
    g_test_add_func("/runner/substitution_in_any_quotes",
                    test_substitution_in_any_quotes);
    g_test_add_func("/runner/awkward_name_is_one_argument",

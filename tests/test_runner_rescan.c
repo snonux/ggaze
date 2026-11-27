@@ -406,6 +406,47 @@ test_runner_popup_empty_message(void) {
 
 /* With no scripts configured, the helper is a safe no-op (returns FALSE, no
  * crash, no subprocess). */
+/* co4: a script that names the image (%f) is not run without one. It used
+ * to start anyway with %f expanded to nothing -- in an empty folder, or with
+ * a folder cell highlighted (then on navigator.current, an image the user
+ * is not looking at). A script without %f works on the folder as before. */
+static void
+test_runner_needs_an_image_for_percent_f(void) {
+   reset_scripts();
+   char *c_dir = g_dir_make_tmp("ggaze-rr-XXXXXX", NULL);
+   g_assert_nonnull(c_dir);
+   char  *c_ran = g_build_filename(c_dir, "ran", NULL);
+   GFile *p_dir = g_file_new_for_path(c_dir);
+
+   GgazeWindow *p_win = new_window();
+   ggaze_window_open(p_win, p_dir); /* no image in it */
+   drain_main(200);
+   set_one_script("on the image", "touch %d/ran; : %f");
+   drain_main(50);
+   g_assert_false(ggaze_window_run_script_index(p_win, 0));
+   const char *c_status =
+      gtk_label_get_text(GTK_LABEL(ggaze_window_get_info_label(p_win)));
+   g_assert_nonnull(g_strstr_len(c_status, -1, "Select an image"));
+   drain_main(500);
+   g_assert_false(g_file_test(c_ran, G_FILE_TEST_EXISTS));
+
+   set_one_script("on the folder", "touch %d/ran");
+   drain_main(50);
+   g_assert_true(ggaze_window_run_script_index(p_win, 0));
+   for (guint u = 0; u < 3000 && !g_file_test(c_ran, G_FILE_TEST_EXISTS); u++) {
+      drain_main(1);
+   }
+   g_assert_true(g_file_test(c_ran, G_FILE_TEST_EXISTS));
+   drain_main(300); /* its completion and the rescan */
+
+   gtk_window_destroy(GTK_WINDOW(p_win));
+   drain_main(300);
+   g_object_unref(p_dir);
+   g_free(c_ran);
+   cleanup_temp_dir(c_dir);
+   reset_scripts();
+}
+
 static void
 test_runner_empty_no_scripts(void) {
    reset_scripts();
@@ -509,6 +550,8 @@ main(int i_argc, char **c_argv) {
                    test_runner_failure_no_crash);
    g_test_add_func("/runner_rescan/popup_structure",
                    test_runner_popup_structure);
+   g_test_add_func("/runner_rescan/needs_an_image_for_percent_f",
+                   test_runner_needs_an_image_for_percent_f);
    g_test_add_func("/runner_rescan/popup_empty_message",
                    test_runner_popup_empty_message);
    g_test_add_func("/runner_rescan/empty_no_scripts",
