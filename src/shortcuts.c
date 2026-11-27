@@ -131,9 +131,13 @@ static const ShortcutEntry SHORTCUTS[] = {
    {GDK_KEY_Left, 0, "win.prev", "Previous image", "Navigation"},
    {GDK_KEY_Page_Up, 0, "win.page-up",
     "Cursor up one page (grid) / previous image (large view)", "Navigation"},
+   {GDK_KEY_b, GDK_CONTROL_MASK, "win.page-up",
+    "Cursor up one page (grid) / previous image (large view)", "Navigation"},
    {GDK_KEY_l, 0, "win.next", "Next image", "Navigation"},
    {GDK_KEY_Right, 0, "win.next", "Next image", "Navigation"},
    {GDK_KEY_Page_Down, 0, "win.page-down",
+    "Cursor down one page (grid) / next image (large view)", "Navigation"},
+   {GDK_KEY_f, GDK_CONTROL_MASK, "win.page-down",
     "Cursor down one page (grid) / next image (large view)", "Navigation"},
    {GDK_KEY_j, 0, "win.cursor-down", "Cursor down one row (grid) / pan down",
     "Navigation"},
@@ -204,6 +208,10 @@ static const ShortcutEntry SHORTCUTS[] = {
     "Stop slideshow / cancel tool / close panel (keeps edits) / leave "
     "fullscreen / back to grid (keeps marks) / parent folder (grid)",
     "Files"},
+   {GDK_KEY_Up, GDK_ALT_MASK, "win.parent-folder",
+    "Stop slideshow / cancel tool / close panel (keeps edits) / leave "
+    "fullscreen / back to grid (keeps marks) / parent folder (grid)",
+    "Files"},
    {GDK_KEY_e, 0, "win.open-external", "Open in external program", "Files"},
    {GDK_KEY_exclam, 0, "win.run-script", "Run a configured shell script",
     "Files"},
@@ -218,10 +226,12 @@ static const ShortcutEntry SHORTCUTS[] = {
     "Files"},
    {GDK_KEY_E, GDK_SHIFT_MASK, "win.empty-trash",
     "Empty this folder's Trash (asks first)", "Files"},
+   {GDK_KEY_y, 0, "win.copy", "Copy image / marked files", "Files"},
    {GDK_KEY_c, GDK_CONTROL_MASK, "win.copy", "Copy image / marked files",
     "Files"},
    {GDK_KEY_q, 0, "win.quit", "Quit", "Files"},
    {GDK_KEY_q, GDK_CONTROL_MASK, "win.quit", "Quit", "Files"},
+   {GDK_KEY_w, GDK_CONTROL_MASK, "win.quit", "Quit", "Files"},
    /* Edit panel (GEGL; docs/ui-and-interactions.md "The edit panel"). `a`
     * opens the one panel every edit lives in; c / r / [ / ] open it first
     * when it is closed, then act; the digits and x belong to it alone. */
@@ -290,6 +300,8 @@ static const ShortcutEntry SHORTCUTS[] = {
               "undo/redo", 33, "Redo edit"),
    _PANEL_ROW(GDK_KEY_Z, GDK_CONTROL_MASK | GDK_SHIFT_MASK, "win.edit-redo",
               _REDO_TITLE, NULL, 33, "Redo edit"),
+   _PANEL_ROW(GDK_KEY_y, GDK_CONTROL_MASK, "win.edit-redo", _REDO_TITLE, NULL,
+              33, "Redo edit"),
    {GDK_KEY_space, 0, NULL, "Hold to compare with the original", "Edit panel",
     _PANEL_HINT("hold: original", 40)},
    /* Crop tool: modal -- answered by the tool (edit-mode.c routes the key
@@ -362,6 +374,14 @@ static const ShortcutEntry SHORTCUTS[] = {
     "Zoom out (large) / smaller thumbnails", "Zoom"},
    {GDK_KEY_plus, GDK_CONTROL_MASK, "win.zoom-in",
     "Zoom in (large) / bigger thumbnails", "Zoom"},
+   {GDK_KEY_equal, GDK_CONTROL_MASK, "win.zoom-in",
+    "Zoom in (large) / bigger thumbnails", "Zoom"},
+   {GDK_KEY_KP_Add, 0, "win.zoom-in", "Zoom in (large) / bigger thumbnails",
+    "Zoom"},
+   {GDK_KEY_KP_Subtract, 0, "win.zoom-out",
+    "Zoom out (large) / smaller thumbnails", "Zoom"},
+   {GDK_KEY_KP_0, 0, "win.zoom-reset",
+    "Toggle fit / 100% (large), reset thumbnail size (grid)", "Zoom"},
    {GDK_KEY_minus, GDK_CONTROL_MASK, "win.zoom-out",
     "Zoom out (large) / smaller thumbnails", "Zoom"},
    {GDK_KEY_0, 0, "win.zoom-reset",
@@ -369,7 +389,8 @@ static const ShortcutEntry SHORTCUTS[] = {
    {GDK_KEY_0, GDK_CONTROL_MASK, "win.zoom-reset",
     "Toggle fit / 100% (large), reset thumbnail size (grid)", "Zoom"},
    /* Help */
-   {GDK_KEY_question, 0, "win.shortcuts", "Show this help", "Help"},
+   {GDK_KEY_question, 0, "win.shortcuts", "Show this help", "Help",
+    .c_label = "Keyboard shortcuts"},
    {GDK_KEY_F1, 0, "win.shortcuts", "Show this help", "Help"},
 };
 #pragma GCC diagnostic pop
@@ -425,6 +446,15 @@ shortcuts_label_for_action(const char *c_action) {
    return (shortcuts_title_for_action(c_action));
 }
 
+/* TRUE iff c_label is already one of the " / "-joined labels in c_list. */
+static gboolean
+_keys_list_has(const char *c_list, const char *c_label) {
+   char   **a_parts = g_strsplit(c_list, " / ", -1);
+   gboolean b_has   = g_strv_contains((const char *const *)a_parts, c_label);
+   g_strfreev(a_parts);
+   return (b_has);
+}
+
 char *
 shortcuts_keys_for_action(const char *c_action) {
    g_return_val_if_fail(c_action != NULL, NULL);
@@ -433,12 +463,19 @@ shortcuts_keys_for_action(const char *c_action) {
       if (g_strcmp0(SHORTCUTS[u_i].c_action, c_action) != 0) {
          continue;
       }
-      char *c_label = gtk_accelerator_get_label(SHORTCUTS[u_i].u_keyval,
-                                                SHORTCUTS[u_i].e_mods);
-      if (p_out->len > 0) {
-         g_string_append(p_out, " / ");
+      /* The notation of the hint bar and the status lines ("d",
+       * "Shift+d", "Ctrl+s"), not GTK's accelerator labels: those print
+       * every letter as a capital, so the menu read "Trash (D / Delete)"
+       * and "Delete permanently (Shift+D)" next to a README and toasts
+       * that call the same two keys d and D. */
+      char *c_label =
+         shortcuts_key_label(SHORTCUTS[u_i].u_keyval, SHORTCUTS[u_i].e_mods);
+      if (!_keys_list_has(p_out->str, c_label)) { /* Enter and keypad Enter */
+         if (p_out->len > 0) {
+            g_string_append(p_out, " / ");
+         }
+         g_string_append(p_out, c_label);
       }
-      g_string_append(p_out, c_label);
       g_free(c_label);
    }
    if (p_out->len == 0) {
@@ -629,6 +666,24 @@ _append_key(GString *p_out, guint u_keyval) {
       return;
    case GDK_KEY_space:
       g_string_append(p_out, "Space");
+      return;
+   case GDK_KEY_BackSpace:
+      g_string_append(p_out, "Backspace");
+      return;
+   case GDK_KEY_KP_Add:
+      g_string_append(p_out, "keypad +");
+      return;
+   case GDK_KEY_KP_Subtract:
+      g_string_append(p_out, "keypad -");
+      return;
+   case GDK_KEY_KP_0:
+      g_string_append(p_out, "keypad 0");
+      return;
+   case GDK_KEY_Page_Up:
+      g_string_append(p_out, "PgUp");
+      return;
+   case GDK_KEY_Page_Down:
+      g_string_append(p_out, "PgDn");
       return;
    default:
       break;

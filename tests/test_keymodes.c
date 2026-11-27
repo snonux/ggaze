@@ -552,6 +552,72 @@ test_button_keys_and_titles(void) {
    g_free(c_tip);
 }
 
+/* io4: one key notation. The labels the menu and the tooltips print are
+ * the hint bar's ("d", "Shift+d", "Ctrl+s"), not GTK's accelerator labels,
+ * which print every letter as a capital: the menu read "Trash (D /
+ * Delete)" next to a README and status lines that call that key d. */
+static void
+test_key_labels_one_notation(void) {
+   static const struct {
+      const char *c_action;
+      const char *c_keys;
+   } CASES[] = {
+      {"win.trash", "d / Delete"},
+      {"win.delete", "Shift+d / Shift+Delete"},
+      {"win.enter-large", "Enter"}, /* Return and the keypad's, once */
+      {"win.refresh", "Ctrl+r"},
+      {"win.empty-trash", "Shift+e"},
+      {"win.parent-folder", "Backspace / Alt+Up"},
+   };
+   for (gsize u = 0; u < G_N_ELEMENTS(CASES); u++) {
+      char *c_keys = shortcuts_keys_for_action(CASES[u].c_action);
+      g_assert_cmpstr(c_keys, ==, CASES[u].c_keys);
+      g_free(c_keys);
+   }
+   char *c_page = shortcuts_keys_for_action("win.page-up");
+   g_assert_nonnull(g_strstr_len(c_page, -1, "PgUp"));
+   g_free(c_page);
+   g_assert_cmpstr(shortcuts_label_for_action("win.shortcuts"), ==,
+                   "Keyboard shortcuts");
+}
+
+/* to4: every action has a vi-style key AND a traditional one. The gaps
+ * that were left: copy (y), page moves (Ctrl+b / Ctrl+f), parent folder
+ * (Alt+Up, as in Files), zoom on Ctrl+= and the keypad, close (Ctrl+w)
+ * and redo (Ctrl+y, with the edit panel open). */
+static void
+test_key_gaps_closed(void) {
+   static const struct {
+      guint           u_key;
+      GdkModifierType e_mods;
+      const char     *c_action;
+   } GLOBAL[] = {
+      {GDK_KEY_y, 0, "win.copy"},
+      {GDK_KEY_b, GDK_CONTROL_MASK, "win.page-up"},
+      {GDK_KEY_f, GDK_CONTROL_MASK, "win.page-down"},
+      {GDK_KEY_Up, GDK_ALT_MASK, "win.parent-folder"},
+      {GDK_KEY_equal, GDK_CONTROL_MASK, "win.zoom-in"},
+      {GDK_KEY_KP_Add, 0, "win.zoom-in"},
+      {GDK_KEY_KP_Subtract, 0, "win.zoom-out"},
+      {GDK_KEY_KP_0, 0, "win.zoom-reset"},
+      {GDK_KEY_w, GDK_CONTROL_MASK, "win.quit"},
+      /* ... and the neighbours they must not have taken over. */
+      {GDK_KEY_f, 0, "win.fullscreen"},
+      {GDK_KEY_Up, 0, "win.cursor-up"},
+      {GDK_KEY_c, GDK_CONTROL_MASK, "win.copy"},
+   };
+   for (gsize u = 0; u < G_N_ELEMENTS(GLOBAL); u++) {
+      g_assert_cmpstr(
+         shortcuts_global_action(GLOBAL[u].u_key, GLOBAL[u].e_mods), ==,
+         GLOBAL[u].c_action);
+   }
+   g_assert_cmpstr(
+      shortcuts_mode_action(GGAZE_KEY_MODE_PANEL, GDK_KEY_y, GDK_CONTROL_MASK),
+      ==, "win.edit-redo");
+   /* Ctrl+y is the panel's only: nothing global answers it. */
+   g_assert_null(shortcuts_global_action(GDK_KEY_y, GDK_CONTROL_MASK));
+}
+
 int
 main(int i_argc, char **c_argv) {
    g_test_init(&i_argc, &c_argv, NULL);
@@ -576,5 +642,8 @@ main(int i_argc, char **c_argv) {
    g_test_add_func("/keymodes/caps_lock", test_caps_lock);
    g_test_add_func("/keymodes/caps_lock_edit_undo", test_caps_lock_edit_undo);
    g_test_add_func("/keymodes/menu_labels", test_menu_labels);
+   g_test_add_func("/keymodes/key_labels_one_notation",
+                   test_key_labels_one_notation);
+   g_test_add_func("/keymodes/key_gaps_closed", test_key_gaps_closed);
    return (g_test_run());
 }

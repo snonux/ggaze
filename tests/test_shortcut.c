@@ -406,8 +406,10 @@ test_shortcut_full_table_registered(void) {
     * 70 before wb2 + c / R / ] / [ = 74; 6i2 moved the eight digits to the
     * panel (-8) and added x (+1) = 67; Backspace (parent folder) = 68;
     * Shift+Up / Shift+Down (extend the marks) = 70; Ctrl+r (refresh) =
-    * 71; Shift+J / Shift+K = 73; keypad Enter (open, xo4) = 74. */
-   g_assert_cmpint(g_list_model_get_n_items(G_LIST_MODEL(p_sc)), ==, 74);
+    * 71; Shift+J / Shift+K = 73; keypad Enter (open, xo4) = 74; the
+    * aliases of to4 (y, Ctrl+b, Ctrl+f, Alt+Up, Ctrl+=, keypad + / - / 0,
+    * Ctrl+w) = 83. */
+   g_assert_cmpint(g_list_model_get_n_items(G_LIST_MODEL(p_sc)), ==, 83);
    g_object_unref(p_sc);
    gtk_window_destroy(GTK_WINDOW(p_win));
    drain_main(200);

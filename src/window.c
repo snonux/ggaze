@@ -531,8 +531,9 @@ _require_folder(GgazeWindow *p_win) {
    if (p_win->p_nav != NULL) {
       return (TRUE);
    }
-   _show_status(p_win, "Nothing open \u2014 press o to open an image or O a "
-                       "folder");
+   _show_status(p_win,
+                "Nothing open \u2014 press o to open an image or Shift+o a "
+                "folder");
    return (FALSE);
 }
 
@@ -606,7 +607,7 @@ _update_empty_state(GgazeWindow *p_win) {
    } else {
       c_title = g_strdup_printf("No images in %s", c_folder);
 
-      c_desc = g_strdup("Press o to open an image, O a folder, "
+      c_desc = g_strdup("Press o to open an image, Shift+o a folder, "
                         "or drop one here");
    }
    adw_status_page_set_title(ADW_STATUS_PAGE(p_win->p_status_page), c_title);
@@ -1488,7 +1489,7 @@ _action_slideshow(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
       p_win->u_slideshow =
          g_timeout_add((guint)(d_delay * 1000.0), _slideshow_tick, p_win);
       char *c_msg = g_strdup_printf(
-         "Slideshow started (%.0fs) \u2014 S or Esc to stop", d_delay);
+         "Slideshow started (%.0fs) \u2014 Shift+s or Esc to stop", d_delay);
       _show_status(p_win, c_msg);
       g_free(c_msg);
    }
@@ -4270,7 +4271,13 @@ _menu_add(GMenu *p_menu, const char *c_action, const char *c_fallback) {
    } else {
       c_label = g_strdup(c_name);
    }
-   g_menu_append(p_menu, c_label, c_action);
+   /* The label carries the keys, all of them and in the UI's one
+    * notation; GTK would add ONE of them again at the right edge in its
+    * own ("Delete", "M"), so that column is switched off. */
+   GMenuItem *p_item = g_menu_item_new(c_label, c_action);
+   g_menu_item_set_attribute(p_item, "accel", "s", "");
+   g_menu_append_item(p_menu, p_item);
+   g_object_unref(p_item);
    g_free(c_label);
    g_free(c_keys);
 }
@@ -4377,7 +4384,7 @@ _init_stack_and_viewer(GgazeWindow *p_win) {
                              "Nothing open");
    adw_status_page_set_description(
       ADW_STATUS_PAGE(p_win->p_status_page),
-      "Press o to open an image, O a folder, or drop one here. "
+      "Press o to open an image, Shift+o a folder, or drop one here. "
       "Press ? for the keyboard shortcuts.");
    gtk_stack_add_named(GTK_STACK(p_win->p_stack), p_win->p_status_page,
                        VIEW_NAMES[GGAZE_VIEW_EMPTY]);
