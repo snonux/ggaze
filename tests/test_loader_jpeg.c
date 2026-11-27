@@ -485,7 +485,50 @@ test_jpeg_truncated_scan(void) {
  * hundred bytes; what it replaces took 3 s of CPU for the 8188x8188 partial
  * of failure path B and 60 s for path A. Scaled like every wait budget in
  * the suites (sanitizer lanes, GGAZE_TEST_TIMEOUT_SCALE). */
-#define GGAZE_REFUSAL_BUDGET_S 1.0
+#define GGAZE_REFUSAL_BUDGET_US (1 * G_USEC_PER_SEC)
+
+/* A decode that got past the guard cannot be cancelled and may not come
+ * back for a minute (or at all), so no load of a crafted file is made on
+ * the test's own thread: it runs on a worker, the test waits for its
+ * verdict for the budget and then FAILS -- g_error(), which also takes the
+ * stuck worker down -- instead of hanging the suite until meson kills
+ * it. */
+typedef struct {
+   GFile      *p_file;
+   GdkTexture *p_tex;
+   GError     *p_err;
+   gint        i_done; /* atomic */
+} BoundedLoad;
+
+static gboolean
+_flag_is_set(gpointer p_data) {
+   return (g_atomic_int_get((gint *)p_data) != 0);
+}
+
+static gpointer
+_bounded_load_thread(gpointer p_data) {
+   BoundedLoad *p_load = (BoundedLoad *)p_data;
+   p_load->p_tex       = loader_load(p_load->p_file, NULL, &p_load->p_err);
+   g_atomic_int_set(&p_load->i_done, 1);
+   return (NULL);
+}
+
+static void
+_bounded_finish_cb(GObject *p_src, GAsyncResult *p_res, gpointer p_data) {
+   BoundedLoad *p_load = (BoundedLoad *)p_data;
+   (void)p_src;
+   p_load->p_tex = loader_load_finish(p_res, &p_load->p_err);
+   g_atomic_int_set(&p_load->i_done, 1);
+}
+
+/* The verdict in p_load must be a refusal: nothing loaded, a G_IO_ERROR. */
+static void
+_assert_refusal(BoundedLoad *p_load) {
+   g_assert_null(p_load->p_tex);
+   g_assert_nonnull(p_load->p_err);
+   g_assert_cmpuint(p_load->p_err->domain, ==, (guint)G_IO_ERROR);
+   g_clear_error(&p_load->p_err);
+}
 
 /* loader_load() of p_jpg (the prefetch and the enhancer's load) and the
  * visible load with a progress callback must both fail with a G_IO_ERROR
@@ -496,35 +539,29 @@ static void
 _assert_refused_before_decode(GByteArray *p_jpg) {
    gchar *c_tmp = _write_tmp(p_jpg->data, p_jpg->len);
    g_byte_array_unref(p_jpg);
-   GFile  *p_file   = g_file_new_for_path(c_tmp);
-   gdouble d_budget = GGAZE_REFUSAL_BUDGET_S * ggtest_wait_scale();
+   GFile *p_file = g_file_new_for_path(c_tmp);
 
-   GError     *p_err   = NULL;
-   gint64      i_start = g_get_monotonic_time();
-   GdkTexture *p_tex   = loader_load(p_file, NULL, &p_err);
-   gdouble     d_secs  = (g_get_monotonic_time() - i_start) / 1e6;
-   g_assert_null(p_tex);
-   g_assert_nonnull(p_err);
-   g_assert_cmpuint(p_err->domain, ==, (guint)G_IO_ERROR);
-   g_clear_error(&p_err);
-   g_assert_cmpfloat(d_secs, <, d_budget);
+   BoundedLoad s_sync   = {.p_file = p_file};
+   GThread    *p_thread = g_thread_new("load", _bounded_load_thread, &s_sync);
+   if (!ggtest_wait_until(_flag_is_set, &s_sync.i_done,
+                          GGAZE_REFUSAL_BUDGET_US)) {
+      g_error("loader_load(): no verdict within the budget -- a decoder has "
+              "the crafted file");
+   }
+   g_thread_join(p_thread);
+   _assert_refusal(&s_sync);
 
-   g_progress_fired = 0;
-   g_result         = NULL;
-   g_last_err       = NULL;
-   g_loop           = g_main_loop_new(NULL, FALSE);
-   i_start          = g_get_monotonic_time();
-   loader_load_async(p_file, NULL, progress_cb, NULL, finish_err_cb, NULL);
-   g_main_loop_run(g_loop);
-   g_main_loop_unref(g_loop);
-   g_loop = NULL;
-   d_secs = (g_get_monotonic_time() - i_start) / 1e6;
-   g_assert_null(g_result);
-   g_assert_nonnull(g_last_err);
-   g_assert_cmpuint(g_last_err->domain, ==, (guint)G_IO_ERROR);
-   g_clear_error(&g_last_err);
+   BoundedLoad s_async = {.p_file = p_file};
+   g_progress_fired    = 0;
+   loader_load_async(p_file, NULL, progress_cb, NULL, _bounded_finish_cb,
+                     &s_async);
+   if (!ggtest_wait_until(_flag_is_set, &s_async.i_done,
+                          GGAZE_REFUSAL_BUDGET_US)) {
+      g_error("loader_load_async(): no verdict within the budget -- a decoder "
+              "has the crafted file");
+   }
+   _assert_refusal(&s_async);
    g_assert_cmpint(g_atomic_int_get(&g_progress_fired), ==, 0);
-   g_assert_cmpfloat(d_secs, <, d_budget);
 
    g_object_unref(p_file);
    unlink(c_tmp);
@@ -558,6 +595,25 @@ test_ambiguous_marker_refused(void) {
    _assert_refused_before_decode(ggtest_jpeg_layout_marker_hop(0xD0));
    _assert_refused_before_decode(ggtest_jpeg_layout_marker_hop(0x01));
    _assert_refused_before_decode(ggtest_jpeg_layout_marker_hop(0xD8));
+}
+
+/* Review of rn4, layout 1: a frame header of a kind glycin's zune-jpeg
+ * skips as a segment (lossless C3, arithmetic C9) ahead of the huge
+ * baseline one. The guard took the 16x16 decoy for the frame header and
+ * the full decode stalled 25 s. */
+static void
+test_sof_decoy_refused(void) {
+   _assert_refused_before_decode(ggtest_jpeg_layout_sof_decoy(0xC3, 16, 16));
+   _assert_refused_before_decode(ggtest_jpeg_layout_sof_decoy(0xC3, 16, 0));
+   _assert_refused_before_decode(ggtest_jpeg_layout_sof_decoy(0xC9, 16, 16));
+}
+
+/* Review of rn4, layout 2: an APP0 of length 6, which zune-jpeg reads one
+ * byte past -- losing the 16x16 frame header behind it and finding the
+ * huge one. */
+static void
+test_short_app0_refused(void) {
+   _assert_refused_before_decode(ggtest_jpeg_layout_app0_len6());
 }
 
 /* Negative: the camera layout of failure path C -- two 40 KiB APPn ahead
@@ -627,6 +683,8 @@ main(int i_argc, char **c_argv) {
                    test_short_segment_length_refused);
    g_test_add_func("/loader/jpeg/ambiguous_marker_refused",
                    test_ambiguous_marker_refused);
+   g_test_add_func("/loader/jpeg/sof_decoy_refused", test_sof_decoy_refused);
+   g_test_add_func("/loader/jpeg/short_app0_refused", test_short_app0_refused);
    g_test_add_func("/loader/jpeg/padded_small_loads", test_padded_small_loads);
    return (g_test_run());
 }

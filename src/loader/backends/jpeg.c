@@ -36,9 +36,14 @@
  * before its internal 8 GB cap rejects the file (mu0 review) -- a reachable
  * unbounded-latency DoS. Both entry points therefore run
  * _jpeg_reject_if_oversized() on the file's real bytes first, using
- * detect.h's frame-header walk (no decoder invoked). The walk reads the
- * frame header libjpeg AND glycin read or reports none, and a file with
- * none is refused too (task rn4), so the same check bounds phase 1: the
+ * detect.h's frame-header walk (no decoder invoked). The walk reports a
+ * size only for a file with exactly one frame header ahead of its first
+ * scan header, reached through nothing libjpeg and glycin's zune-jpeg are
+ * known to read differently; every other JPEG has "no frame header" and
+ * is refused like an oversized one (task rn4 and its review). That the
+ * decoders then read THAT frame header is measured against the crafted
+ * layouts of tests/helpers/jpeg_layouts.h, not proven (detect.h says what
+ * is and is not established). The same check bounds phase 1: the
  * 1/8-scale libjpeg decode never starts on a file the walk did not size.
  *
  * Copyright (c) 2026 ggaze contributors
@@ -298,16 +303,20 @@ _jpeg_load(GFile *p_file, GCancellable *p_cancel, GError **p_err) {
    return (_jpeg_full_decode_via_pixbuf(p_file, p_err));
 }
 
-/* Reject p_buf/u_len (the full JPEG file, still in memory) unless its
- * frame header can be read the way the decoders read it AND declares a
- * size within GGAZE_JPEG_MAX_SIDE/GGAZE_JPEG_MAX_PIXELS, using detect.h's
- * dependency-free marker walk -- no decoder invoked. Must run before either
- * decoder sees the file (see this file's top-of-file "Safety" comments for
- * why). TRUE to proceed; FALSE with *p_err set to a G_IO_ERROR when the
- * declared size is over the caps or when no frame header was found (task
- * rn4: "no frame header" used to mean "proceed", and a COM segment of
- * length 0 was enough to get that answer in front of a 65500x65500 frame
- * header libjpeg then decoded). The one remaining TRUE without a size is
+/* Reject p_buf/u_len (the full JPEG file, still in memory) unless
+ * detect.h's dependency-free marker walk -- no decoder invoked -- finds
+ * exactly one frame header ahead of the first scan header AND it declares
+ * a size within GGAZE_JPEG_MAX_SIDE/GGAZE_JPEG_MAX_PIXELS. Must run before
+ * either decoder sees the file (see this file's top-of-file "Safety"
+ * comments for why). TRUE to proceed; FALSE with *p_err set to a
+ * G_IO_ERROR when the declared size is over the caps or when the walk
+ * reports no frame header (task rn4: that used to mean "proceed", and a
+ * COM segment of length 0 was enough to get that answer in front of a
+ * 65500x65500 frame header libjpeg then decoded; its review: two frame
+ * headers, or an APP0 too short to be one, are "none" as well, because
+ * glycin's decoder was steered past the first to a huge second one). The
+ * walk's agreement with the decoders is measured, not proven: detect.h
+ * says how far it goes. The one remaining TRUE without a size is
  * for bytes that do not begin with an SOI at all, which the dispatcher's
  * sniff rules out unless the file changed between its open and this
  * backend's read. */

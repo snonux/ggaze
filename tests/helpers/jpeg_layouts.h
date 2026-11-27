@@ -153,6 +153,47 @@ ggtest_jpeg_append_sof_sos(GByteArray *p_out, guint16 u_w, guint16 u_h) {
    g_byte_array_append(p_out, tail, sizeof(tail));
 }
 
+/* Append one frame header FF <u_code> declaring u_w x u_h with a single
+ * component (length 11 = 8 + 3 x 1, which is what both decoders require of
+ * it). u_code picks the kind: C0 baseline, C2 progressive, C3 lossless, C9
+ * arithmetic, ... */
+static inline void
+ggtest_jpeg_append_sof(GByteArray *p_out, guint8 u_code, guint16 u_w,
+                       guint16 u_h) {
+   const guint8 sof[] = {0xFF,
+                         u_code,
+                         0x00,
+                         0x0B,
+                         0x08,
+                         (guint8)(u_h >> 8),
+                         (guint8)(u_h & 0xFF),
+                         (guint8)(u_w >> 8),
+                         (guint8)(u_w & 0xFF),
+                         0x01,
+                         0x01,
+                         0x11,
+                         0x00};
+   g_byte_array_append(p_out, sof, sizeof(sof));
+}
+
+/* Append a one-component scan header: where the walk stops. */
+static inline void
+ggtest_jpeg_append_sos(GByteArray *p_out) {
+   const guint8 sos[] = {0xFF, 0xDA, 0x00, 0x08, 0x01,
+                         0x01, 0x00, 0x00, 0x3F, 0x00};
+   g_byte_array_append(p_out, sos, sizeof(sos));
+}
+
+/* SOI, one frame header of kind u_code declaring u_w x u_h, a scan header:
+ * a file with exactly one frame header, of any kind. */
+static inline GByteArray *
+ggtest_jpeg_layout_lone_sof(guint8 u_code, guint16 u_w, guint16 u_h) {
+   GByteArray *p_out = ggtest_jpeg_new_soi();
+   ggtest_jpeg_append_sof(p_out, u_code, u_w, u_h);
+   ggtest_jpeg_append_sos(p_out);
+   return (p_out);
+}
+
 /* Append u_len stray bytes of u_byte (padding between segments). */
 static inline void
 ggtest_jpeg_append_fill(GByteArray *p_out, guint8 u_byte, guint u_len) {
@@ -215,6 +256,69 @@ ggtest_jpeg_layout_short_len(guint8 u_code, guint u_seglen) {
    GByteArray *p_huge = ggtest_jpeg_plain_huge();
    GByteArray *p_out  = ggtest_jpeg_new_soi();
    ggtest_jpeg_append_marker_len(p_out, u_code, u_seglen);
+   ggtest_jpeg_append_stream(p_out, p_huge);
+   g_byte_array_unref(p_huge);
+   return (p_out);
+}
+
+/* Review of rn4, layout 1: a frame header of a kind one decoder does not
+ * take for one, ahead of the huge stream.
+ *
+ *    FF D8 | FF cc 00 0B 08 hh hh ww ww 01 01 11 00 | <huge: SOF0 ...>
+ *
+ * zune-jpeg 0.5.15 (glycin) knows C0-C2 only and skips every other SOFn
+ * (C3, C5-C7, C9-CB, CD-CF) as a length-prefixed segment, so it reads the
+ * huge SOF0 behind it; libjpeg takes FF cc for THE frame header. A walk
+ * that stops at the first SOFn reports the decoy's u_w x u_h. With u_h 0
+ * the decoy is "height comes later", which used to send the info card's
+ * peek on to gdk-pixbuf. */
+static inline GByteArray *
+ggtest_jpeg_layout_sof_decoy(guint8 u_code, guint16 u_w, guint16 u_h) {
+   GByteArray *p_huge = ggtest_jpeg_plain_huge();
+   GByteArray *p_out  = ggtest_jpeg_new_soi();
+   ggtest_jpeg_append_sof(p_out, u_code, u_w, u_h);
+   ggtest_jpeg_append_stream(p_out, p_huge);
+   g_byte_array_unref(p_huge);
+   return (p_out);
+}
+
+/* Review of rn4, layout 2: an APP0 declaring length 6 ahead of a 16x16
+ * frame header, the huge stream behind that.
+ *
+ *    FF D8 | FF E0 00 06 41 41 41 41 | FF C0 ... 16x16 | <huge: SOF0 ...>
+ *
+ * By its length the APP0 holds four bytes. zune-jpeg 0.5.15 reads five
+ * whenever the length is over 5 (it looks for "AVI1\0") and then skips
+ * (length - 5) - 2 saturating at 0: for length 6 -- and only 6 -- it eats
+ * the FF of the next marker, never sees the 16x16 frame header and
+ * resyncs onto the huge one. libjpeg and a walk that trusts the length
+ * read 16x16. */
+static inline GByteArray *
+ggtest_jpeg_layout_app0_len6(void) {
+   const guint8 app0[] = {0xFF, 0xE0, 0x00, 0x06, 0x41, 0x41, 0x41, 0x41};
+   GByteArray  *p_huge = ggtest_jpeg_plain_huge();
+   GByteArray  *p_out  = ggtest_jpeg_new_soi();
+   g_byte_array_append(p_out, app0, sizeof(app0));
+   ggtest_jpeg_append_sof(p_out, 0xC0, 16, 16);
+   ggtest_jpeg_append_stream(p_out, p_huge);
+   g_byte_array_unref(p_huge);
+   return (p_out);
+}
+
+/* An SOI, one stray 00, then the huge stream.
+ *
+ *    FF D8 | 00 | <huge: FF E0 ... SOF0 ...>
+ *
+ * The third byte is not FF, so ggaze's sniffer (FF D8 FF) does not call
+ * this a JPEG. The decoders do: libjpeg skips the stray byte, and glycin
+ * goes by the file's name as well -- as "x.jpg" this stalled
+ * gdk_pixbuf_get_file_info() for 60 s (measured, glycin-loaders 2.2.6). */
+static inline GByteArray *
+ggtest_jpeg_layout_stray_byte_huge(void) {
+   const guint8 stray[] = {0x00};
+   GByteArray  *p_huge  = ggtest_jpeg_plain_huge();
+   GByteArray  *p_out   = ggtest_jpeg_new_soi();
+   g_byte_array_append(p_out, stray, sizeof(stray));
    ggtest_jpeg_append_stream(p_out, p_huge);
    g_byte_array_unref(p_huge);
    return (p_out);

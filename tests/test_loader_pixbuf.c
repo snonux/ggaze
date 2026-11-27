@@ -63,6 +63,7 @@
 #include "pixbuf_modules.h"
 #include "streamread.h"
 #include "tiny_images.h"
+#include "wait_until.h"
 
 static GdkTexture *
 load_fixture(const gchar *c_name) {
@@ -120,13 +121,15 @@ test_missing_file_errors(void) {
    g_free(c_path);
 }
 
-/* Write raw bytes to a unique temp file; caller unlinks and g_frees the
+/* Write raw bytes to a unique temp file named after c_template (it holds
+ * "XXXXXX"; a suffix behind that gives the file an extension, which is
+ * part of how glycin picks a loader); caller unlinks and g_frees the
  * returned path. */
 static gchar *
-write_tmp(const guint8 *p_buf, gsize u_len) {
+write_tmp_as(const char *c_template, const guint8 *p_buf, gsize u_len) {
    gchar  *c_path = NULL;
    GError *p_sub  = NULL;
-   gint    i_fd   = g_file_open_tmp("ggaze-XXXXXX", &c_path, &p_sub);
+   gint    i_fd   = g_file_open_tmp(c_template, &c_path, &p_sub);
    g_assert_no_error(p_sub);
    g_assert_cmpint(i_fd, >=, 0);
    gsize u_off = 0;
@@ -139,6 +142,12 @@ write_tmp(const guint8 *p_buf, gsize u_len) {
    return (c_path);
 }
 
+/* The same, to a file without an extension. */
+static gchar *
+write_tmp(const guint8 *p_buf, gsize u_len) {
+   return (write_tmp_as("ggaze-XXXXXX", p_buf, u_len));
+}
+
 /* Write raw bytes to a temp file and load them (magic-byte / corrupt cases). */
 static GdkTexture *
 load_bytes(const guint8 *p_buf, gsize u_len, GError **p_err) {
@@ -149,6 +158,89 @@ load_bytes(const guint8 *p_buf, gsize u_len, GError **p_err) {
    unlink(c_path);
    g_free(c_path);
    return (p_tex);
+}
+
+/* --- bounded calls on crafted files ---------------------------------------
+ *
+ * A crafted file that gets past a size guard reaches a decoder that cannot
+ * be cancelled and may not come back for a minute, or at all. So the tests
+ * of those guards never call the loader on their own thread: the call runs
+ * on a worker, the test waits for its verdict for GGAZE_REFUSAL_BUDGET_US
+ * (scaled like every wait budget: sanitizer lanes, GGAZE_TEST_TIMEOUT_SCALE)
+ * and then FAILS -- g_error(), which takes the stuck worker down with the
+ * process -- instead of hanging the suite until meson kills it. A refusal
+ * is a walk over a few header bytes; what it replaces took 25 s and more. */
+#define GGAZE_REFUSAL_BUDGET_US (1 * G_USEC_PER_SEC)
+
+typedef enum {
+   ENTRY_LOAD,   /* loader_load(): the large view, prefetch, enhancer */
+   ENTRY_SCALED, /* loader_load_pixbuf_scaled(): the thumbnail pool */
+   ENTRY_PEEK,   /* loader_peek_dimensions(): the info card */
+   ENTRY_COUNT
+} EntryPoint;
+
+static const char *const ENTRY_NAMES[ENTRY_COUNT] = {
+   "loader_load", "loader_load_pixbuf_scaled", "loader_peek_dimensions"};
+
+typedef struct {
+   EntryPoint e_entry;
+   GFile     *p_file;
+   gboolean   b_got;  /* a texture, a pixbuf or a size came back */
+   GError    *p_err;  /* the load's or the scaled decode's; the peek has none */
+   gint       i_done; /* atomic */
+} BoundedCall;
+
+static gpointer
+_bounded_call_thread(gpointer p_data) {
+   BoundedCall *p_call = (BoundedCall *)p_data;
+   GObject     *p_obj  = NULL;
+   int          i_w = -1, i_h = -1;
+   switch (p_call->e_entry) {
+   case ENTRY_LOAD:
+      p_obj = (GObject *)loader_load(p_call->p_file, NULL, &p_call->p_err);
+      break;
+   case ENTRY_SCALED:
+      p_obj = (GObject *)loader_load_pixbuf_scaled(p_call->p_file, 128, NULL,
+                                                   &p_call->p_err);
+      break;
+   default:
+      p_call->b_got = loader_peek_dimensions(p_call->p_file, &i_w, &i_h);
+      break;
+   }
+   if (p_obj != NULL) {
+      p_call->b_got = TRUE;
+      g_object_unref(p_obj);
+   }
+   g_atomic_int_set(&p_call->i_done, 1);
+   return (NULL);
+}
+
+static gboolean
+_flag_is_set(gpointer p_data) {
+   return (g_atomic_int_get((gint *)p_data) != 0);
+}
+
+/* Run e_entry on the file at c_path, bounded. TRUE when something came
+ * back (a picture or a size); FALSE for a refusal, with the entry point's
+ * error in *pp_err (caller frees; NULL for the peek, which has none). No
+ * verdict within the budget is a test failure naming c_what. */
+static gboolean
+_bounded_call(const char *c_what, EntryPoint e_entry, const gchar *c_path,
+              GError **pp_err) {
+   BoundedCall s_call = {.e_entry = e_entry};
+   s_call.p_file      = g_file_new_for_path(c_path);
+
+   GThread *p_thread = g_thread_new("bounded", _bounded_call_thread, &s_call);
+   if (!ggtest_wait_until(_flag_is_set, &s_call.i_done,
+                          GGAZE_REFUSAL_BUDGET_US)) {
+      g_error("%s: %s() gave no verdict within the budget -- a decoder has "
+              "the crafted file",
+              c_what, ENTRY_NAMES[e_entry]);
+   }
+   g_thread_join(p_thread);
+   g_object_unref(s_call.p_file);
+   *pp_err = s_call.p_err;
+   return (s_call.b_got);
 }
 
 /* A signature-only header must fail with a G_IO_ERROR whatever is built in:
@@ -917,11 +1009,10 @@ _peek_counting_opens(const guint8 *p_jpg, gsize u_len, guint *p_opens) {
  * FALSE for "oversized" and "SOF not in the prefix" alike and fell through
  * to gdk_pixbuf_get_file_info() -- a glycin sandbox spawn on Fedora >= 41
  * whose 65500x65500 answer was then rejected a second time. Exactly two
- * opens (sniff + SOF peek) prove the third call never happened; the two
- * tests right below prove the same counter does see the third open when
- * the peek legitimately defers. (An earlier version counted FIFO sessions
- * and could pass with 2 even when gdk-pixbuf WAS asked: see the harness
- * comment above.) */
+ * opens (sniff + SOF peek) prove the third call never happened; that the
+ * counter does see an open gdk-pixbuf makes is the control in the test
+ * right below. (An earlier version counted FIFO sessions and could pass
+ * with 2 even when gdk-pixbuf WAS asked: see the harness comment above.) */
 static void
 test_oversized_jpeg_peek_skips_pixbuf(void) {
    guint8 jpg[GGAZE_SOF_JPEG_LEN];
@@ -933,17 +1024,25 @@ test_oversized_jpeg_peek_skips_pixbuf(void) {
 
 /* A SOF declaring height 0 (a DNL marker would supply it later) is legal
  * JPEG that detect_jpeg_dims_within_bounds() deliberately lets through, so
- * the peek used to return TRUE with *p_h == 0. It must never report a zero
- * side: the verdict is FALSE, reached by deferring to gdk-pixbuf's header
- * parse (the third open) exactly as loader_load_pixbuf_scaled() lets the
- * real decoder judge such a file, and that parse's own > 0 check. */
+ * the peek once returned TRUE with *p_h == 0, and then -- until the review
+ * of rn4 -- deferred to gdk-pixbuf's "header parse" for the verdict (a
+ * third open). That parse is no header parse on a glycin desktop: it was
+ * measured to stall 40 s on a JPEG whose real frame header is huge, and
+ * "height 0" is exactly what a decoy ahead of one can declare. So a JPEG
+ * the walk does not size is refused, here like everywhere: FALSE in two
+ * opens (sniff + walk). The control: a PNG's peek IS gdk-pixbuf's, and
+ * the counter sees that open (sniff + gdk-pixbuf = two, where a JPEG's
+ * two are sniff + walk). */
 static void
 test_zero_height_jpeg_peek_is_false(void) {
    guint8 jpg[GGAZE_SOF_JPEG_LEN];
    _build_sof_jpeg(jpg, 6, 0);
    guint u_opens = 0;
    g_assert_false(_peek_counting_opens(jpg, sizeof(jpg), &u_opens));
-   g_assert_cmpuint(u_opens, ==, 3);
+   g_assert_cmpuint(u_opens, ==, 2);
+
+   g_assert_true(_peek_counting_opens(TINY_PNG, sizeof(TINY_PNG), &u_opens));
+   g_assert_cmpuint(u_opens, ==, 2);
 }
 
 /* A JPEG with no frame header at all (SOI, an APP0, then zero fill to the
@@ -1059,6 +1158,75 @@ test_crafted_jpeg_scaled(void) {
       unlink(c_path);
       g_free(c_path);
    }
+}
+
+/* The layouts of rn4's review (tests/helpers/jpeg_layouts.h): a frame
+ * header of a kind zune-jpeg skips (lossless C3) as a 16x16 decoy ahead of
+ * the huge baseline one -- declaring a height, or 0 for "it comes later" --
+ * and an APP0 of length 6, which zune-jpeg reads one byte past. Each was
+ * admitted as 16x16 and stalled the decode for 25 s and more; the
+ * height-0 decoy sent the info card's peek to gdk_pixbuf_get_file_info(),
+ * which stalled as well. All three entry points refuse each within the
+ * budget: the two decodes as "no frame header" (INVALID_DATA), the peek
+ * in exactly two opens -- the sniff and the walk, never gdk-pixbuf. In a
+ * build with the jpeg backend the decodes are jpeg.c's guard, without it
+ * pixbuf.c's and loader.c's: one verdict either way. */
+static void
+test_decoy_jpeg_refused_everywhere(void) {
+   GByteArray *p_cases[] = {
+      ggtest_jpeg_layout_sof_decoy(0xC3, 16, 16),
+      ggtest_jpeg_layout_sof_decoy(0xC3, 16, 0),
+      ggtest_jpeg_layout_app0_len6(),
+   };
+   const char *c_names[] = {"SOF3 decoy", "SOF3 decoy, height 0", "APP0 len 6"};
+   for (gsize u = 0; u < G_N_ELEMENTS(p_cases); u++) {
+      OpenCounter s_counter;
+      GError     *p_err = NULL;
+      _open_counter_start(&s_counter, p_cases[u]->data, p_cases[u]->len);
+      g_assert_false(
+         _bounded_call(c_names[u], ENTRY_PEEK, s_counter.c_path, &p_err));
+      g_assert_cmpuint(_open_counter_finish(&s_counter), ==, 2);
+
+      gchar *c_path = write_tmp(p_cases[u]->data, p_cases[u]->len);
+      g_byte_array_unref(p_cases[u]);
+      for (EntryPoint e = ENTRY_LOAD; e <= ENTRY_SCALED; e++) {
+         g_assert_false(_bounded_call(c_names[u], e, c_path, &p_err));
+         g_assert_error(p_err, G_IO_ERROR, G_IO_ERROR_INVALID_DATA);
+         g_clear_error(&p_err);
+      }
+      unlink(c_path);
+      g_free(c_path);
+   }
+}
+
+/* A JPEG the SNIFFER does not name one: an SOI, a stray 00, then a stream
+ * declaring 65500x65500 (jpeg_layouts.h), in a file called .jpg. libjpeg
+ * skips the stray byte and glycin goes by the name, so every decoder
+ * behind gdk-pixbuf reads the huge frame header. The two decodes walked
+ * such a file already (their guards start at the SOI); the info card's
+ * peek went by the sniff, handed it to gdk_pixbuf_get_file_info() and
+ * stalled there for 60 s. All three refuse it now, the peek in two opens
+ * (sniff + walk). */
+static void
+test_stray_byte_jpeg_refused_everywhere(void) {
+   GByteArray *p_jpg = ggtest_jpeg_layout_stray_byte_huge();
+   g_assert_cmpint(detect_format(p_jpg->data, p_jpg->len), ==,
+                   GGAZE_FMT_UNKNOWN);
+   gchar *c_path = write_tmp_as("ggaze-XXXXXX.jpg", p_jpg->data, p_jpg->len);
+   g_byte_array_unref(p_jpg);
+
+   GgtestOpenCounter s_counter;
+   GError           *p_err = NULL;
+   ggtest_open_counter_start(&s_counter, c_path);
+   g_assert_false(_bounded_call("SOI + stray", ENTRY_PEEK, c_path, &p_err));
+   g_assert_cmpuint(ggtest_open_counter_finish(&s_counter), ==, 2);
+   for (EntryPoint e = ENTRY_LOAD; e <= ENTRY_SCALED; e++) {
+      g_assert_false(_bounded_call("SOI + stray", e, c_path, &p_err));
+      g_assert_error(p_err, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED);
+      g_clear_error(&p_err);
+   }
+   unlink(c_path);
+   g_free(c_path);
 }
 
 /* --- the pixbuf backend on a GFile served from memory ------------------ */
@@ -1465,7 +1633,14 @@ test_oversized_jpeg(void) {
  * 100-megapixel texture (718 MB RSS), over the cap the info card refuses
  * the same file for. The fallback now reads the size a PNG, GIF or WebP
  * header declares before any decoder runs, and checks whatever a decoder
- * handed back before it becomes a texture. */
+ * handed back before it becomes a texture.
+ *
+ * Its review found three things these tests now pin: the first tests
+ * could not tell the header guard from the check behind the decode (same
+ * error code; _refused_by() goes by the message); a GIF's frames are not
+ * bounded by the logical screen in its header (a 35-byte file, 30 s); and
+ * loader_peek_dimensions() had no guard at all, although its
+ * gdk_pixbuf_get_file_info() is a decoder run on a glycin desktop. */
 
 /* Append one PNG chunk (length, type, data, CRC) to p_out. */
 static void
@@ -1529,43 +1704,156 @@ _build_png_1bit(guint32 u_w, guint32 u_h) {
    return (p_png);
 }
 
-/* Both decodes of p_buf -- the full load and the thumbnail's scaled one --
- * must be refused as G_IO_ERROR_NOT_SUPPORTED (the cap's code), promptly:
- * nothing may have been decoded to find out. */
-static void
-_assert_over_cap(const char *c_what, const guint8 *p_buf, gsize u_len) {
-   g_test_message("%s", c_what);
-   gchar  *c_path  = write_tmp(p_buf, u_len);
-   GFile  *p_file  = g_file_new_for_path(c_path);
-   GError *p_err   = NULL;
-   gint64  i_start = g_get_monotonic_time();
-   g_assert_null(loader_load(p_file, NULL, &p_err));
-   g_assert_error(p_err, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED);
-   g_clear_error(&p_err);
-   g_assert_null(loader_load_pixbuf_scaled(p_file, 128, NULL, &p_err));
-   g_assert_error(p_err, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED);
-   g_clear_error(&p_err);
-   g_assert_cmpfloat((g_get_monotonic_time() - i_start) / 1e6, <, 5.0);
-   g_object_unref(p_file);
-   unlink(c_path);
-   g_free(c_path);
+/* One entry point's refusal of the file at c_path, bounded: nothing came
+ * back, and -- for the two decodes -- the error is the cap's
+ * (G_IO_ERROR_NOT_SUPPORTED) and its message begins with c_prefix. The
+ * prefix is what tells WHICH check refused: every one of them ends in
+ * detect_dims_within_bounds() and so in the same error code, but the
+ * header guards name the format ("PNG: ", "GIF: ", "GIF frame: ",
+ * "WebP: "), the check on a decoded pixbuf says "decoded image: " and the
+ * fit-to-size decode's size callback "image: ". The first version of
+ * these tests asserted the code alone and kept passing with both header
+ * guards removed: the pixbuf check refused the 10001x10001 PNG with the
+ * same code, after decoding all of it (sn4 review). Returns the number
+ * of times the call opened the file. */
+static guint
+_refused_by(const char *c_what, EntryPoint e_entry, const gchar *c_path,
+            const char *c_prefix) {
+   GgtestOpenCounter s_counter;
+   GError           *p_err = NULL;
+   ggtest_open_counter_start(&s_counter, c_path);
+   gboolean b_got   = _bounded_call(c_what, e_entry, c_path, &p_err);
+   guint    u_opens = ggtest_open_counter_finish(&s_counter);
+   g_test_message("%s: %s(): %s", c_what, ENTRY_NAMES[e_entry],
+                  p_err != NULL ? p_err->message : "(no error out)");
+   g_assert_false(b_got);
+   if (e_entry != ENTRY_PEEK) {
+      g_assert_error(p_err, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED);
+      g_assert_true(g_str_has_prefix(p_err->message, c_prefix));
+      g_clear_error(&p_err);
+   }
+   return (u_opens);
 }
 
-/* The review's probe: a valid 10001x10001 1-bit PNG, 100 020 001 pixels,
- * just over GGAZE_IMAGE_MAX_PIXELS with both sides far under the per-side
- * cap. Pre-fix it loaded (and this test then pays for that decode once:
- * some 700 MB, briefly). */
-static void
-test_oversized_png_refused(void) {
+/* A valid 10001x10001 1-bit PNG, the first review's probe: 100 020 001
+ * pixels, just over GGAZE_IMAGE_MAX_PIXELS with both sides far under the
+ * per-side cap, in 12 KB. Without a header guard it decodes (some 700 MB,
+ * briefly). */
+static GByteArray *
+_over_cap_png_pixels(void) {
    GByteArray *p_png = _build_png_1bit(10001, 10001);
    g_assert_cmpuint(p_png->len, <, 64 * 1024);
-   _assert_over_cap("png 10001x10001", p_png->data, p_png->len);
-   g_byte_array_unref(p_png);
+   return (p_png);
+}
 
-   /* A side over the per-side cap with next to no pixels. */
-   p_png = _build_png_1bit(GGAZE_IMAGE_MAX_SIDE + 1, 1);
-   _assert_over_cap("png 32769x1", p_png->data, p_png->len);
-   g_byte_array_unref(p_png);
+/* A PNG with one side over the per-side cap and next to no pixels. */
+static GByteArray *
+_over_cap_png_side(void) {
+   return (_build_png_1bit(GGAZE_IMAGE_MAX_SIDE + 1, 1));
+}
+
+/* tests/helpers/tiny_images.h's real 1x1 GIF with its logical screen
+ * patched to 20000x20000 (0x4E20, little-endian); its one frame stays
+ * 1x1. glycin does not come back from it for 45 s. */
+static GByteArray *
+_over_cap_gif_screen(void) {
+   GByteArray *p_gif = g_byte_array_new();
+   g_byte_array_append(p_gif, TINY_GIF, sizeof(TINY_GIF));
+   p_gif->data[6] = p_gif->data[8] = 0x20;
+   p_gif->data[7] = p_gif->data[9] = 0x4E;
+   return (p_gif);
+}
+
+/* The second review's probe, 35 bytes: a 1x1 logical screen, a 2-entry
+ * colour table and ONE frame of 60000x60000 (0xEA60). The screen is
+ * honest, so the header guard has nothing to refuse; glycin sizes its
+ * work off the frame and takes 30 s. */
+static GByteArray *
+_over_cap_gif_frame(void) {
+   const guint8 gif[] = {'G',  'I',  'F',  '8',  '9',  'a',  0x01, 0x00, 0x01,
+                         0x00, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF,
+                         0xFF, 0x2C, 0x00, 0x00, 0x00, 0x00, 0x60, 0xEA, 0x60,
+                         0xEA, 0x00, 0x02, 0x02, 0x44, 0x01, 0x00, 0x3B};
+   GByteArray  *p_gif = g_byte_array_new();
+   g_byte_array_append(p_gif, gif, sizeof(gif));
+   g_assert_cmpuint(p_gif->len, ==, 35);
+   return (p_gif);
+}
+
+/* The real 1x1 lossy WebP, its VP8 frame patched to 16383x16383 (14 bits
+ * each). */
+static GByteArray *
+_over_cap_webp_lossy(void) {
+   GByteArray *p_webp = g_byte_array_new();
+   g_byte_array_append(p_webp, TINY_WEBP_LOSSY, sizeof(TINY_WEBP_LOSSY));
+   g_assert_cmpmem(p_webp->data + 12, 4, "VP8 ", 4);
+   p_webp->data[26] = p_webp->data[28] = 0xFF;
+   p_webp->data[27] = p_webp->data[29] = 0x3F;
+   return (p_webp);
+}
+
+/* The real 1x1 lossless WebP, width - 1 and height - 1 (14 bits each)
+ * patched to the maximum: 16384x16384. */
+static GByteArray *
+_over_cap_webp_lossless(void) {
+   GByteArray *p_webp = g_byte_array_new();
+   g_byte_array_append(p_webp, TINY_WEBP_LOSSLESS, sizeof(TINY_WEBP_LOSSLESS));
+   g_assert_cmpmem(p_webp->data + 12, 4, "VP8L", 4);
+   p_webp->data[21] = p_webp->data[22] = p_webp->data[23] = 0xFF;
+   p_webp->data[24] |= 0x0F;
+   return (p_webp);
+}
+
+/* A file whose HEADER declares more than the caps, and what refusing it
+ * before any decoder looks like from outside. */
+typedef struct {
+   const char *c_name;             /* the test path's last element */
+   GByteArray *(*fn_build)(void);  /* the file (caller unrefs) */
+   const char *c_prefix;           /* how the guard's message begins */
+   guint       u_whole_file_reads; /* 1 when the guard reads the file */
+} OverCapCase;
+
+static const OverCapCase OVER_CAP_CASES[] = {
+   {"png_pixels", _over_cap_png_pixels, "PNG: ", 0},
+   {"png_side", _over_cap_png_side, "PNG: ", 0},
+   {"gif_screen", _over_cap_gif_screen, "GIF: ", 0},
+   {"gif_frame", _over_cap_gif_frame, "GIF frame: ", 1},
+   {"webp_lossy", _over_cap_webp_lossy, "WebP: ", 0},
+   {"webp_lossless", _over_cap_webp_lossless, "WebP: ", 0},
+};
+
+/* Each case of OVER_CAP_CASES, a test of its own (so one that fails does
+ * not hide the ones behind it: the two WebP cases were never reached
+ * while the GIF one hung), through all three entry points:
+ *   - loader_load(): refused by the header guard's own message, in two
+ *     opens (the sniff, the backend's read);
+ *   - loader_load_pixbuf_scaled(): the same message, and the decode never
+ *     opened the file -- two opens, the sniff and the JPEG walk every
+ *     file gets, plus the guard's own read where it needs the whole file
+ *     (a GIF's frames);
+ *   - loader_peek_dimensions(): FALSE, and gdk_pixbuf_get_file_info()
+ *     never opened the file -- the sniff alone, plus that read.
+ * Every call is bounded, so a guard that is missing fails here in a
+ * second instead of stalling in a decoder. No gdk-pixbuf module is needed
+ * for a refusal. */
+static void
+test_oversized_header_refused(gconstpointer p_data) {
+   const OverCapCase *p_case = (const OverCapCase *)p_data;
+   GByteArray        *p_img  = p_case->fn_build();
+   gchar             *c_path = write_tmp(p_img->data, p_img->len);
+   g_byte_array_unref(p_img);
+
+   guint u_opens =
+      _refused_by(p_case->c_name, ENTRY_LOAD, c_path, p_case->c_prefix);
+   g_assert_cmpuint(u_opens, ==, 2);
+   u_opens =
+      _refused_by(p_case->c_name, ENTRY_SCALED, c_path, p_case->c_prefix);
+   g_assert_cmpuint(u_opens, ==, 2 + p_case->u_whole_file_reads);
+   u_opens = _refused_by(p_case->c_name, ENTRY_PEEK, c_path, NULL);
+   g_assert_cmpuint(u_opens, ==, 1 + p_case->u_whole_file_reads);
+
+   unlink(c_path);
+   g_free(c_path);
 }
 
 /* Negative: the cap is not an off-by-one on honest pictures. A PNG exactly
@@ -1584,37 +1872,97 @@ test_png_at_side_cap_loads(void) {
    g_object_unref(p_tex);
 }
 
-/* The other headers the fallback reads a size from, each patched in a
- * real 1x1 file (tests/helpers/tiny_images.h) to declare more than the
- * cap: a GIF's logical screen, a lossy WebP's frame, a lossless WebP's.
- * No gdk-pixbuf module is needed for a refusal. */
+static void _assert_scaled_size(const char *c_path, int i_max_px, int i_w,
+                                int i_h); /* below */
+
+/* LSB-first bit packer for GIF's LZW codes: appends u_bits of u_code to
+ * p_out, carrying the unfinished byte in *p_acc / *p_fill. */
 static void
-test_oversized_gif_webp_refused(void) {
-   guint8 gif[sizeof(TINY_GIF)];
-   memcpy(gif, TINY_GIF, sizeof(gif));
-   gif[6] = 0x20; /* 20000 = 0x4E20, little-endian, twice */
-   gif[7] = 0x4E;
-   gif[8] = 0x20;
-   gif[9] = 0x4E;
-   _assert_over_cap("gif 20000x20000", gif, sizeof(gif));
+_gif_put_code(GByteArray *p_out, guint *p_acc, guint *p_fill, guint u_code,
+              guint u_bits) {
+   *p_acc |= u_code << *p_fill;
+   *p_fill += u_bits;
+   while (*p_fill >= 8) {
+      guint8 u_byte = (guint8)(*p_acc & 0xFF);
+      g_byte_array_append(p_out, &u_byte, 1);
+      *p_acc >>= 8;
+      *p_fill -= 8;
+   }
+}
 
-   guint8 lossy[sizeof(TINY_WEBP_LOSSY)];
-   memcpy(lossy, TINY_WEBP_LOSSY, sizeof(lossy));
-   g_assert_cmpmem(lossy + 12, 4, "VP8 ", 4);
-   lossy[26] = 0xFF; /* 14-bit width 16383, then height */
-   lossy[27] = 0x3F;
-   lossy[28] = 0xFF;
-   lossy[29] = 0x3F;
-   _assert_over_cap("webp lossy 16383x16383", lossy, sizeof(lossy));
+/* A complete, valid GIF of u_w x 1 pixels of colour 0 (u_w even; caller
+ * unrefs). The pixel data is "uncompressed" LZW: with a minimum code size
+ * of 2 a clear code (4) and two literals stay at three bits a code for
+ * ever, so every decoder reads the same thing. 32768 pixels are 18 KB. */
+static GByteArray *
+_build_gif_row(guint u_w) {
+   GByteArray *p_gif = g_byte_array_new();
+   GByteArray *p_lzw = g_byte_array_new();
+   guint       u_acc = 0, u_fill = 0;
 
-   guint8 lossless[sizeof(TINY_WEBP_LOSSLESS)];
-   memcpy(lossless, TINY_WEBP_LOSSLESS, sizeof(lossless));
-   g_assert_cmpmem(lossless + 12, 4, "VP8L", 4);
-   lossless[21] = 0xFF; /* width-1 and height-1, 14 bits each: 16384 */
-   lossless[22] = 0xFF;
-   lossless[23] = 0xFF;
-   lossless[24] |= 0x0F;
-   _assert_over_cap("webp lossless 16384x16384", lossless, sizeof(lossless));
+   /* Signature, a 0x1 screen (patched below) with a 2-entry colour table,
+    * one image descriptor of 0x1 at (0, 0), LZW minimum code size 2. */
+   const guint8 head[] = {
+      'G', 'I',  'F',  '8',  '9',  'a', 0, 0, 1, 0, 0x80, 0, 0, 0, 0,
+      0,   0xFF, 0xFF, 0xFF, 0x2C, 0,   0, 0, 0, 0, 0,    1, 0, 0, 0x02};
+
+   g_assert_cmpuint(u_w % 2, ==, 0);
+   g_byte_array_append(p_gif, head, sizeof(head));
+   p_gif->data[6] = p_gif->data[24] = (guint8)(u_w & 0xFF);
+   p_gif->data[7] = p_gif->data[25] = (guint8)(u_w >> 8);
+   for (guint u = 0; u < u_w / 2; u++) {
+      _gif_put_code(p_lzw, &u_acc, &u_fill, 4, 3); /* clear */
+      _gif_put_code(p_lzw, &u_acc, &u_fill, 0, 3);
+      _gif_put_code(p_lzw, &u_acc, &u_fill, 0, 3);
+   }
+   _gif_put_code(p_lzw, &u_acc, &u_fill, 5, 3); /* end of information */
+   _gif_put_code(p_lzw, &u_acc, &u_fill, 0, 7); /* flush the last byte */
+   for (guint u = 0; u < p_lzw->len; u += 255) {
+      guint8 u_n = (guint8)MIN(255u, p_lzw->len - u);
+      g_byte_array_append(p_gif, &u_n, 1);
+      g_byte_array_append(p_gif, p_lzw->data + u, u_n);
+   }
+   g_byte_array_append(p_gif, (const guint8 *)"\x00\x3B", 2);
+   g_byte_array_unref(p_lzw);
+   return (p_gif);
+}
+
+/* Negative, for the GIF guards: a GIF exactly GGAZE_IMAGE_MAX_SIDE wide
+ * (screen and frame alike) is within the caps and comes back at its size
+ * from all three entry points; so does the 8x6 animated fixture from the
+ * peek, whose four frames the guard walks. */
+static void
+test_gif_at_side_cap_loads(void) {
+   if (!_pixbuf_module_usable("gif")) {
+      return;
+   }
+   GByteArray *p_gif  = _build_gif_row(GGAZE_IMAGE_MAX_SIDE);
+   gchar      *c_path = write_tmp(p_gif->data, p_gif->len);
+   g_byte_array_unref(p_gif);
+   GFile      *p_file = g_file_new_for_path(c_path);
+   GError     *p_err  = NULL;
+   GdkTexture *p_tex  = loader_load(p_file, NULL, &p_err);
+   g_assert_no_error(p_err);
+   g_assert_nonnull(p_tex);
+   g_assert_cmpint(gdk_texture_get_width(p_tex), ==, GGAZE_IMAGE_MAX_SIDE);
+   g_assert_cmpint(gdk_texture_get_height(p_tex), ==, 1);
+   g_object_unref(p_tex);
+   _assert_scaled_size(c_path, 128, 128, 1);
+   int i_w = 0, i_h = 0;
+   g_assert_true(loader_peek_dimensions(p_file, &i_w, &i_h));
+   g_assert_cmpint(i_w, ==, GGAZE_IMAGE_MAX_SIDE);
+   g_assert_cmpint(i_h, ==, 1);
+   g_object_unref(p_file);
+   unlink(c_path);
+   g_free(c_path);
+
+   c_path = g_build_filename(g_getenv("GGAZE_FIXTURES_DIR"), "anim.gif", NULL);
+   p_file = g_file_new_for_path(c_path);
+   g_assert_true(loader_peek_dimensions(p_file, &i_w, &i_h));
+   g_assert_cmpint(i_w, ==, 8);
+   g_assert_cmpint(i_h, ==, 6);
+   g_object_unref(p_file);
+   g_free(c_path);
 }
 
 /* A format the fallback reads no header of (BMP: gdk-pixbuf decodes it,
@@ -1647,12 +1995,17 @@ test_oversized_decoded_pixbuf_refused(void) {
    g_byte_array_set_size(p_bmp, p_bmp->len + u_row);
    memset(p_bmp->data + sizeof(head), 0, u_row);
 
-   /* Both decodes: the full load checks the pixbuf it got, and the
-    * thumbnail's fit-to-size decode refuses the size its "size-prepared"
-    * handler is told (xn4; before that it handed back a 128x1 thumbnail
-    * of a picture the loader refuses). */
-   _assert_over_cap("bmp 32769x1", p_bmp->data, p_bmp->len);
+   /* Both decodes, each refused by ITS check and no header guard's (the
+    * message prefix says which): the full load checks the pixbuf it got,
+    * and the thumbnail's fit-to-size decode refuses the size its
+    * "size-prepared" handler is told (xn4; before that it handed back a
+    * 128x1 thumbnail of a picture the loader refuses). */
+   gchar *c_path = write_tmp(p_bmp->data, p_bmp->len);
    g_byte_array_unref(p_bmp);
+   (void)_refused_by("bmp 32769x1", ENTRY_LOAD, c_path, "decoded image: ");
+   (void)_refused_by("bmp 32769x1", ENTRY_SCALED, c_path, "image: ");
+   unlink(c_path);
+   g_free(c_path);
 }
 
 /* --- loader_load_pixbuf_scaled() fits, it does not fill (task xn4) ------ */
@@ -2304,6 +2657,28 @@ _add_animation_tests(void) {
                    test_webp_noise_filter_catches_both_roads);
 }
 
+/* The dimension cap on the fallback (sn4): one test per over-cap header,
+ * the at-the-cap negatives, and the check on a decoded pixbuf. */
+static void
+_add_cap_tests(void) {
+   for (gsize u = 0; u < G_N_ELEMENTS(OVER_CAP_CASES); u++) {
+      gchar *c_test =
+         g_strdup_printf("/loader/pixbuf/oversized_header_refused/%s",
+                         OVER_CAP_CASES[u].c_name);
+      g_test_add_data_func(c_test, &OVER_CAP_CASES[u],
+                           test_oversized_header_refused);
+      g_free(c_test);
+   }
+   g_test_add_func("/loader/pixbuf/png_at_side_cap_loads",
+                   test_png_at_side_cap_loads);
+   g_test_add_func("/loader/pixbuf/gif_at_side_cap_loads",
+                   test_gif_at_side_cap_loads);
+   g_test_add_func("/loader/pixbuf/oversized_decoded_pixbuf_refused",
+                   test_oversized_decoded_pixbuf_refused);
+   g_test_add_func("/loader/pixbuf/pixbuf_within_bounds",
+                   test_pixbuf_within_bounds);
+}
+
 /* Registration is split by theme so no function approaches the 50-line
  * mark (c-best-practices). */
 static void
@@ -2315,16 +2690,6 @@ _add_fixture_tests(void) {
    g_test_add_func("/loader/pixbuf/missing_file", test_missing_file_errors);
    g_test_add_func("/loader/pixbuf/corrupt_jpeg", test_corrupt_jpeg);
    g_test_add_func("/loader/pixbuf/oversized_jpeg", test_oversized_jpeg);
-   g_test_add_func("/loader/pixbuf/oversized_png_refused",
-                   test_oversized_png_refused);
-   g_test_add_func("/loader/pixbuf/png_at_side_cap_loads",
-                   test_png_at_side_cap_loads);
-   g_test_add_func("/loader/pixbuf/oversized_gif_webp_refused",
-                   test_oversized_gif_webp_refused);
-   g_test_add_func("/loader/pixbuf/oversized_decoded_pixbuf_refused",
-                   test_oversized_decoded_pixbuf_refused);
-   g_test_add_func("/loader/pixbuf/pixbuf_within_bounds",
-                   test_pixbuf_within_bounds);
    g_test_add_func("/loader/pixbuf/scaled_never_upscales",
                    test_scaled_never_upscales);
    g_test_add_func("/loader/pixbuf/scaled_fits_larger",
@@ -2378,6 +2743,10 @@ _add_peek_tests(void) {
                    test_padded_jpeg_peek_is_sized);
    g_test_add_func("/loader/pixbuf/crafted_jpeg_peek_refused",
                    test_crafted_jpeg_peek_refused);
+   g_test_add_func("/loader/pixbuf/decoy_jpeg_refused_everywhere",
+                   test_decoy_jpeg_refused_everywhere);
+   g_test_add_func("/loader/pixbuf/stray_byte_jpeg_refused_everywhere",
+                   test_stray_byte_jpeg_refused_everywhere);
    g_test_add_func("/loader/pixbuf/crafted_jpeg_scaled",
                    test_crafted_jpeg_scaled);
    g_test_add_func("/loader/pixbuf/peek_dimensions_unknown_cases",
@@ -2406,6 +2775,7 @@ main(int i_argc, char **c_argv) {
     * _webp_noise_writer). */
    g_log_set_writer_func(_webp_noise_writer, NULL, NULL);
    _add_fixture_tests();
+   _add_cap_tests();
    _add_gate_tests();
    _add_peek_tests();
    _add_stream_tests();

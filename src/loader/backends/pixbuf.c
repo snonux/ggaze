@@ -30,7 +30,12 @@
  * from a 43-byte GIF declaring 20000x20000 -- so _pixbuf_bytes_decodable()
  * also reads the size a PNG, GIF or WebP header declares
  * (detect_header_within_bounds()) and refuses one over detect.h's caps
- * before the loader sees the bytes. For the formats with no header read
+ * before the loader sees the bytes. A GIF's header is only its logical
+ * screen, though, and a decoder sizes its work off each frame's own image
+ * descriptor -- a 35-byte GIF with a 1x1 screen and a 60000x60000 frame
+ * cost glycin 30 s (sn4 review) -- so the area a GIF's frames span is
+ * bounded too, by a walk of its blocks
+ * (animation_gif_frames_within_bounds()). For the formats with no header read
  * here (TIFF, ICO, BMP, ...) the decoded pixbuf's size is checked before
  * it is turned into a texture (pixbuf_util_decode_bytes()): that bounds
  * the copy and everything downstream, not the decode itself.
@@ -135,12 +140,14 @@ _pixbuf_can_load(const guint8 *p_head, gsize u_len) {
  * claims -- with libjxl that is what keeps a JXL out) -- on THESE bytes,
  * so the check and the decode cannot be split by a swap of the file
  * between two opens (top-of-file comment) -- then the declared-size
- * guards: the frame-header walk for a JPEG, and the size a PNG, GIF or
- * WebP header declares against the same caps (detect_header_within_
- * bounds(); task sn4: this used to be the JPEG check alone, and a 12 KB
- * PNG declaring 10001x10001 decoded to a 100-megapixel texture). A format
- * with no header this reads (TIFF, ICO, BMP, ...) is bounded after its
- * decode, in pixbuf_util_decode_bytes(). TRUE to decode. */
+ * guards: the frame-header walk for a JPEG, the size a PNG, GIF or WebP
+ * header declares against the same caps (detect_header_within_bounds();
+ * task sn4: this used to be the JPEG check alone, and a 12 KB PNG
+ * declaring 10001x10001 decoded to a 100-megapixel texture), and for a
+ * GIF the area its frames span (animation_gif_frames_within_bounds():
+ * the logical screen in the header is not what a decoder allocates for).
+ * A format with no header this reads (TIFF, ICO, BMP, ...) is bounded
+ * after its decode, in pixbuf_util_decode_bytes(). TRUE to decode. */
 static gboolean
 _pixbuf_bytes_decodable(const guint8 *p_buf, gsize u_len, GError **p_err) {
    if (!loader_sniff_bytes_for_fallback(p_buf, u_len, p_err)) {
@@ -149,7 +156,10 @@ _pixbuf_bytes_decodable(const guint8 *p_buf, gsize u_len, GError **p_err) {
    if (!_pixbuf_reject_if_oversized_jpeg(p_buf, u_len, p_err)) {
       return (FALSE);
    }
-   return (detect_header_within_bounds(p_buf, u_len, p_err));
+   if (!detect_header_within_bounds(p_buf, u_len, p_err)) {
+      return (FALSE);
+   }
+   return (animation_gif_frames_within_bounds(p_buf, u_len, p_err));
 }
 
 /* The still path: one GdkPixbuf, upright (decision #26), as a texture. */
