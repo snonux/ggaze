@@ -1965,6 +1965,53 @@ test_gif_at_side_cap_loads(void) {
    g_free(c_path);
 }
 
+/* Make the file at c_path exactly u_size bytes (a sparse tail of zeros). */
+static void
+_set_file_size(const gchar *c_path, gsize u_size) {
+   int i_fd = g_open(c_path, O_WRONLY, 0);
+   g_assert_cmpint(i_fd, >=, 0);
+   g_assert_cmpint(ftruncate(i_fd, (off_t)u_size), ==, 0);
+   g_assert_cmpint(close(i_fd), ==, 0);
+}
+
+/* sn4, review round 2: the frame bound needs the whole GIF, and on the two
+ * by-path routes (thumbnail, info card) that was a g_file_load_contents()
+ * with no limit -- a 1 GiB file that merely BEGINS like a GIF cost 1 GiB
+ * of memory and 18 s per thumbnail, a 5 GiB one the process. The read is
+ * bounded: a GIF over LOADER_GIF_WALK_MAX_BYTES is refused there by size,
+ * unread (the file is sparse: one byte over the cap, nothing in it). */
+static void
+test_gif_too_large_to_walk_is_refused_unread(void) {
+   static const guint8 HEAD[] = {'G', 'I', 'F', '8', '9', 'a', 1,
+                                 0,   1,   0,   0,   0,   0};
+   gchar              *c_path = write_tmp(HEAD, sizeof(HEAD));
+   _set_file_size(c_path, LOADER_GIF_WALK_MAX_BYTES + 1);
+   gint64 i_t0 = g_get_monotonic_time();
+   (void)_refused_by("GIF over the walk cap", ENTRY_SCALED, c_path,
+                     "GIF frame: file too large");
+   (void)_refused_by("GIF over the walk cap", ENTRY_PEEK, c_path, NULL);
+   /* Unread: generous for a loaded machine, far below reading 64 MiB and
+    * walking them a byte at a time. */
+   g_assert_cmpint(g_get_monotonic_time() - i_t0, <, G_USEC_PER_SEC);
+
+   /* At the cap it is read and walked as before: nothing in it, so no
+    * frame is over the bound and the refusal -- if any -- is the
+    * decoder's, not this guard's. */
+   _set_file_size(c_path, LOADER_GIF_WALK_MAX_BYTES);
+   GFile     *p_file = g_file_new_for_path(c_path);
+   GError    *p_err  = NULL;
+   GdkPixbuf *p_pix  = loader_load_pixbuf_scaled(p_file, 128, NULL, &p_err);
+   if (p_pix == NULL) {
+      g_assert_nonnull(p_err);
+      g_assert_false(g_str_has_prefix(p_err->message, "GIF frame: "));
+      g_clear_error(&p_err);
+   }
+   g_clear_object(&p_pix);
+   g_object_unref(p_file);
+   unlink(c_path);
+   g_free(c_path);
+}
+
 /* A format the fallback reads no header of (BMP: gdk-pixbuf decodes it,
  * detect.c does not know it): the decoded pixbuf's own size is checked
  * before it is copied into a texture. 32769x1 is over the per-side cap and
@@ -2673,6 +2720,8 @@ _add_cap_tests(void) {
                    test_png_at_side_cap_loads);
    g_test_add_func("/loader/pixbuf/gif_at_side_cap_loads",
                    test_gif_at_side_cap_loads);
+   g_test_add_func("/loader/pixbuf/gif_too_large_to_walk_is_refused_unread",
+                   test_gif_too_large_to_walk_is_refused_unread);
    g_test_add_func("/loader/pixbuf/oversized_decoded_pixbuf_refused",
                    test_oversized_decoded_pixbuf_refused);
    g_test_add_func("/loader/pixbuf/pixbuf_within_bounds",

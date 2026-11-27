@@ -175,6 +175,16 @@ gboolean loader_sniff_bytes_for_fallback(const guint8 *p_bytes, gsize u_len,
  * decode path). */
 gboolean loader_peek_dimensions(GFile *p_file, int *p_w, int *p_h);
 
+/* The most of a GIF that loader_load_pixbuf_scaled() and
+ * loader_peek_dimensions() read to bound its frames (a GIF's frames can
+ * only be bounded by walking the whole file). A GIF larger than this is
+ * refused on those two routes by its size, unread: no thumbnail, no size
+ * on the info card -- 64 MiB is far beyond any GIF a camera folder holds,
+ * and without a limit a huge file that merely begins like a GIF was read
+ * into memory whole, once per thumbnail. loader_load() is not concerned:
+ * its backend decodes from the bytes it has read anyway. */
+#define LOADER_GIF_WALK_MAX_BYTES ((gsize)64 * 1024 * 1024)
+
 G_END_DECLS
 
 #endif /* GGAZE_LOADER_H */

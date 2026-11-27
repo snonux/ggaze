@@ -68,7 +68,9 @@
  * the area a GIF's frames span; the JPEG frame-header walk) are
  * best-effort in the same way. A GIF is the one format read whole there,
  * because its frames can only be bounded by walking the file -- once,
- * and freed before the decode opens it again.
+ * at most LOADER_GIF_WALK_MAX_BYTES of it (a larger one is refused by its
+ * size, unread: _read_gif_for_walk()), and freed before the decode opens
+ * it again.
  *
  * GGAZE_HAVE_ANY_BACKEND (ggaze-config.h) is 0 in the minimal build (every
  * loader feature off, the lane CI's coverage gate measures): the backend
@@ -444,6 +446,53 @@ _scaled_via_backend(GFile *p_file, int i_max_px, GCancellable *p_cancel,
 }
 #endif
 
+/* Read the GIF p_file whole for the frame walk -- at most
+ * LOADER_GIF_WALK_MAX_BYTES of it. A larger file is refused by its size,
+ * unread (review of sn4: the read had no limit, so a 1 GiB file that
+ * merely began like a GIF was pulled into memory once per thumbnail, and
+ * a 5 GiB one took the process down). The size is asked of the OPEN
+ * stream and the read stops one byte past the cap, so a file that grows
+ * (or is swapped) behind the query is refused too instead of read on.
+ * TRUE with *pp_buf (g_free) and *pu_len; FALSE with p_err set. */
+static gboolean
+_read_gif_for_walk(GFile *p_file, GCancellable *p_cancel, guint8 **pp_buf,
+                   gsize *pu_len, GError **p_err) {
+   GFileInputStream *p_in = g_file_read(p_file, p_cancel, p_err);
+   if (p_in == NULL) {
+      return (FALSE);
+   }
+   GFileInfo *p_info = g_file_input_stream_query_info(
+      p_in, G_FILE_ATTRIBUTE_STANDARD_SIZE, p_cancel, NULL);
+   /* No size to be had (a stream that cannot say): assume the cap, the
+    * read below still stops there. */
+   goffset i_size = (p_info != NULL) ? g_file_info_get_size(p_info)
+                                     : (goffset)LOADER_GIF_WALK_MAX_BYTES;
+   g_clear_object(&p_info);
+   gsize    u_want = (gsize)MIN(i_size, (goffset)LOADER_GIF_WALK_MAX_BYTES) + 1;
+   guint8  *p_buf  = (i_size <= (goffset)LOADER_GIF_WALK_MAX_BYTES)
+                        ? g_try_malloc(u_want)
+                        : NULL;
+   gsize    u_got  = 0;
+   gboolean b_read =
+      p_buf != NULL && g_input_stream_read_all(G_INPUT_STREAM(p_in), p_buf,
+                                               u_want, &u_got, p_cancel, p_err);
+   g_object_unref(p_in);
+   if (p_buf != NULL && !b_read) { /* an I/O error or a cancel: p_err set */
+      g_free(p_buf);
+      return (FALSE);
+   }
+   if (p_buf == NULL || u_got > LOADER_GIF_WALK_MAX_BYTES) {
+      g_free(p_buf);
+      g_set_error(p_err, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
+                  "GIF frame: file too large to check (over %u MiB)",
+                  (guint)(LOADER_GIF_WALK_MAX_BYTES / (1024 * 1024)));
+      return (FALSE);
+   }
+   *pp_buf = p_buf;
+   *pu_len = u_got;
+   return (TRUE);
+}
+
 /* The declared-size guards of a PNG, GIF or WebP that gdk-pixbuf is about
  * to be handed BY PATH -- the fit-to-size decode and
  * gdk_pixbuf_get_file_info() -- on the sniff buffer p_head: the size the
@@ -466,14 +515,13 @@ _declared_size_guards(GFile *p_file, const guint8 *p_head, gsize u_len,
    if (detect_format(p_head, u_len) != GGAZE_FMT_GIF) {
       return (TRUE);
    }
-   gchar *c_buf  = NULL;
-   gsize  u_file = 0;
-   if (!g_file_load_contents(p_file, p_cancel, &c_buf, &u_file, NULL, p_err)) {
+   guint8 *p_buf  = NULL;
+   gsize   u_file = 0;
+   if (!_read_gif_for_walk(p_file, p_cancel, &p_buf, &u_file, p_err)) {
       return (FALSE);
    }
-   gboolean b_ok =
-      animation_gif_frames_within_bounds((const guint8 *)c_buf, u_file, p_err);
-   g_free(c_buf);
+   gboolean b_ok = animation_gif_frames_within_bounds(p_buf, u_file, p_err);
+   g_free(p_buf);
    return (b_ok);
 }
 
