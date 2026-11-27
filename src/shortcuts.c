@@ -404,6 +404,28 @@ static const ShortcutEntry SHORTCUTS[] = {
 #pragma GCC diagnostic pop
 
 void
+shortcuts_foreach_global(ShortcutsBindingFn fn, gpointer p_data) {
+   g_return_if_fail(fn != NULL);
+   for (gsize u_i = 0; u_i < G_N_ELEMENTS(SHORTCUTS); u_i++) {
+      if (SHORTCUTS[u_i].c_action == NULL || SHORTCUTS[u_i].u_scope != 0) {
+         continue; /* help-only (hold-Space), or a mode's key (edit-mode.c) */
+      }
+      fn(SHORTCUTS[u_i].c_action, SHORTCUTS[u_i].u_keyval,
+         SHORTCUTS[u_i].e_mods, p_data);
+   }
+}
+
+/* shortcuts_foreach_global callback: bind one row on the controller. */
+static void
+_bind_cb(const char *c_action, guint u_keyval, GdkModifierType e_mods,
+         gpointer p_data) {
+   GtkShortcut *p_s = gtk_shortcut_new(
+      GTK_SHORTCUT_TRIGGER(gtk_keyval_trigger_new(u_keyval, e_mods)),
+      gtk_named_action_new(c_action));
+   gtk_shortcut_controller_add_shortcut(GTK_SHORTCUT_CONTROLLER(p_data), p_s);
+}
+
+void
 shortcuts_install(GtkWidget *p_widget) {
    g_return_if_fail(GTK_IS_WIDGET(p_widget));
    GtkEventController *p_ctrl = gtk_shortcut_controller_new();
@@ -417,17 +439,7 @@ shortcuts_install(GtkWidget *p_widget) {
     * dispatch will need to skip editable/IM-context focus or revisit scope. */
    gtk_shortcut_controller_set_scope(GTK_SHORTCUT_CONTROLLER(p_ctrl),
                                      GTK_SHORTCUT_SCOPE_GLOBAL);
-   for (gsize u_i = 0; u_i < G_N_ELEMENTS(SHORTCUTS); u_i++) {
-      if (SHORTCUTS[u_i].c_action == NULL || SHORTCUTS[u_i].u_scope != 0) {
-         continue; /* help-only (hold-Space), or a mode's key (edit-mode.c) */
-      }
-      GtkShortcut *p_s =
-         gtk_shortcut_new(GTK_SHORTCUT_TRIGGER(gtk_keyval_trigger_new(
-                             SHORTCUTS[u_i].u_keyval, SHORTCUTS[u_i].e_mods)),
-                          gtk_named_action_new(SHORTCUTS[u_i].c_action));
-      gtk_shortcut_controller_add_shortcut(GTK_SHORTCUT_CONTROLLER(p_ctrl),
-                                           p_s);
-   }
+   shortcuts_foreach_global(_bind_cb, p_ctrl);
    gtk_widget_add_controller(p_widget, GTK_EVENT_CONTROLLER(p_ctrl));
 }
 

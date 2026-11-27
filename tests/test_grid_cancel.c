@@ -15,6 +15,8 @@
 #include "gridview.h"
 #include "viewer.h"
 #include "window.h"
+#include "temp_dir.h"
+#include "gtk_helpers.h"
 
 #include <gdk/gdk.h>
 #include <gio/gio.h>
@@ -32,21 +34,6 @@
 static GgazeWindow *
 new_window(void) {
    return (GGAZE_WINDOW(g_object_new(GGAZE_TYPE_WINDOW, NULL)));
-}
-
-static GdkTexture *
-viewer_texture(GgazeWindow *p_win) {
-   GtkStack  *p_stack = ggaze_window_get_stack(p_win);
-   GtkWidget *p_large = gtk_stack_get_child_by_name(p_stack, "large");
-   return (ggaze_viewer_get_texture(GGAZE_VIEWER(p_large)));
-}
-
-static void
-drain_main(guint u_ms) {
-   for (guint u = 0; u < u_ms; u++) {
-      g_main_context_iteration(g_main_context_default(), FALSE);
-      g_usleep(1000);
-   }
 }
 
 static void
@@ -84,43 +71,6 @@ copy_fixture_as(const char *c_dir, const char *c_name,
    g_object_unref(p_dst);
    g_free(c_src);
    g_free(c_dst);
-}
-
-static void
-cleanup_temp_dir(char *c_dir) {
-   GFile           *p_dir = g_file_new_for_path(c_dir);
-   GFileEnumerator *p_e =
-      g_file_enumerate_children(p_dir, "standard::name,standard::type",
-                                G_FILE_QUERY_INFO_NONE, NULL, NULL);
-   if (p_e != NULL) {
-      GFileInfo *p_info;
-      while ((p_info = g_file_enumerator_next_file(p_e, NULL, NULL)) != NULL) {
-         GFile *p_child = g_file_get_child(p_dir, g_file_info_get_name(p_info));
-         if (g_file_info_get_file_type(p_info) == G_FILE_TYPE_DIRECTORY) {
-            GFileEnumerator *p_e2 = g_file_enumerate_children(
-               p_child, "standard::name", G_FILE_QUERY_INFO_NONE, NULL, NULL);
-            if (p_e2 != NULL) {
-               GFileInfo *p_i2;
-               while ((p_i2 = g_file_enumerator_next_file(p_e2, NULL, NULL)) !=
-                      NULL) {
-                  GFile *p_c2 =
-                     g_file_get_child(p_child, g_file_info_get_name(p_i2));
-                  g_file_delete(p_c2, NULL, NULL);
-                  g_object_unref(p_c2);
-                  g_object_unref(p_i2);
-               }
-               g_object_unref(p_e2);
-            }
-         }
-         g_file_delete(p_child, NULL, NULL);
-         g_object_unref(p_child);
-         g_object_unref(p_info);
-      }
-      g_object_unref(p_e);
-   }
-   g_file_delete(p_dir, NULL, NULL);
-   g_object_unref(p_dir);
-   g_free(c_dir);
 }
 
 /* The grid built on open (the stack's "grid" child). */
@@ -222,29 +172,29 @@ test_grid_detach_with_inflight(void) {
    /* Folder arg → starts in the grid view; cells realize on the next layout
     * and fire thumbnail requests. */
    ggaze_window_open(p_win, p_dir1);
-   drain_main(50);
+   ggtest_drain_main(50);
    g_assert_cmpint(ggaze_grid_get_count(window_grid(p_win)), ==, 3);
 
    /* Replace the grid by re-opening another folder while the first grid's
     * thumbnail requests are still in flight (or just completed). detach +
     * dispose of the old grid must cancel its cancellable and free cleanly. */
    ggaze_window_open(p_win, p_dir2);
-   drain_main(50);
+   ggtest_drain_main(50);
    g_assert_cmpint(ggaze_grid_get_count(window_grid(p_win)), ==, 2);
 
    /* A second replacement back to the first folder exercises the new grid's
     * cancellable lifecycle once more. */
    ggaze_window_open(p_win, p_dir1);
-   drain_main(50);
+   ggtest_drain_main(50);
    g_assert_cmpint(ggaze_grid_get_count(window_grid(p_win)), ==, 3);
 
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(300);
+   ggtest_drain_main(300);
 
    g_object_unref(p_dir1);
    g_object_unref(p_dir2);
-   cleanup_temp_dir(c_dir1);
-   cleanup_temp_dir(c_dir2);
+   ggtest_cleanup_temp_dir(c_dir1);
+   ggtest_cleanup_temp_dir(c_dir2);
 }
 
 /* Toggle to the grid view (realizing cells and firing requests), then toggle
@@ -257,30 +207,30 @@ test_grid_refresh_with_inflight(void) {
 
    GgazeWindow *p_win = new_window();
    ggaze_window_open(p_win, p_first);
-   for (guint u = 0; u < 3000 && viewer_texture(p_win) == NULL; u++) {
+   for (guint u = 0; u < 3000 && ggtest_viewer_texture(p_win) == NULL; u++) {
       g_main_context_iteration(g_main_context_default(), FALSE);
       g_usleep(1000);
    }
-   g_assert_nonnull(viewer_texture(p_win));
+   g_assert_nonnull(ggtest_viewer_texture(p_win));
 
    /* large → grid: realizes cells, fires thumbnail requests. */
    gtk_widget_activate_action(GTK_WIDGET(p_win), "win.toggle-view", NULL);
-   drain_main(100);
+   ggtest_drain_main(100);
    GtkStack *p_stack = ggaze_window_get_stack(p_win);
    g_assert_cmpstr(gtk_stack_get_visible_child_name(p_stack), ==, "grid");
 
    /* Trash the current file (structural nav change → grid refresh, which
     * reconciles the cells in place while their requests are in flight). */
    gtk_widget_activate_action(GTK_WIDGET(p_win), "win.trash", NULL);
-   drain_main(200);
+   ggtest_drain_main(200);
    /* Undo restores the file (another structural change → refresh). */
    gtk_widget_activate_action(GTK_WIDGET(p_win), "win.undo", NULL);
-   drain_main(200);
+   ggtest_drain_main(200);
 
    g_object_unref(p_first);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(300);
-   cleanup_temp_dir(c_dir);
+   ggtest_drain_main(300);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* A GtkFlowBox maps every child, including cells below the viewport. Loading
@@ -309,7 +259,7 @@ test_grid_loads_newly_visible_after_resize(void) {
    /* A small fixture finishes quickly even in a loaded CI lane. Waiting here
     * makes this assert distinguish "never submitted" from merely "queued
     * behind the visible cells" under the old eager map-based scheduler. */
-   drain_main(2000);
+   ggtest_drain_main(2000);
    g_assert_null(gtk_picture_get_paintable(GTK_PICTURE(p_last)));
 
    int i_initial_width  = gtk_widget_get_width(GTK_WIDGET(p_grid));
@@ -334,8 +284,8 @@ test_grid_loads_newly_visible_after_resize(void) {
    thumbnail_delete(p_thumb);
    navigator_delete(p_nav);
    g_object_unref(p_dir);
-   drain_main(300);
-   cleanup_temp_dir(c_dir);
+   ggtest_drain_main(300);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* Pump until the window's grid shows u_images image cells and u_folders
@@ -355,7 +305,7 @@ wait_for_grid(GgazeWindow *p_win, guint u_images, guint u_folders) {
    g_assert_cmpuint(ggaze_grid_get_count(window_grid(p_win)), ==, u_images);
    g_assert_cmpuint(ggaze_grid_get_folder_count(window_grid(p_win)), ==,
                     u_folders);
-   drain_main(50);
+   ggtest_drain_main(50);
 }
 
 /* A folder that holds only a sub-folder opens on the grid with a folder
@@ -391,11 +341,11 @@ test_browse_sub_folders(void) {
    /* Backspace in the large view returns to this folder's grid first;
     * only the following press climbs to the parent. */
    gtk_widget_activate_action(GTK_WIDGET(p_win), "win.enter-large", NULL);
-   for (guint u = 0; u < 3000 && viewer_texture(p_win) == NULL; u++) {
-      drain_main(1);
+   for (guint u = 0; u < 3000 && ggtest_viewer_texture(p_win) == NULL; u++) {
+      ggtest_drain_main(1);
    }
-   g_assert_nonnull(viewer_texture(p_win));
-   drain_main(100);
+   g_assert_nonnull(ggtest_viewer_texture(p_win));
+   ggtest_drain_main(100);
    g_assert_cmpstr(gtk_stack_get_visible_child_name(p_stack), ==, "large");
    gtk_widget_activate_action(GTK_WIDGET(p_win), "win.parent-folder", NULL);
    wait_for_grid(p_win, 1, 1);
@@ -409,14 +359,14 @@ test_browse_sub_folders(void) {
 
    /* At the opened folder: nowhere further up to go. */
    gtk_widget_activate_action(GTK_WIDGET(p_win), "win.parent-folder", NULL);
-   drain_main(200);
+   ggtest_drain_main(200);
    wait_for_grid(p_win, 0, 1);
 
    g_object_unref(p_root);
    g_object_unref(p_sub);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(300);
-   cleanup_temp_dir(c_root);
+   ggtest_drain_main(300);
+   ggtest_cleanup_temp_dir(c_root);
    g_free(c_sub);
 }
 
@@ -452,7 +402,7 @@ test_grid_loads_one_page_ahead(void) {
    }
    g_assert_nonnull(p_ahead);
    g_assert_true(wait_for_paintable(p_ahead, 5000));
-   drain_main(1000);
+   ggtest_drain_main(1000);
    g_assert_null(gtk_picture_get_paintable(
       GTK_PICTURE(grid_picture(p_grid, u_count - 1))));
 
@@ -461,8 +411,8 @@ test_grid_loads_one_page_ahead(void) {
    thumbnail_delete(p_thumb);
    navigator_delete(p_nav);
    g_object_unref(p_dir);
-   drain_main(300);
-   cleanup_temp_dir(c_dir);
+   ggtest_drain_main(300);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* The basename of navigator.current must be c_expected. */
@@ -496,14 +446,14 @@ test_grid_step_skips_placeholders(void) {
    gtk_window_set_child(p_win, GTK_WIDGET(p_grid));
    gtk_window_set_default_size(p_win, 700, 400);
    gtk_window_present(p_win);
-   drain_main(300);
+   ggtest_drain_main(300);
 
    g_assert_true(navigator_set_current_file(p_nav, p_b));
    navigator_mark_removed(p_nav, p_a);
-   drain_main(100);
+   ggtest_drain_main(100);
    g_assert_true(ggaze_grid_select_folder(p_grid, p_sub));
    g_assert_true(ggaze_grid_step_folder(p_grid, 1));
-   drain_main(100);
+   ggtest_drain_main(100);
    GFile *p_sel = ggaze_grid_get_selected_file(p_grid);
    g_assert_nonnull(p_sel);
    g_assert_true(g_file_equal(p_sel, p_b)); /* over a's placeholder */
@@ -514,7 +464,7 @@ test_grid_step_skips_placeholders(void) {
     * this): the highlight goes to the folder cell. */
    navigator_mark_removed(p_nav, p_b);
    navigator_next(p_nav);
-   drain_main(100);
+   ggtest_drain_main(100);
    g_assert_null(navigator_get_current(p_nav));
    g_assert_null(ggaze_grid_get_selected_file(p_grid));
    GFile *p_folder = ggaze_grid_get_selected_folder(p_grid);
@@ -532,10 +482,10 @@ test_grid_step_skips_placeholders(void) {
    g_object_unref(p_b);
    g_object_unref(p_sub);
    g_object_unref(p_root);
-   drain_main(300);
+   ggtest_drain_main(300);
    g_assert_cmpint(g_rmdir(c_sub), ==, 0);
    g_free(c_sub);
-   cleanup_temp_dir(c_root);
+   ggtest_cleanup_temp_dir(c_root);
 }
 
 /* Page Down / Page Up move the cursor by the complete rows the viewport
@@ -555,7 +505,7 @@ test_grid_page_and_shift_select(void) {
    gtk_window_set_default_size(p_win, 300, 480);
    gtk_window_present(p_win);
    g_assert_true(wait_for_paintable(grid_picture(p_grid, 0), 5000));
-   drain_main(200);
+   ggtest_drain_main(200);
 
    /* The geometry the expectations below are computed from. */
    graphene_rect_t r0, r1;
@@ -582,56 +532,56 @@ test_grid_page_and_shift_select(void) {
    g_assert_cmpuint(u_page, <, u_count);
 
    ggaze_grid_move_page(p_grid, 1);
-   drain_main(100);
+   ggtest_drain_main(100);
    char *c_want = g_strdup_printf("image-%02u.jpg", u_page);
    assert_current(p_nav, c_want);
    g_free(c_want);
    for (guint u = 0; u < u_count; u++) {
       ggaze_grid_move_page(p_grid, 1); /* far past the end: the last row */
    }
-   drain_main(100);
+   ggtest_drain_main(100);
    g_assert_cmpint(navigator_get_current_index(p_nav), >=,
                    (gint)(u_count - u_cols));
    for (guint u = 0; u < u_count; u++) {
       ggaze_grid_move_page(p_grid, -1);
    }
-   drain_main(100);
+   ggtest_drain_main(100);
    assert_current(p_nav, "image-00.jpg");
 
    ggaze_grid_extend_selection(p_grid, 1, 0);
    ggaze_grid_extend_selection(p_grid, 1, 0);
-   drain_main(50);
+   ggtest_drain_main(50);
    g_assert_cmpuint(navigator_get_mark_count(p_nav), ==, 3);
    /* Marking must not resize a cell: the grid is homogeneous, so a marked
     * cell that grew (a border only marked cells had) grew every row and
     * the whole view jumped when a selection was started. */
    graphene_rect_t r0_marked;
-   drain_main(100);
+   ggtest_drain_main(100);
    g_assert_true(
       gtk_widget_compute_bounds(p_c0, GTK_WIDGET(p_grid), &r0_marked));
    g_assert_cmpfloat(r0_marked.size.width, ==, r0.size.width);
    g_assert_cmpfloat(r0_marked.size.height, ==, r0.size.height);
    assert_current(p_nav, "image-02.jpg");
    ggaze_grid_extend_selection(p_grid, -1, 0); /* back: one mark returned */
-   drain_main(50);
+   ggtest_drain_main(50);
    g_assert_cmpuint(navigator_get_mark_count(p_nav), ==, 2);
    ggaze_grid_extend_selection(p_grid, 0, 1); /* a row down: up to there */
-   drain_main(50);
+   ggtest_drain_main(50);
    g_assert_cmpuint(navigator_get_mark_count(p_nav), ==, 2 + u_cols);
 
    /* Released, the selection stays; the next move without Shift drops it --
     * but not a mark set outside the run. */
    GFile *p_last = navigator_get_file(p_nav, u_count - 1);
    navigator_toggle_mark(p_nav, p_last);
-   drain_main(100);
+   ggtest_drain_main(100);
    g_assert_cmpuint(navigator_get_mark_count(p_nav), ==, 3 + u_cols);
    ggaze_grid_move_cursor(p_grid, 1);
-   drain_main(50);
+   ggtest_drain_main(50);
    g_assert_cmpuint(navigator_get_mark_count(p_nav), ==, 1);
    g_assert_true(navigator_is_marked(p_nav, p_last));
    /* A new run starts where the highlight now is. */
    ggaze_grid_extend_selection(p_grid, -1, 0);
-   drain_main(50);
+   ggtest_drain_main(50);
    g_assert_cmpuint(navigator_get_mark_count(p_nav), ==, 3);
 
    ggaze_grid_detach(p_grid);
@@ -639,8 +589,8 @@ test_grid_page_and_shift_select(void) {
    thumbnail_delete(p_thumb);
    navigator_delete(p_nav);
    g_object_unref(p_dir);
-   drain_main(300);
-   cleanup_temp_dir(c_dir);
+   ggtest_drain_main(300);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* Write an i_w x i_h noise PNG (slow to decode and scale next to the small
@@ -714,8 +664,8 @@ test_grid_fills_from_the_top(void) {
    thumbnail_delete(p_thumb);
    navigator_delete(p_nav);
    g_object_unref(p_dir);
-   drain_main(300);
-   cleanup_temp_dir(c_dir);
+   ggtest_drain_main(300);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* --- cell geometry (eo4) -------------------------------------------------- */
@@ -756,7 +706,7 @@ geom_open(GeomFixture *p_fx, guint u_count, const char *c_portrait, int i_w,
    gtk_window_set_default_size(p_fx->p_win, i_w, i_h);
    gtk_window_present(p_fx->p_win);
    g_assert_true(wait_for_paintable(grid_picture(p_fx->p_grid, 0), 10000));
-   drain_main(500);
+   ggtest_drain_main(500);
 }
 
 static void
@@ -766,8 +716,8 @@ geom_close(GeomFixture *p_fx) {
    thumbnail_delete(p_fx->p_thumb);
    navigator_delete(p_fx->p_nav);
    g_object_unref(p_fx->p_dir);
-   drain_main(300);
-   cleanup_temp_dir(p_fx->c_dir);
+   ggtest_drain_main(300);
+   ggtest_cleanup_temp_dir(p_fx->c_dir);
 }
 
 /* Where the cell (flow-box child) of picture u_index sits in the grid. */
@@ -811,7 +761,7 @@ test_grid_cell_size_follows_thumbnail_size(void) {
    guint            u_cols[G_N_ELEMENTS(SIZES)];
    for (guint u = 0; u < G_N_ELEMENTS(SIZES); u++) {
       ggaze_grid_set_thumbnail_size(st_fx.p_grid, SIZES[u]);
-      drain_main(800); /* relayout + the re-requested thumbnails land */
+      ggtest_drain_main(800); /* relayout + the re-requested thumbnails land */
       u_cols[u] = cells_in_first_row(st_fx.p_grid, u_count);
       /* The picture is laid out in a slot of exactly the chosen height. */
       graphene_rect_t r;
@@ -844,7 +794,7 @@ test_grid_rows_keep_their_height(void) {
    GeomFixture st_mixed;
    geom_open(&st_mixed, 12, "image-03.png", 700, 900);
    g_assert_true(wait_for_paintable(grid_picture(st_mixed.p_grid, 3), 10000));
-   drain_main(300);
+   ggtest_drain_main(300);
    g_assert_cmpfloat(cell_bounds(st_mixed.p_grid, 0).size.height, ==, f_plain);
    g_assert_cmpfloat(cell_bounds(st_mixed.p_grid, 3).size.height, ==, f_plain);
    geom_close(&st_mixed);

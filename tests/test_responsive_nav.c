@@ -13,6 +13,8 @@
 
 #include "viewer.h"
 #include "window.h"
+#include "temp_dir.h"
+#include "gtk_helpers.h"
 
 #include <gdk/gdk.h>
 #include <gio/gio.h>
@@ -37,27 +39,6 @@ copy_fixture(const char *c_dir, const char *c_name) {
    g_free(c_dst);
 }
 
-static void
-cleanup_temp_dir(char *c_dir) {
-   GFile           *p_dir = g_file_new_for_path(c_dir);
-   GFileEnumerator *p_e =
-      g_file_enumerate_children(p_dir, "standard::name,standard::type",
-                                G_FILE_QUERY_INFO_NONE, NULL, NULL);
-   if (p_e != NULL) {
-      GFileInfo *p_info;
-      while ((p_info = g_file_enumerator_next_file(p_e, NULL, NULL)) != NULL) {
-         GFile *p_child = g_file_get_child(p_dir, g_file_info_get_name(p_info));
-         g_file_delete(p_child, NULL, NULL);
-         g_object_unref(p_child);
-         g_object_unref(p_info);
-      }
-      g_object_unref(p_e);
-   }
-   g_file_delete(p_dir, NULL, NULL);
-   g_object_unref(p_dir);
-   g_free(c_dir);
-}
-
 /* Windows built here are torn down with gtk_window_destroy(), never a plain
  * g_object_unref(): GTK4 hands the caller's reference to its internal
  * toplevel list and only destroy() takes the entry back out (it drops that
@@ -67,28 +48,11 @@ static GgazeWindow *
 new_window(void) {
    return (GGAZE_WINDOW(g_object_new(GGAZE_TYPE_WINDOW, NULL)));
 }
-/* Drain in-flight async loads so their callbacks (which hold a ref on the
- * window) fire and release before the process exits. */
-static void
-drain_main(guint u_ms) {
-   for (guint u = 0; u < u_ms; u++) {
-      g_main_context_iteration(g_main_context_default(), FALSE);
-      g_usleep(1000);
-   }
-}
-
-static GdkTexture *
-viewer_texture(GgazeWindow *p_win) {
-   GtkWidget *p_child = GTK_WIDGET(ggaze_window_get_stack(p_win));
-   GtkWidget *p_large =
-      gtk_stack_get_child_by_name(GTK_STACK(p_child), "large");
-   return (ggaze_viewer_get_texture(GGAZE_VIEWER(p_large)));
-}
 
 static gboolean
 _dims_are(gpointer p_data) {
    GgazeWindow *p_win = GGAZE_WINDOW(p_data);
-   GdkTexture  *p_t   = viewer_texture(p_win);
+   GdkTexture  *p_t   = ggtest_viewer_texture(p_win);
    if (p_t == NULL) {
       return (FALSE);
    }
@@ -143,9 +107,9 @@ test_rapid_next_last_write_wins(void) {
    g_assert_true(pump_until(_dims_are, p_win, 3000));
 
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(500);
+   ggtest_drain_main(500);
    g_object_unref(p_plain);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 int

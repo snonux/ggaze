@@ -40,44 +40,6 @@ write_file(const char *c_dir, const char *c_name) {
 }
 
 static void
-cleanup_temp_dir(char *c_dir) {
-   GFile           *p_dir = g_file_new_for_path(c_dir);
-   GFileEnumerator *p_e =
-      g_file_enumerate_children(p_dir, "standard::name,standard::type",
-                                G_FILE_QUERY_INFO_NONE, NULL, NULL);
-   if (p_e != NULL) {
-      GFileInfo *p_info;
-      while ((p_info = g_file_enumerator_next_file(p_e, NULL, NULL)) != NULL) {
-         GFile *p_child = g_file_get_child(p_dir, g_file_info_get_name(p_info));
-         if (g_file_info_get_file_type(p_info) == G_FILE_TYPE_DIRECTORY) {
-            /* recursively clean a subdir (.Trash) */
-            GFileEnumerator *p_e2 = g_file_enumerate_children(
-               p_child, "standard::name", G_FILE_QUERY_INFO_NONE, NULL, NULL);
-            if (p_e2 != NULL) {
-               GFileInfo *p_i2;
-               while ((p_i2 = g_file_enumerator_next_file(p_e2, NULL, NULL)) !=
-                      NULL) {
-                  GFile *p_c2 =
-                     g_file_get_child(p_child, g_file_info_get_name(p_i2));
-                  g_file_delete(p_c2, NULL, NULL);
-                  g_object_unref(p_c2);
-                  g_object_unref(p_i2);
-               }
-               g_object_unref(p_e2);
-            }
-         }
-         g_file_delete(p_child, NULL, NULL);
-         g_object_unref(p_child);
-         g_object_unref(p_info);
-      }
-      g_object_unref(p_e);
-   }
-   g_file_delete(p_dir, NULL, NULL);
-   g_object_unref(p_dir);
-   g_free(c_dir);
-}
-
-static void
 test_bin_and_restore(void) {
    char  *c_dir  = make_temp_dir();
    GFile *p_a    = write_file(c_dir, "a.jpg");
@@ -103,7 +65,7 @@ test_bin_and_restore(void) {
    g_object_unref(p_a);
    g_object_unref(p_b);
    g_object_unref(p_dirf);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 static void
@@ -152,7 +114,7 @@ test_collision_suffix(void) {
    g_object_unref(p_a1);
    g_object_unref(p_a2);
    g_object_unref(p_dirf);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* Regression: a '%' in the file name used to be fed to g_strdup_printf as a
@@ -182,7 +144,7 @@ test_collision_percent_in_name(void) {
    trash_delete(p_t);
    g_object_unref(p_a1);
    g_object_unref(p_dirf);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 static void
@@ -202,7 +164,7 @@ test_permanent_delete(void) {
    trash_delete(p_t);
    g_object_unref(p_a);
    g_object_unref(p_dirf);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* Regression for the .Trash-as-symlink hazard: a pre-existing .Trash that is
@@ -254,7 +216,7 @@ test_bin_rejects_symlink_trash(void) {
    g_object_unref(p_dirf);
    g_unlink(c_link); /* remove the symlink itself, never its target */
    g_free(c_link);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
    g_rmdir(c_outside);
    g_free(c_outside);
 }
@@ -280,7 +242,7 @@ test_bin_rejects_regular_file_trash(void) {
    g_object_unref(p_a);
    g_object_unref(p_trash_f);
    g_object_unref(p_dirf);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* A pre-existing .Trash that is a normal, real directory must keep working
@@ -311,7 +273,7 @@ test_bin_accepts_preexisting_real_dir(void) {
    trash_delete(p_t);
    g_object_unref(p_a);
    g_object_unref(p_dirf);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* --- trash_count / trash_empty (jn4) ---------------------------------------

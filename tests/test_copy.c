@@ -21,6 +21,8 @@
 
 #include "viewer.h"
 #include "window.h"
+#include "temp_dir.h"
+#include "gtk_helpers.h"
 
 #include <gdk/gdk.h>
 #include <gio/gio.h>
@@ -37,21 +39,6 @@
 static GgazeWindow *
 new_window(void) {
    return (GGAZE_WINDOW(g_object_new(GGAZE_TYPE_WINDOW, NULL)));
-}
-
-static GdkTexture *
-viewer_texture(GgazeWindow *p_win) {
-   GtkStack  *p_stack = ggaze_window_get_stack(p_win);
-   GtkWidget *p_large = gtk_stack_get_child_by_name(p_stack, "large");
-   return (ggaze_viewer_get_texture(GGAZE_VIEWER(p_large)));
-}
-
-static void
-drain_main(guint u_ms) {
-   for (guint u = 0; u < u_ms; u++) {
-      g_main_context_iteration(g_main_context_default(), FALSE);
-      g_usleep(1000);
-   }
 }
 
 static void
@@ -72,57 +59,15 @@ copy_fixture(const char *c_dir, const char *c_name) {
    g_free(c_dst);
 }
 
-static void
-cleanup_temp_dir(char *c_dir) {
-   GFile           *p_dir = g_file_new_for_path(c_dir);
-   GFileEnumerator *p_e =
-      g_file_enumerate_children(p_dir, "standard::name,standard::type",
-                                G_FILE_QUERY_INFO_NONE, NULL, NULL);
-   if (p_e != NULL) {
-      GFileInfo *p_info;
-      while ((p_info = g_file_enumerator_next_file(p_e, NULL, NULL)) != NULL) {
-         GFile *p_child = g_file_get_child(p_dir, g_file_info_get_name(p_info));
-         if (g_file_info_get_file_type(p_info) == G_FILE_TYPE_DIRECTORY) {
-            GFileEnumerator *p_e2 = g_file_enumerate_children(
-               p_child, "standard::name", G_FILE_QUERY_INFO_NONE, NULL, NULL);
-            if (p_e2 != NULL) {
-               GFileInfo *p_i2;
-               while ((p_i2 = g_file_enumerator_next_file(p_e2, NULL, NULL)) !=
-                      NULL) {
-                  GFile *p_c2 =
-                     g_file_get_child(p_child, g_file_info_get_name(p_i2));
-                  g_file_delete(p_c2, NULL, NULL);
-                  g_object_unref(p_c2);
-                  g_object_unref(p_i2);
-               }
-               g_object_unref(p_e2);
-            }
-         }
-         g_file_delete(p_child, NULL, NULL);
-         g_object_unref(p_child);
-         g_object_unref(p_info);
-      }
-      g_object_unref(p_e);
-   }
-   g_file_delete(p_dir, NULL, NULL);
-   g_object_unref(p_dir);
-   g_free(c_dir);
-}
-
-static void
-fire(GgazeWindow *p_win, const char *c_action) {
-   gtk_widget_activate_action(GTK_WIDGET(p_win), c_action, NULL);
-}
-
 /* Wait for the current image to fully load into the viewer. */
 static void
 wait_for_load(GgazeWindow *p_win) {
-   for (guint u = 0; u < 3000 && viewer_texture(p_win) == NULL; u++) {
+   for (guint u = 0; u < 3000 && ggtest_viewer_texture(p_win) == NULL; u++) {
       g_main_context_iteration(g_main_context_default(), FALSE);
       g_usleep(1000);
    }
-   g_assert_nonnull(viewer_texture(p_win));
-   drain_main(200);
+   g_assert_nonnull(ggtest_viewer_texture(p_win));
+   ggtest_drain_main(200);
 }
 
 /* --- fake-target serialization (mirrors test_clipboard.c) --------------- */
@@ -207,7 +152,7 @@ test_copy_image_png(void) {
    GgazeWindow *p_win = new_window();
    ggaze_window_open(p_win, p_file);
    wait_for_load(p_win);
-   g_assert_nonnull(viewer_texture(p_win));
+   g_assert_nonnull(ggtest_viewer_texture(p_win));
 
    GdkContentProvider *p_prov = ggaze_window_get_copy_provider(p_win);
    g_assert_nonnull(p_prov);
@@ -231,13 +176,13 @@ test_copy_image_png(void) {
    /* Lighter wiring check: firing win.copy must not crash (it sets the
     * system clipboard, which is display-backend-dependent, so we only assert
     * survival here). */
-   fire(p_win, "win.copy");
-   drain_main(200);
+   ggtest_fire(p_win, "win.copy");
+   ggtest_drain_main(200);
 
    g_object_unref(p_file);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(300);
-   cleanup_temp_dir(c_dir);
+   ggtest_drain_main(300);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* Marks: ggaze_window_get_copy_provider returns a provider offering
@@ -258,11 +203,11 @@ test_copy_marks_uri_list(void) {
    wait_for_load(p_win);
 
    /* Mark the current image, then advance and mark a second one. */
-   fire(p_win, "win.mark");
-   fire(p_win, "win.next");
-   drain_main(100);
-   fire(p_win, "win.mark");
-   drain_main(100);
+   ggtest_fire(p_win, "win.mark");
+   ggtest_fire(p_win, "win.next");
+   ggtest_drain_main(100);
+   ggtest_fire(p_win, "win.mark");
+   ggtest_drain_main(100);
 
    GdkContentProvider *p_prov = ggaze_window_get_copy_provider(p_win);
    g_assert_nonnull(p_prov);
@@ -303,8 +248,8 @@ test_copy_marks_uri_list(void) {
    }
 
    g_object_unref(p_prov);
-   fire(p_win, "win.copy"); /* wiring survival check */
-   drain_main(200);
+   ggtest_fire(p_win, "win.copy"); /* wiring survival check */
+   ggtest_drain_main(200);
 
    g_free(c_uri1);
    g_free(c_png_path);
@@ -313,8 +258,8 @@ test_copy_marks_uri_list(void) {
    g_object_unref(p_f2);
    g_object_unref(p_file);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(300);
-   cleanup_temp_dir(c_dir);
+   ggtest_drain_main(300);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* win.copy with nothing open is a safe no-op (the action guards on a NULL
@@ -323,10 +268,10 @@ static void
 test_copy_noop_when_empty(void) {
    GgazeWindow *p_win = new_window();
    g_assert_null(ggaze_window_get_copy_provider(p_win));
-   fire(p_win, "win.copy");
-   drain_main(100);
+   ggtest_fire(p_win, "win.copy");
+   ggtest_drain_main(100);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(200);
+   ggtest_drain_main(200);
 }
 
 int

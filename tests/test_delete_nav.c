@@ -23,6 +23,8 @@
 #include "gridview.h"
 #include "viewer.h"
 #include "window.h"
+#include "temp_dir.h"
+#include "gtk_helpers.h"
 
 #include <adwaita.h>
 #include <gdk/gdk.h>
@@ -40,14 +42,6 @@
 static GgazeWindow *
 new_window(void) {
    return (GGAZE_WINDOW(g_object_new(GGAZE_TYPE_WINDOW, NULL)));
-}
-
-static void
-drain_main(guint u_ms) {
-   for (guint u = 0; u < u_ms; u++) {
-      g_main_context_iteration(g_main_context_default(), FALSE);
-      g_usleep(1000);
-   }
 }
 
 static void
@@ -69,62 +63,13 @@ copy_fixture(const char *c_dir, const char *c_name) {
 }
 
 static void
-cleanup_temp_dir(char *c_dir) {
-   GFile           *p_dir = g_file_new_for_path(c_dir);
-   GFileEnumerator *p_e =
-      g_file_enumerate_children(p_dir, "standard::name,standard::type",
-                                G_FILE_QUERY_INFO_NONE, NULL, NULL);
-   if (p_e != NULL) {
-      GFileInfo *p_info;
-      while ((p_info = g_file_enumerator_next_file(p_e, NULL, NULL)) != NULL) {
-         GFile *p_child = g_file_get_child(p_dir, g_file_info_get_name(p_info));
-         if (g_file_info_get_file_type(p_info) == G_FILE_TYPE_DIRECTORY) {
-            GFileEnumerator *p_e2 = g_file_enumerate_children(
-               p_child, "standard::name", G_FILE_QUERY_INFO_NONE, NULL, NULL);
-            if (p_e2 != NULL) {
-               GFileInfo *p_i2;
-               while ((p_i2 = g_file_enumerator_next_file(p_e2, NULL, NULL)) !=
-                      NULL) {
-                  GFile *p_c2 =
-                     g_file_get_child(p_child, g_file_info_get_name(p_i2));
-                  g_file_delete(p_c2, NULL, NULL);
-                  g_object_unref(p_c2);
-                  g_object_unref(p_i2);
-               }
-               g_object_unref(p_e2);
-            }
-         }
-         g_file_delete(p_child, NULL, NULL);
-         g_object_unref(p_child);
-         g_object_unref(p_info);
-      }
-      g_object_unref(p_e);
-   }
-   g_file_delete(p_dir, NULL, NULL);
-   g_object_unref(p_dir);
-   g_free(c_dir);
-}
-
-static GdkTexture *
-viewer_texture(GgazeWindow *p_win) {
-   GtkStack  *p_stack = ggaze_window_get_stack(p_win);
-   GtkWidget *p_large = gtk_stack_get_child_by_name(p_stack, "large");
-   return (ggaze_viewer_get_texture(GGAZE_VIEWER(p_large)));
-}
-
-static void
 wait_for_load(GgazeWindow *p_win) {
-   for (guint u = 0; u < 3000 && viewer_texture(p_win) == NULL; u++) {
+   for (guint u = 0; u < 3000 && ggtest_viewer_texture(p_win) == NULL; u++) {
       g_main_context_iteration(g_main_context_default(), FALSE);
       g_usleep(1000);
    }
-   g_assert_nonnull(viewer_texture(p_win));
-   drain_main(200);
-}
-
-static void
-fire(GgazeWindow *p_win, const char *c_action) {
-   gtk_widget_activate_action(GTK_WIDGET(p_win), c_action, NULL);
+   g_assert_nonnull(ggtest_viewer_texture(p_win));
+   ggtest_drain_main(200);
 }
 
 static GgazeGrid *
@@ -204,8 +149,8 @@ test_bulk_delete_lands_on_live(void) {
    /* Sorted by name: plain.jpg, rgba.png, rot6.jpg, small.png (idx 0..3).
     * Move the cursor onto rgba.png (idx 1) — the first of the adjacent block
     * to be deleted. */
-   fire(p_win, "win.next");
-   drain_main(100);
+   ggtest_fire(p_win, "win.next");
+   ggtest_drain_main(100);
    char *c_before = title_basename(p_win);
    g_assert_cmpstr(c_before, ==, "rgba.png");
    g_free(c_before);
@@ -240,7 +185,7 @@ test_bulk_delete_lands_on_live(void) {
       }
       g_free(c_now);
    }
-   drain_main(300);
+   ggtest_drain_main(300);
 
    /* The cursor landed on a LIVE file: its basename still exists on disk. */
    char *c_now = title_basename(p_win);
@@ -252,7 +197,7 @@ test_bulk_delete_lands_on_live(void) {
     * was), never the removed rot6.jpg. */
    g_assert_cmpstr(c_now, ==, "plain.jpg");
    g_free(c_now);
-   g_assert_nonnull(viewer_texture(p_win));
+   g_assert_nonnull(ggtest_viewer_texture(p_win));
 
    /* The deleted files are gone from disk; the live ones remain. */
    for (guint i = 0; i < G_N_ELEMENTS(c_del); i++) {
@@ -272,8 +217,8 @@ test_bulk_delete_lands_on_live(void) {
    g_object_unref(p_f0);
    g_free(c_p0);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(300);
-   cleanup_temp_dir(c_dir);
+   ggtest_drain_main(300);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* Bulk-delete every image: no live entry remains, so the cursor parks at -1,
@@ -299,14 +244,14 @@ test_bulk_delete_all_clears_viewer(void) {
    GList *p_captured = build_file_list(c_dir, c_all, G_N_ELEMENTS(c_all));
    g_assert_true(ggaze_window_delete_captured(p_win, p_dir, p_captured));
    g_list_free_full(p_captured, (GDestroyNotify)g_object_unref);
-   drain_main(500);
+   ggtest_drain_main(500);
 
    /* No current cursor: the title keeps the folder name with a 0/3 count
     * (it used to fall back to a bare "ggaze") and the viewer is cleared (no
     * stale pixels for a nonexistent file). */
    g_assert_true(
       g_str_has_suffix(gtk_window_get_title(GTK_WINDOW(p_win)), "0/3"));
-   g_assert_null(viewer_texture(p_win));
+   g_assert_null(ggtest_viewer_texture(p_win));
    /* The grid still lists all three entries (dimmed). */
    g_assert_cmpint(ggaze_grid_get_count(window_grid(p_win)), ==, 3);
 
@@ -314,8 +259,8 @@ test_bulk_delete_all_clears_viewer(void) {
    g_object_unref(p_f0);
    g_free(c_p0);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(300);
-   cleanup_temp_dir(c_dir);
+   ggtest_drain_main(300);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* The page shown once nothing is left, by what was done to the images
@@ -343,7 +288,7 @@ test_empty_page_says_what_can_be_undone(void) {
    /* Trashed: `u` brings it back, and the page says so. */
    gtk_widget_activate_action(GTK_WIDGET(p_win), "win.trash", NULL);
    ggaze_window_flush_file_ops(p_win);
-   drain_main(300);
+   ggtest_drain_main(300);
    AdwStatusPage *p_page = empty_page(p_win);
    g_assert_null(
       g_strstr_len(adw_status_page_get_title(p_page), -1, "trashed"));
@@ -355,13 +300,13 @@ test_empty_page_says_what_can_be_undone(void) {
       g_strstr_len(adw_status_page_get_description(p_page), -1, "refresh"));
    gtk_widget_activate_action(GTK_WIDGET(p_win), "win.undo", NULL);
    ggaze_window_flush_file_ops(p_win);
-   drain_main(300);
+   ggtest_drain_main(300);
    g_assert_true(g_file_query_exists(p_f0, NULL));
 
    /* Deleted for good: nothing to undo, and the page does not offer it. */
    gtk_widget_activate_action(GTK_WIDGET(p_win), "win.delete", NULL);
    ggaze_window_flush_file_ops(p_win);
-   drain_main(300);
+   ggtest_drain_main(300);
    g_assert_false(g_file_query_exists(p_f0, NULL));
    p_page = empty_page(p_win);
    g_assert_null(
@@ -374,8 +319,8 @@ test_empty_page_says_what_can_be_undone(void) {
    g_object_unref(p_f0);
    g_free(c_p0);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(300);
-   cleanup_temp_dir(c_dir);
+   ggtest_drain_main(300);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 int

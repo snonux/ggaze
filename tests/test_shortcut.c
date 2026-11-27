@@ -28,6 +28,7 @@
 #include "shortcuts.h"
 #include "ggaze-config.h"
 #include "gtk_helpers.h"
+#include "temp_dir.h"
 
 #include <gdk/gdk.h>
 #include <gio/gio.h>
@@ -51,21 +52,6 @@ new_window(void) {
    return (GGAZE_WINDOW(g_object_new(GGAZE_TYPE_WINDOW, NULL)));
 }
 
-static GdkTexture *
-viewer_texture(GgazeWindow *p_win) {
-   GtkStack  *p_stack = ggaze_window_get_stack(p_win);
-   GtkWidget *p_large = gtk_stack_get_child_by_name(p_stack, "large");
-   return (ggaze_viewer_get_texture(GGAZE_VIEWER(p_large)));
-}
-
-static void
-drain_main(guint u_ms) {
-   for (guint u = 0; u < u_ms; u++) {
-      g_main_context_iteration(g_main_context_default(), FALSE);
-      g_usleep(1000);
-   }
-}
-
 static void
 copy_fixture(const char *c_dir, const char *c_name) {
    const gchar *c_fx = g_getenv("GGAZE_FIXTURES_DIR");
@@ -82,27 +68,6 @@ copy_fixture(const char *c_dir, const char *c_name) {
    g_object_unref(p_dst);
    g_free(c_src);
    g_free(c_dst);
-}
-
-static void
-cleanup_temp_dir(char *c_dir) {
-   GFile           *p_dir = g_file_new_for_path(c_dir);
-   GFileEnumerator *p_e =
-      g_file_enumerate_children(p_dir, "standard::name,standard::type",
-                                G_FILE_QUERY_INFO_NONE, NULL, NULL);
-   if (p_e != NULL) {
-      GFileInfo *p_info;
-      while ((p_info = g_file_enumerator_next_file(p_e, NULL, NULL)) != NULL) {
-         GFile *p_child = g_file_get_child(p_dir, g_file_info_get_name(p_info));
-         g_file_delete(p_child, NULL, NULL);
-         g_object_unref(p_child);
-         g_object_unref(p_info);
-      }
-      g_object_unref(p_e);
-   }
-   g_file_delete(p_dir, NULL, NULL);
-   g_object_unref(p_dir);
-   g_free(c_dir);
 }
 
 /* Find the GtkShortcutController attached to p_widget that owns the ggaze
@@ -226,7 +191,7 @@ test_shortcut_controller_scope(void) {
    g_object_unref(p_sc);
 
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(200);
+   ggtest_drain_main(200);
 }
 
 /* The keyboard shortcut path: the `t` key must be bound to win.toggle-view
@@ -259,7 +224,7 @@ test_shortcut_keypath_toggle_and_back(void) {
     * that stack-reset-on-late-load is tracked as a separate window.c
     * concern, out of scope for the shortcut fix.) */
    for (guint u = 0; u < 3000; u++) {
-      GdkTexture *p_t = viewer_texture(p_win);
+      GdkTexture *p_t = ggtest_viewer_texture(p_win);
       if (p_t != NULL && gdk_texture_get_width(p_t) == 6 &&
           gdk_texture_get_height(p_t) == 3) {
          break;
@@ -267,8 +232,8 @@ test_shortcut_keypath_toggle_and_back(void) {
       g_main_context_iteration(g_main_context_default(), FALSE);
       g_usleep(1000);
    }
-   g_assert_cmpint(gdk_texture_get_width(viewer_texture(p_win)), ==, 6);
-   g_assert_cmpint(gdk_texture_get_height(viewer_texture(p_win)), ==, 3);
+   g_assert_cmpint(gdk_texture_get_width(ggtest_viewer_texture(p_win)), ==, 6);
+   g_assert_cmpint(gdk_texture_get_height(ggtest_viewer_texture(p_win)), ==, 3);
 
    GtkStack *p_stack = ggaze_window_get_stack(p_win);
    g_assert_cmpstr(gtk_stack_get_visible_child_name(p_stack), ==, "large");
@@ -292,7 +257,7 @@ test_shortcut_keypath_toggle_and_back(void) {
       fire_shortcut(GTK_WIDGET(p_win), p_by_act);
       g_object_unref(p_by_act);
    }
-   drain_main(200);
+   ggtest_drain_main(200);
    g_assert_cmpstr(gtk_stack_get_visible_child_name(p_stack), ==, "grid");
 
    /* `t` again → back to "large". */
@@ -303,7 +268,7 @@ test_shortcut_keypath_toggle_and_back(void) {
       fire_shortcut(GTK_WIDGET(p_win), p_s);
       g_object_unref(p_s);
    }
-   drain_main(200);
+   ggtest_drain_main(200);
    g_assert_cmpstr(gtk_stack_get_visible_child_name(p_stack), ==, "large");
 
    /* `Escape` → win.back: large → grid. Verify binding both ways, dispatch. */
@@ -319,14 +284,14 @@ test_shortcut_keypath_toggle_and_back(void) {
       fire_shortcut(GTK_WIDGET(p_win), p_by_act);
       g_object_unref(p_by_act);
    }
-   drain_main(200);
+   ggtest_drain_main(200);
    g_assert_cmpstr(gtk_stack_get_visible_child_name(p_stack), ==, "grid");
 
    g_object_unref(p_sc);
    g_object_unref(p_plain);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(500);
-   cleanup_temp_dir(c_dir);
+   ggtest_drain_main(500);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* 6i2: the preset digits are the open edit panel's keys -- rows scoped to
@@ -350,38 +315,46 @@ assert_edit_keys_rebound(GtkShortcutController *p_sc) {
    g_assert_null(find_shortcut_by_key(p_sc, GDK_KEY_1, 0));
 }
 
-/* Preserve existing action behavior: assert the FULL set of win.* actions
- * from src/shortcuts.c SHORTCUTS[] is registered on the controller. Guards
- * against a future table/registration regression where a binding is dropped
- * or rewired. We assert by action name (not by keyval) because GTK4
- * normalizes uppercase keyvals in GtkKeyvalTrigger — e.g. GDK_KEY_G with no
- * modifier is stored as GDK_KEY_g/0, which collides with the plain 'g'
- * win.first binding. That G/last-vs-g/first conflict is a pre-existing
- * keybinding bug in shortcuts.c, out of scope for this (t/Esc scope) task and
- * preserved as-is here. */
+/* Every global binding of the key table (shortcuts_foreach_global: the
+ * rows shortcuts_install binds) names an action the window HAS, and is
+ * registered on the controller. A key bound to an action nobody registered
+ * is a dead key with no error anywhere. This used to be a hand-copied
+ * list of 33 action names -- it had not grown with the table, so a new
+ * row's action was never looked up -- plus a literal row count to edit
+ * with every new key (2p4). Asserted by action name, not by keyval: GTK4
+ * normalizes an uppercase keyval in a GtkKeyvalTrigger. */
+typedef struct {
+   GgazeWindow           *p_win;
+   GtkShortcutController *p_sc;
+   guint                  u_rows;
+} TableCheck;
+
+static void
+check_binding_cb(const char *c_action, guint u_keyval, GdkModifierType e_mods,
+                 gpointer p_data) {
+   (void)u_keyval;
+   (void)e_mods;
+   TableCheck *p_t = (TableCheck *)p_data;
+   if (!g_str_has_prefix(c_action, "win.") ||
+       !g_action_group_has_action(G_ACTION_GROUP(p_t->p_win),
+                                  c_action + strlen("win."))) {
+      g_error("the key table binds '%s', which the window has no action for",
+              c_action);
+   }
+   GtkShortcut *p_s = find_shortcut_by_action(p_t->p_sc, c_action);
+   g_assert_nonnull(p_s);
+   g_object_unref(p_s);
+   p_t->u_rows++;
+}
+
 static void
 test_shortcut_full_table_registered(void) {
-   static const char *ACTIONS[] = {
-      "win.prev",         "win.next",          "win.cursor-down",
-      "win.cursor-up",    "win.first",         "win.last",
-      "win.open",         "win.open-external", "win.run-script",
-      "win.move",         "win.quit",          "win.trash",
-      "win.delete",       "win.undo",          "win.toggle-view",
-      "win.mark",         "win.mark-all",      "win.mark-range",
-      "win.copy",         "win.shortcuts",     "win.zoom-in",
-      "win.zoom-out",     "win.fullscreen",    "win.slideshow",
-      "win.info",         "win.back",          "win.enhance",
-      "win.enhance-save", "win.edit-revert",   "win.crop",
-      "win.straighten",   "win.rotate-cw",     "win.rotate-ccw",
-   };
    GgazeWindow           *p_win = new_window();
    GtkShortcutController *p_sc  = find_shortcut_controller(GTK_WIDGET(p_win));
    g_assert_nonnull(p_sc);
-   for (gsize i = 0; i < G_N_ELEMENTS(ACTIONS); i++) {
-      GtkShortcut *p_s = find_shortcut_by_action(p_sc, ACTIONS[i]);
-      g_assert_nonnull(p_s);
-      g_object_unref(p_s);
-   }
+   TableCheck t_check = {p_win, p_sc, 0};
+   shortcuts_foreach_global(check_binding_cb, &t_check);
+   g_assert_cmpuint(t_check.u_rows, >, 60); /* the walk is not empty */
    assert_edit_keys_rebound(p_sc);
    static const struct {
       guint       u_keyval;
@@ -398,21 +371,14 @@ test_shortcut_full_table_registered(void) {
       g_assert_cmpstr(shortcut_action_name(p_s), ==, CURSOR_KEYS[i].c_action);
       g_object_unref(p_s);
    }
-   /* Every SHORTCUTS[] row with an action registers one shortcut; most
-    * actions appear at least twice (a vi-style key and a traditional one:
-    * h/Left/PageUp, g/Home, d/Delete, s/Ctrl+S, ...). The help-only rows
-    * (hold-Space) and the mode-scoped rows (the panel's digits, the modal
-    * crop/straighten tool keys) do not. Keep this in step with the table:
-    * 70 before wb2 + c / R / ] / [ = 74; 6i2 moved the eight digits to the
-    * panel (-8) and added x (+1) = 67; Backspace (parent folder) = 68;
-    * Shift+Up / Shift+Down (extend the marks) = 70; Ctrl+r (refresh) =
-    * 71; Shift+J / Shift+K = 73; keypad Enter (open, xo4) = 74; the
-    * aliases of to4 (y, Ctrl+b, Ctrl+f, Alt+Up, Ctrl+=, keypad + / - / 0,
-    * Ctrl+w) = 83. */
-   g_assert_cmpint(g_list_model_get_n_items(G_LIST_MODEL(p_sc)), ==, 83);
+   /* One shortcut per global row, no more and no fewer: nothing is
+    * bound that the table does not hold (the help-only rows and the
+    * mode-scoped ones -- the panel's digits, the tool keys -- are not). */
+   g_assert_cmpuint(g_list_model_get_n_items(G_LIST_MODEL(p_sc)), ==,
+                    t_check.u_rows);
    g_object_unref(p_sc);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(200);
+   ggtest_drain_main(200);
 }
 
 /* Count the GtkShortcutsShortcut widgets that are direct children of a
@@ -498,7 +464,7 @@ test_help_window_from_table(void) {
    g_assert_false(help_has_group(GTK_WIDGET(p_w), "Crop tool (c)"));
 #endif
    gtk_window_destroy(GTK_WINDOW(p_w));
-   drain_main(200);
+   ggtest_drain_main(200);
 }
 
 /* Route through the edit capture path first, then the installed global
@@ -515,7 +481,7 @@ press_key(GgazeWindow *p_win, guint u_key, GdkModifierType e_mods) {
    fire_shortcut(GTK_WIDGET(p_win), p_s);
    g_object_unref(p_s);
    g_object_unref(p_sc);
-   drain_main(50);
+   ggtest_drain_main(50);
 }
 
 static GgazeGrid *
@@ -554,7 +520,7 @@ open_shortcut_folder(char **pc_dir) {
    gtk_window_set_default_size(GTK_WINDOW(p_win), 600, 500);
    gtk_window_present(GTK_WINDOW(p_win));
    GGTEST_WAIT_FOR_TEXTURE(p_win, 6, 3);
-   drain_main(200);
+   ggtest_drain_main(200);
    g_object_unref(p_src);
    g_object_unref(p_dir);
    return (p_win);
@@ -600,8 +566,8 @@ test_shift_jk_and_backspace_marks(void) {
    g_object_unref(p_down);
    g_object_unref(p_first);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(300);
-   cleanup_temp_dir(c_dir);
+   ggtest_drain_main(300);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 static void
@@ -642,8 +608,8 @@ test_shift_jk_pan_and_slideshow(void) {
    g_object_unref(p_tex);
    g_bytes_unref(p_bytes);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(300);
-   cleanup_temp_dir(c_dir);
+   ggtest_drain_main(300);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* Fullscreen is acknowledged asynchronously by the window manager. Bare
@@ -657,7 +623,7 @@ test_backspace_fullscreen(void) {
    press_key(p_win, GDK_KEY_f, 0);
    for (guint u = 0; u < 2000 && !gtk_window_is_fullscreen(GTK_WINDOW(p_win));
         u++) {
-      drain_main(1);
+      ggtest_drain_main(1);
    }
    if (!gtk_window_is_fullscreen(GTK_WINDOW(p_win))) {
       g_test_skip("Window manager did not acknowledge fullscreen");
@@ -665,7 +631,7 @@ test_backspace_fullscreen(void) {
       press_key(p_win, GDK_KEY_BackSpace, 0);
       for (guint u = 0; u < 2000 && gtk_window_is_fullscreen(GTK_WINDOW(p_win));
            u++) {
-         drain_main(1);
+         ggtest_drain_main(1);
       }
       g_assert_false(gtk_window_is_fullscreen(GTK_WINDOW(p_win)));
       g_assert_cmpstr(
@@ -677,8 +643,8 @@ test_backspace_fullscreen(void) {
          "grid");
    }
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(300);
-   cleanup_temp_dir(c_dir);
+   ggtest_drain_main(300);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* Offer the key to the key controllers of p_widget that work in e_phase;
@@ -741,7 +707,7 @@ deliver_key(GgazeWindow *p_win, guint u_key, GdkModifierType e_mods) {
       }
       g_object_unref(p_sc);
    }
-   drain_main(50);
+   ggtest_drain_main(50);
    return (b_handled);
 }
 
@@ -811,8 +777,8 @@ test_grid_keys_delivered(void) {
    GGTEST_WAIT_FOR_VIEW(p_win, 6, 3);
    g_assert_cmpstr(gtk_stack_get_visible_child_name(p_st), ==, "large");
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(300);
-   cleanup_temp_dir(c_dir);
+   ggtest_drain_main(300);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* The first header-bar button that fires c_action, or NULL. */
@@ -853,17 +819,17 @@ test_router_leaves_header_buttons_their_keys(void) {
       gtk_window_get_titlebar(GTK_WINDOW(p_win)), "win.fullscreen");
    g_assert_nonnull(p_btn);
    g_assert_true(gtk_widget_grab_focus(p_btn));
-   drain_main(50);
+   ggtest_drain_main(50);
    g_assert_true(gtk_root_get_focus(GTK_ROOT(p_win)) == p_btn);
    g_assert_false(
       offer_key(GTK_WIDGET(p_win), GTK_PHASE_CAPTURE, GDK_KEY_Return, 0));
    g_assert_false(
       offer_key(GTK_WIDGET(p_win), GTK_PHASE_CAPTURE, GDK_KEY_Down, 0));
-   drain_main(50);
+   ggtest_drain_main(50);
    g_assert_cmpstr(gtk_stack_get_visible_child_name(p_st), ==, "grid");
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(300);
-   cleanup_temp_dir(c_dir);
+   ggtest_drain_main(300);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* bo4: the two-step Esc quit ("Press Esc again or q to quit") counts two
@@ -884,14 +850,14 @@ test_esc_quit_needs_two_presses_in_the_grid(void) {
    press_key(p_win, GDK_KEY_Escape, 0); /* large -> grid */
    g_assert_cmpstr(gtk_stack_get_visible_child_name(p_st), ==, "grid");
    press_key(p_win, GDK_KEY_Escape, 0); /* first press of a NEW pair */
-   drain_main(100);
+   ggtest_drain_main(100);
    g_assert_true(ggtest_is_open_toplevel(GTK_WINDOW(p_win)));
    press_key(p_win, GDK_KEY_Escape, 0); /* the second one does quit */
-   drain_main(100);
+   ggtest_drain_main(100);
    g_assert_false(ggtest_is_open_toplevel(GTK_WINDOW(p_win)));
    g_object_unref(p_win);
-   drain_main(300);
-   cleanup_temp_dir(c_dir);
+   ggtest_drain_main(300);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* How many buttons under p_root would take the keyboard focus when
@@ -933,7 +899,7 @@ test_header_buttons_do_not_take_focus(void) {
    g_assert_nonnull(p_bar);
    g_assert_cmpuint(count_focus_grabbing_buttons(p_bar), ==, 0);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(100);
+   ggtest_drain_main(100);
 }
 
 #if GGAZE_HAVE_GEGL
@@ -961,7 +927,7 @@ test_backspace_edit_steps(void) {
    press_key(p_win, GDK_KEY_c, 0);
    g_assert_cmpint(ggaze_window_get_tool(p_win), ==, GGAZE_TOOL_CROP);
    for (guint u = 0; u < 5000 && !ggaze_window_enhance_is_settled(p_win); u++) {
-      drain_main(1);
+      ggtest_drain_main(1);
    }
    g_assert_true(ggaze_window_enhance_is_settled(p_win));
    CropRect t_before, t_after;
@@ -998,11 +964,11 @@ test_backspace_edit_steps(void) {
    GtkWindow *p_dialog = ggtest_wait_for_dialog(GTK_WINDOW(p_win), "Cancel");
    g_assert_nonnull(p_dialog);
    g_assert_true(ggtest_click_dialog_button(GTK_WINDOW(p_win), "Cancel"));
-   drain_main(100);
+   ggtest_drain_main(100);
    g_assert_true(ggaze_window_enhance_is_dirty(p_win));
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(300);
-   cleanup_temp_dir(c_dir);
+   ggtest_drain_main(300);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 #endif
 

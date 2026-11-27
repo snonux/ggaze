@@ -24,6 +24,7 @@
  *:*/
 
 #include "clipboard.h"
+#include "gtk_helpers.h"
 
 #include <gdk/gdk.h>
 #include <gio/gio.h>
@@ -31,14 +32,6 @@
 #include <gtk/gtk.h>
 
 /* --- helpers ------------------------------------------------------------ */
-
-static void
-drain_main(guint u_ms) {
-   for (guint u = 0; u < u_ms; u++) {
-      g_main_context_iteration(g_main_context_default(), FALSE);
-      g_usleep(1000);
-   }
-}
 
 /* Async-write completion context. */
 typedef struct {
@@ -140,7 +133,7 @@ test_clipboard_formats(void) {
 
    g_object_unref(p_prov);
    free_file_list(p_files);
-   drain_main(50);
+   ggtest_drain_main(50);
 }
 
 /* Single local file: uri-list has one CRLF-terminated line; plain has the
@@ -180,7 +173,7 @@ test_clipboard_single_file(void) {
 
    g_object_unref(p_prov);
    free_file_list(p_files);
-   drain_main(50);
+   ggtest_drain_main(50);
 }
 
 /* Multiple local files: each line terminated correctly, order preserved. */
@@ -216,7 +209,7 @@ test_clipboard_multiple_files(void) {
 
    g_object_unref(p_prov);
    free_file_list(p_files);
-   drain_main(50);
+   ggtest_drain_main(50);
 }
 
 /* Empty list: must not crash. clipboard_build_uri_provider returns NULL
@@ -235,7 +228,7 @@ test_clipboard_empty_list(void) {
       clipboard_copy_uris(p_clip, NULL);
    }
 
-   drain_main(50);
+   ggtest_drain_main(50);
 }
 
 /* Negative: requesting a MIME type the provider does NOT offer must fail the
@@ -257,7 +250,7 @@ test_clipboard_rejects_unknown_mime(void) {
 
    g_object_unref(p_prov);
    free_file_list(p_files);
-   drain_main(50);
+   ggtest_drain_main(50);
 }
 
 int

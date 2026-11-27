@@ -36,6 +36,7 @@
 
 #include "histogram-view.h"
 #include "histogram.h"
+#include "gtk_helpers.h"
 
 /* Bin index of an 8-bit value, the same mapping histogram.c uses. */
 #define BIN(v) ((v) * HISTOGRAM_BINS / 256)
@@ -81,16 +82,6 @@ assert_solid_bins(const Histogram *p_hist, guint8 u_r, guint8 u_g, guint8 u_b) {
    g_assert_cmpuint(p_hist->u_bins[HISTOGRAM_CHANNEL_B][BIN(u_b)], ==, 4);
 }
 
-/* Iterate the main context for roughly u_ms milliseconds (a settle, not a
- * wait: the assertions that follow are the check). */
-static void
-drain_main(guint u_ms) {
-   for (guint u = 0; u < u_ms; u++) {
-      g_main_context_iteration(g_main_context_default(), FALSE);
-      g_usleep(1000);
-   }
-}
-
 /* The overlay under test plus the toplevel that hosts it. The window is
  * never presented (nothing reaches a desktop), except by the draw subtest
  * which needs a real allocation. Torn down with gtk_window_destroy() --
@@ -119,7 +110,7 @@ static void
 fx_close(OverlayFx *p_fx) {
    info_overlay_dispose(p_fx->p_io);
    gtk_window_destroy(GTK_WINDOW(p_fx->p_win));
-   drain_main(100);
+   ggtest_drain_main(100);
    info_overlay_delete(p_fx->p_io);
    g_object_unref(p_fx->p_file);
 }
@@ -187,7 +178,7 @@ test_show_then_follow_texture(void) {
     * after the drain alone would not -- a freed-and-reallocated Histogram
     * could land on the same address. */
    g_assert_nonnull(plot_of(&fx));
-   drain_main(100);
+   ggtest_drain_main(100);
    g_assert_true(plot_of(&fx) == p_same);
 
    g_object_unref(p_red);
@@ -210,7 +201,7 @@ test_status_drops_landing_plot(void) {
 
    info_overlay_texture_changed(fx.p_io, p_blu);      /* binning starts ... */
    info_overlay_show_status(fx.p_io, "Copied image"); /* ... card taken */
-   drain_main(300); /* the blue binning lands in here and is dropped */
+   ggtest_drain_main(300); /* the blue binning lands in here and is dropped */
    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(label_of(&fx))), ==,
                    "Copied image");
    g_assert_true(gtk_widget_get_visible(label_of(&fx)));
@@ -218,7 +209,7 @@ test_status_drops_landing_plot(void) {
 
    /* A texture change under the status line is ignored too. */
    info_overlay_texture_changed(fx.p_io, p_red);
-   drain_main(100);
+   ggtest_drain_main(100);
    assert_no_plot(&fx);
 
    g_object_unref(p_red);
@@ -242,13 +233,13 @@ test_null_texture_clears_and_cancels(void) {
    info_overlay_texture_changed(fx.p_io, NULL);
    assert_no_plot(&fx);
    g_assert_true(gtk_widget_get_visible(label_of(&fx)));
-   drain_main(200);
+   ggtest_drain_main(200);
    assert_no_plot(&fx);
 
    /* The same with a binning in flight: green starts, NULL cancels it. */
    info_overlay_texture_changed(fx.p_io, p_grn);
    info_overlay_texture_changed(fx.p_io, NULL);
-   drain_main(300);
+   ggtest_drain_main(300);
    assert_no_plot(&fx);
    g_assert_true(gtk_widget_get_visible(label_of(&fx)));
 
@@ -294,7 +285,7 @@ test_timer_hides_card_and_plot(void) {
    assert_no_plot(&fx);
 
    info_overlay_texture_changed(fx.p_io, p_red); /* hidden: ignored */
-   drain_main(100);
+   ggtest_drain_main(100);
    assert_no_plot(&fx);
    g_assert_false(gtk_widget_get_visible(label_of(&fx)));
 
@@ -313,7 +304,7 @@ test_standing_message_stays(void) {
 
    info_overlay_show_standing(fx.p_io, "Cannot show x.jpg: damaged");
    g_assert_true(gtk_widget_get_visible(label_of(&fx)));
-   drain_main(3200); /* past a status line's 2 s */
+   ggtest_drain_main(3200); /* past a status line's 2 s */
    g_assert_true(gtk_widget_get_visible(label_of(&fx)));
    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(label_of(&fx))), ==,
                    "Cannot show x.jpg: damaged");
@@ -346,14 +337,14 @@ test_disposed_overlay_is_inert(void) {
 
    info_overlay_show_for_file(fx.p_io, fx.p_file, p_red); /* in flight */
    info_overlay_dispose(fx.p_io);
-   drain_main(200); /* the gather lands on a disposed overlay: dropped */
+   ggtest_drain_main(200); /* the gather lands on a disposed overlay: dropped */
 
    info_overlay_show_for_file(fx.p_io, fx.p_file, p_red);
    info_overlay_texture_changed(fx.p_io, p_red);
    info_overlay_show_status(fx.p_io, "nothing");
    info_overlay_toggle_for_file(fx.p_io, fx.p_file, p_red);
    info_overlay_dismiss(fx.p_io);
-   drain_main(200);
+   ggtest_drain_main(200);
    g_assert_null(info_overlay_get_label(fx.p_io));
    g_assert_null(info_overlay_get_histogram(fx.p_io));
 
@@ -430,14 +421,14 @@ test_histogram_view_draws(void) {
    g_assert_cmpuint(gsk_container_node_get_n_children(p_node), ==,
                     1 + count_bars(p_hist));
    gsk_render_node_unref(p_node);
-   drain_main(100); /* let GTK's own frame draw it once, too */
+   ggtest_drain_main(100); /* let GTK's own frame draw it once, too */
 
    ggaze_histogram_view_set_histogram(p_hv, NULL);
    g_assert_null(snapshot_view(p_view));
 
    g_object_unref(p_tex);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(200);
+   ggtest_drain_main(200);
 }
 
 int

@@ -26,6 +26,7 @@
 #include "ggaze-config.h"
 #include "loader/animation.h"
 #include "navigator.h"
+#include "temp_dir.h"
 
 /* --- fake host ----------------------------------------------------------- */
 
@@ -143,22 +144,6 @@ write_bytes(const char *c_dir, const char *c_name, const char *c_body) {
    g_free(c_path);
 }
 
-static void
-cleanup_temp_dir(char *c_dir) {
-   GDir *p_d = g_dir_open(c_dir, 0, NULL);
-   if (p_d != NULL) {
-      const char *c_n;
-      while ((c_n = g_dir_read_name(p_d)) != NULL) {
-         char *c_p = g_build_filename(c_dir, c_n, NULL);
-         g_unlink(c_p);
-         g_free(c_p);
-      }
-      g_dir_close(p_d);
-   }
-   g_rmdir(c_dir);
-   g_free(c_dir);
-}
-
 /* a.jpg, b.png, c.jpg: three decodable files in name order. */
 static char *
 make_folder(void) {
@@ -242,7 +227,7 @@ test_miss_then_hit(void) {
    fake_host_clear(&st_h);
    navigator_delete(p_nav);
    g_object_unref(p_dir);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* A PNG has no progressive pass: its load shows no partial, whatever the
@@ -270,7 +255,7 @@ test_png_shows_no_partial(void) {
    fake_host_clear(&st_h);
    navigator_delete(p_nav);
    g_object_unref(p_dir);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* fe2: the decode thread's partial reaches the host only when the main
@@ -309,7 +294,7 @@ test_partial_waits_for_main_loop(void) {
    fake_host_clear(&st_h);
    navigator_delete(p_nav);
    g_object_unref(p_dir);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 #if GGAZE_HAVE_JPEG /* partials exist only with the direct JPEG backend */
@@ -392,7 +377,7 @@ test_stale_partial_after_cache_hit(void) {
    fake_host_clear(&st_h);
    navigator_delete(p_nav);
    g_object_unref(p_dir);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* fe2 review: a reload of the SAME file supersedes the load
@@ -431,7 +416,7 @@ test_stale_partial_after_same_file_reload(void) {
    fake_host_clear(&st_h);
    navigator_delete(p_nav);
    g_object_unref(p_dir);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 #endif /* GGAZE_HAVE_JPEG */
@@ -451,7 +436,10 @@ test_last_write_wins(void) {
    viewload_load_current(p_vl); /* b.png starts; a.jpg cancelled */
    pump(500);
    /* Whatever is shown is b.png (the current), never a.jpg -- which may
-    * still land in the cache, but only through b's neighbour prefetch. */
+    * still land in the cache, but only through b's neighbour prefetch.
+    * And it was shown ONCE: looking only at what is left on screen let a
+    * stale a.jpg that was shown first, and then replaced, pass (2p4). */
+   g_assert_cmpuint(st_h.u_shows, ==, 1);
    g_assert_nonnull(st_h.p_shown);
    GFile *p_a = navigator_get_file(p_nav, 0);
    GFile *p_b = navigator_get_file(p_nav, 1);
@@ -463,7 +451,7 @@ test_last_write_wins(void) {
    fake_host_clear(&st_h);
    navigator_delete(p_nav);
    g_object_unref(p_dir);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* A current file that fails to decode clears the canvas and reports it. */
@@ -509,7 +497,7 @@ test_host_is_told_while_a_load_is_in_flight(void) {
    fake_host_clear(&st_h);
    navigator_delete(p_nav);
    g_object_unref(p_dir);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 static void
@@ -541,7 +529,7 @@ test_failure_clears_and_reports(void) {
    fake_host_clear(&st_h);
    navigator_delete(p_nav);
    g_object_unref(p_dir);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* A file rewritten in place (different size) is not served from the cache. */
@@ -572,7 +560,7 @@ test_rewritten_file_is_reloaded(void) {
    fake_host_clear(&st_h);
    navigator_delete(p_nav);
    g_object_unref(p_dir);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* Dispose while a load is in flight: the host is never called again. */
@@ -593,7 +581,7 @@ test_dispose_mid_load(void) {
    fake_host_clear(&st_h);
    navigator_delete(p_nav);
    g_object_unref(p_dir);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* An animated GIF goes through the pipeline as one texture -- its first
@@ -649,7 +637,7 @@ test_animation_rides_with_the_texture(void) {
    fake_host_clear(&st_h);
    navigator_delete(p_nav);
    g_object_unref(p_dir);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 int

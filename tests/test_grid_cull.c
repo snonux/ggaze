@@ -13,6 +13,8 @@
 #include "gridview.h"
 #include "viewer.h"
 #include "window.h"
+#include "temp_dir.h"
+#include "gtk_helpers.h"
 
 #include <gdk/gdk.h>
 #include <gio/gio.h>
@@ -35,51 +37,6 @@ copy_fixture(const char *c_dir, const char *c_name) {
    g_object_unref(p_dst);
    g_free(c_src);
    g_free(c_dst);
-}
-
-static void
-cleanup_temp_dir(char *c_dir) {
-   GFile           *p_dir = g_file_new_for_path(c_dir);
-   GFileEnumerator *p_e =
-      g_file_enumerate_children(p_dir, "standard::name,standard::type",
-                                G_FILE_QUERY_INFO_NONE, NULL, NULL);
-   if (p_e != NULL) {
-      GFileInfo *p_info;
-      while ((p_info = g_file_enumerator_next_file(p_e, NULL, NULL)) != NULL) {
-         GFile *p_child = g_file_get_child(p_dir, g_file_info_get_name(p_info));
-         if (g_file_info_get_file_type(p_info) == G_FILE_TYPE_DIRECTORY) {
-            GFileEnumerator *p_e2 = g_file_enumerate_children(
-               p_child, "standard::name", G_FILE_QUERY_INFO_NONE, NULL, NULL);
-            if (p_e2 != NULL) {
-               GFileInfo *p_i2;
-               while ((p_i2 = g_file_enumerator_next_file(p_e2, NULL, NULL)) !=
-                      NULL) {
-                  GFile *p_c2 =
-                     g_file_get_child(p_child, g_file_info_get_name(p_i2));
-                  g_file_delete(p_c2, NULL, NULL);
-                  g_object_unref(p_c2);
-                  g_object_unref(p_i2);
-               }
-               g_object_unref(p_e2);
-            }
-         }
-         g_file_delete(p_child, NULL, NULL);
-         g_object_unref(p_child);
-         g_object_unref(p_info);
-      }
-      g_object_unref(p_e);
-   }
-   g_file_delete(p_dir, NULL, NULL);
-   g_object_unref(p_dir);
-   g_free(c_dir);
-}
-
-static void
-drain_main(guint u_ms) {
-   for (guint u = 0; u < u_ms; u++) {
-      g_main_context_iteration(g_main_context_default(), FALSE);
-      g_usleep(1000);
-   }
 }
 
 /* Windows built here are torn down with gtk_window_destroy(), never a plain
@@ -146,14 +103,6 @@ new_window(void) {
    return (GGAZE_WINDOW(g_object_new(GGAZE_TYPE_WINDOW, NULL)));
 }
 
-static GdkTexture *
-viewer_texture(GgazeWindow *p_win) {
-   GtkWidget *p_child = GTK_WIDGET(ggaze_window_get_stack(p_win));
-   GtkWidget *p_large =
-      gtk_stack_get_child_by_name(GTK_STACK(p_child), "large");
-   return (ggaze_viewer_get_texture(GGAZE_VIEWER(p_large)));
-}
-
 static void
 test_grid_cull_temp(void) {
    GError *p_err = NULL;
@@ -170,11 +119,11 @@ test_grid_cull_temp(void) {
    ggaze_window_open(p_win, p_plain);
 
    /* Wait for the first image to load. */
-   for (guint u = 0; u < 3000 && viewer_texture(p_win) == NULL; u++) {
+   for (guint u = 0; u < 3000 && ggtest_viewer_texture(p_win) == NULL; u++) {
       g_main_context_iteration(g_main_context_default(), FALSE);
       g_usleep(1000);
    }
-   g_assert_nonnull(viewer_texture(p_win));
+   g_assert_nonnull(ggtest_viewer_texture(p_win));
 
    /* The grid exists in the stack with 3 cells (count without toggling to
     * avoid realizing cells and firing async thumbnail requests that can't
@@ -190,7 +139,7 @@ test_grid_cull_temp(void) {
    GFile *p_trash = g_file_get_child(p_dirf, ".Trash");
    g_assert_false(g_file_query_exists(p_trash, NULL));
    gtk_widget_activate_action(GTK_WIDGET(p_win), "win.trash", NULL);
-   drain_main(500);
+   ggtest_drain_main(500);
    g_assert_true(g_file_query_exists(p_trash, NULL)); /* .Trash created */
 
    /* The trashed cell stays in the grid (dimmed, not removed): count is
@@ -215,7 +164,7 @@ test_grid_cull_temp(void) {
 
    /* Undo (u). */
    gtk_widget_activate_action(GTK_WIDGET(p_win), "win.undo", NULL);
-   drain_main(500);
+   ggtest_drain_main(500);
    g_assert_true(g_file_query_exists(p_plain, NULL)); /* file restored */
    /* The restored cell is un-dimmed in place. */
    p_box = grid_cell_box(p_grid, p_plain);
@@ -231,8 +180,8 @@ test_grid_cull_temp(void) {
    g_object_unref(p_trash);
    g_object_unref(p_dirf);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(500);
-   cleanup_temp_dir(c_dir);
+   ggtest_drain_main(500);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 static void
@@ -267,11 +216,11 @@ test_grid_sample(void) {
    g_free(c_path);
 
    /* Wait for the first image. */
-   for (guint u = 0; u < 3000 && viewer_texture(p_win) == NULL; u++) {
+   for (guint u = 0; u < 3000 && ggtest_viewer_texture(p_win) == NULL; u++) {
       g_main_context_iteration(g_main_context_default(), FALSE);
       g_usleep(1000);
    }
-   g_assert_nonnull(viewer_texture(p_win));
+   g_assert_nonnull(ggtest_viewer_texture(p_win));
 
    /* The grid exists in the stack (created on open) with hundreds of cells,
     * but we don't toggle to it (that would realize cells and fire thumbnail
@@ -283,7 +232,7 @@ test_grid_sample(void) {
    g_assert_cmpint(ggaze_grid_get_count(p_grid), >, 100);
 
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(500);
+   ggtest_drain_main(500);
 }
 
 int

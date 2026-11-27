@@ -286,9 +286,9 @@ endif
 test_navigator = executable(
    'test_navigator',
    ['test_navigator.c', ggaze_conf_h],
-   include_directories : [inc, src_inc],
+   include_directories : [inc, src_inc, test_helpers_inc],
    dependencies : [glib_dep, gio_dep],
-   link_with : ggaze_lib,
+   link_with : [ggaze_lib, test_helpers_lib],
    install : false,
 )
 test('navigator', test_navigator, suite : 'unit', env : fixtures_env)
@@ -584,9 +584,9 @@ test('texturecache', test_texturecache, suite : 'unit', env : fixtures_env)
 test_viewload = executable(
    'test_viewload',
    ['test_viewload.c', ggaze_conf_h],
-   include_directories : [inc, src_inc],
+   include_directories : [inc, src_inc, test_helpers_inc],
    dependencies : [gdkpixbuf_dep, gtk4_dep, glib_dep, gio_dep],
-   link_with : ggaze_lib,
+   link_with : [ggaze_lib, test_helpers_lib],
    install : false,
 )
 test('viewload', test_viewload, suite : 'unit', env : fixtures_env)
@@ -890,9 +890,9 @@ test('gestures', test_gestures, suite : 'integration', env : fixtures_env,
 test_info_overlay = executable(
    'test_info_overlay',
    ['test_info_overlay.c', ggaze_conf_h],
-   include_directories : [inc, src_inc],
+   include_directories : [inc, src_inc, test_helpers_inc],
    dependencies : ggaze_deps,
-   link_with : ggaze_lib,
+   link_with : [ggaze_lib, test_helpers_lib],
    install : false,
 )
 test('info_overlay', test_info_overlay, suite : 'integration',
@@ -913,9 +913,9 @@ test('open_and_show', test_open_and_show,
 test_walk_folder = executable(
    'test_walk_folder',
    ['test_walk_folder.c', ggaze_conf_h],
-   include_directories : [inc, src_inc],
+   include_directories : [inc, src_inc, test_helpers_inc],
    dependencies : ggaze_deps,
-   link_with : ggaze_lib,
+   link_with : [ggaze_lib, test_helpers_lib],
    install : false,
 )
 test('walk_folder', test_walk_folder, suite : 'integration', env : fixtures_env)
@@ -923,9 +923,9 @@ test('walk_folder', test_walk_folder, suite : 'integration', env : fixtures_env)
 test_responsive_nav = executable(
    'test_responsive_nav',
    ['test_responsive_nav.c', ggaze_conf_h],
-   include_directories : [inc, src_inc],
+   include_directories : [inc, src_inc, test_helpers_inc],
    dependencies : ggaze_deps,
-   link_with : ggaze_lib,
+   link_with : [ggaze_lib, test_helpers_lib],
    install : false,
 )
 test('responsive_nav', test_responsive_nav,
@@ -935,9 +935,9 @@ test('responsive_nav', test_responsive_nav,
 test_grid_cull = executable(
    'test_grid_cull',
    ['test_grid_cull.c', ggaze_conf_h],
-   include_directories : [inc, src_inc],
+   include_directories : [inc, src_inc, test_helpers_inc],
    dependencies : ggaze_deps,
-   link_with : ggaze_lib,
+   link_with : [ggaze_lib, test_helpers_lib],
    install : false,
 )
 test('grid_cull', test_grid_cull, suite : 'integration', env : fixtures_env)
@@ -945,9 +945,9 @@ test('grid_cull', test_grid_cull, suite : 'integration', env : fixtures_env)
 test_progressive_jpeg = executable(
    'test_progressive_jpeg',
    ['test_progressive_jpeg.c', ggaze_conf_h],
-   include_directories : [inc, src_inc],
+   include_directories : [inc, src_inc, test_helpers_inc],
    dependencies : ggaze_deps,
-   link_with : ggaze_lib,
+   link_with : [ggaze_lib, test_helpers_lib],
    install : false,
 )
 test('progressive_jpeg', test_progressive_jpeg,
@@ -957,9 +957,9 @@ if libjpeg_dep.found()
    test_progress_lww = executable(
       'test_progress_lww',
       ['test_progress_lww.c', ggaze_conf_h],
-      include_directories : [inc, src_inc],
+      include_directories : [inc, src_inc, test_helpers_inc],
       dependencies : ggaze_deps,
-      link_with : ggaze_lib,
+      link_with : [ggaze_lib, test_helpers_lib],
       install : false,
    )
    test('progress_lww', test_progress_lww,
@@ -968,9 +968,9 @@ endif
 
 test_full_lifecycle = executable(
    'test_full_lifecycle', ['test_full_lifecycle.c', ggaze_conf_h],
-   include_directories : [inc, src_inc],
+   include_directories : [inc, src_inc, test_helpers_inc],
    dependencies : ggaze_deps,
-   link_with : ggaze_lib, install : false,
+   link_with : [ggaze_lib, test_helpers_lib], install : false,
 )
 test('full_lifecycle', test_full_lifecycle,
    suite : 'integration', env : fixtures_env)
@@ -986,26 +986,26 @@ test('shortcut', test_shortcut,
 
 test_clipboard = executable(
    'test_clipboard', ['test_clipboard.c', ggaze_conf_h],
-   include_directories : [inc, src_inc],
+   include_directories : [inc, src_inc, test_helpers_inc],
    dependencies : ggaze_deps,
-   link_with : ggaze_lib, install : false,
+   link_with : [ggaze_lib, test_helpers_lib], install : false,
 )
 test('clipboard', test_clipboard,
    suite : 'integration', env : fixtures_env)
 
 test_copy = executable(
    'test_copy', ['test_copy.c', ggaze_conf_h],
-   include_directories : [inc, src_inc],
+   include_directories : [inc, src_inc, test_helpers_inc],
    dependencies : ggaze_deps,
-   link_with : ggaze_lib, install : false,
+   link_with : [ggaze_lib, test_helpers_lib], install : false,
 )
 test('copy', test_copy, suite : 'integration', env : fixtures_env)
 
 test_marks = executable(
    'test_marks', ['test_marks.c', ggaze_conf_h],
-   include_directories : [inc, src_inc],
+   include_directories : [inc, src_inc, test_helpers_inc],
    dependencies : ggaze_deps,
-   link_with : ggaze_lib, install : false,
+   link_with : [ggaze_lib, test_helpers_lib], install : false,
 )
 test('marks', test_marks, suite : 'integration', env : fixtures_env)
 
@@ -1030,9 +1030,9 @@ test('delete_safety', test_delete_safety,
 
 test_delete_nav = executable(
    'test_delete_nav', ['test_delete_nav.c', ggaze_conf_h],
-   include_directories : [inc, src_inc],
+   include_directories : [inc, src_inc, test_helpers_inc],
    dependencies : ggaze_deps,
-   link_with : ggaze_lib, install : false,
+   link_with : [ggaze_lib, test_helpers_lib], install : false,
 )
 test('delete_nav', test_delete_nav,
    suite : 'integration', env : fixtures_env)
@@ -1040,9 +1040,9 @@ test('delete_nav', test_delete_nav,
 test_grid_cancel = executable(
    'test_grid_cancel',
    ['test_grid_cancel.c', ggaze_conf_h],
-   include_directories : [inc, src_inc],
+   include_directories : [inc, src_inc, test_helpers_inc],
    dependencies : ggaze_deps,
-   link_with : ggaze_lib,
+   link_with : [ggaze_lib, test_helpers_lib],
    install : false,
 )
 test('grid_cancel', test_grid_cancel,
@@ -1064,9 +1064,9 @@ test('grid_select_gate', test_grid_select_gate,
 # GEGL chain (4o4, /settings/prefs_preset_graph_is_checked).
 test_settings_ui = executable(
    'test_settings_ui', ['test_settings_ui.c', ggaze_conf_h],
-   include_directories : [inc, src_inc],
+   include_directories : [inc, src_inc, test_helpers_inc],
    dependencies : ggaze_deps + (gegl_dep.found() ? [gegl_dep] : []),
-   link_with : ggaze_lib, install : false,
+   link_with : [ggaze_lib, test_helpers_lib], install : false,
 )
 test('settings_ui', test_settings_ui,
    suite : 'integration', env : fixtures_env, depends : ggaze_gschemas)

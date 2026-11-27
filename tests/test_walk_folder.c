@@ -14,6 +14,8 @@
 #include "viewer.h"
 #include "gridview.h"
 #include "window.h"
+#include "temp_dir.h"
+#include "gtk_helpers.h"
 
 #include <gdk/gdk.h>
 #include <gio/gio.h>
@@ -50,28 +52,6 @@ file_in(const char *c_dir, const char *c_name) {
    return (p_file);
 }
 
-/* Recursively remove a flat temp dir tree, then free the path string. */
-static void
-cleanup_temp_dir(char *c_dir) {
-   GFile           *p_dir = g_file_new_for_path(c_dir);
-   GFileEnumerator *p_e =
-      g_file_enumerate_children(p_dir, "standard::name,standard::type",
-                                G_FILE_QUERY_INFO_NONE, NULL, NULL);
-   if (p_e != NULL) {
-      GFileInfo *p_info;
-      while ((p_info = g_file_enumerator_next_file(p_e, NULL, NULL)) != NULL) {
-         GFile *p_child = g_file_get_child(p_dir, g_file_info_get_name(p_info));
-         g_file_delete(p_child, NULL, NULL);
-         g_object_unref(p_child);
-         g_object_unref(p_info);
-      }
-      g_object_unref(p_e);
-   }
-   g_file_delete(p_dir, NULL, NULL);
-   g_object_unref(p_dir);
-   g_free(c_dir);
-}
-
 /* Windows built here are torn down with gtk_window_destroy(), never a plain
  * g_object_unref(): GTK4 hands the caller's reference to its internal
  * toplevel list and only destroy() takes the entry back out (it drops that
@@ -80,23 +60,6 @@ cleanup_temp_dir(char *c_dir) {
 static GgazeWindow *
 new_window(void) {
    return (GGAZE_WINDOW(g_object_new(GGAZE_TYPE_WINDOW, NULL)));
-}
-/* Drain in-flight async loads so their callbacks (which hold a ref on the
- * window) fire and release before the process exits. */
-static void
-drain_main(guint u_ms) {
-   for (guint u = 0; u < u_ms; u++) {
-      g_main_context_iteration(g_main_context_default(), FALSE);
-      g_usleep(1000);
-   }
-}
-
-static GdkTexture *
-viewer_texture(GgazeWindow *p_win) {
-   GtkWidget *p_child = GTK_WIDGET(ggaze_window_get_stack(p_win));
-   GtkWidget *p_large =
-      gtk_stack_get_child_by_name(GTK_STACK(p_child), "large");
-   return (ggaze_viewer_get_texture(GGAZE_VIEWER(p_large)));
 }
 
 static void
@@ -161,9 +124,9 @@ test_walk_temp(void) {
    assert_dims(p_win, 5, 2);
 
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(500);
+   ggtest_drain_main(500);
    g_object_unref(p_plain);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 static const char *
@@ -192,29 +155,29 @@ test_unreadable_sub_folder_is_no_dead_end(void) {
 
    GgazeWindow *p_win = new_window();
    ggaze_window_open(p_win, p_root);
-   drain_main(200);
+   ggtest_drain_main(200);
    g_assert_cmpstr(visible_page(p_win), ==, "grid");
    GgazeGrid *p_grid = GGAZE_GRID(
       gtk_stack_get_child_by_name(ggaze_window_get_stack(p_win), "grid"));
    g_assert_true(ggaze_grid_select_folder(p_grid, p_locked));
    gtk_widget_activate_action(GTK_WIDGET(p_win), "win.enter-large", NULL);
-   drain_main(200);
+   ggtest_drain_main(200);
    g_assert_cmpstr(visible_page(p_win), ==, "empty");
    assert_title_has(p_win, "locked");
 
    gtk_widget_activate_action(GTK_WIDGET(p_win), "win.parent-folder", NULL);
-   drain_main(200);
+   ggtest_drain_main(200);
    g_assert_cmpstr(visible_page(p_win), ==, "grid");
    assert_title_has(p_win, "plain.jpg");
 
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(300);
+   ggtest_drain_main(300);
    g_object_unref(p_locked);
    g_object_unref(p_root);
    g_assert_cmpint(g_chmod(c_locked, 0700), ==, 0);
    g_assert_cmpint(g_rmdir(c_locked), ==, 0);
    g_free(c_locked);
-   cleanup_temp_dir(c_root);
+   ggtest_cleanup_temp_dir(c_root);
 }
 
 /* uo4: `d` on a folder cell said "Select an image to trash"; `D` there
@@ -230,7 +193,7 @@ test_trash_and_delete_on_a_folder_cell_say_so(void) {
    GFile       *p_sub  = g_file_new_for_path(c_sub);
    GgazeWindow *p_win  = new_window();
    ggaze_window_open(p_win, p_root);
-   drain_main(200);
+   ggtest_drain_main(200);
    g_assert_cmpstr(visible_page(p_win), ==, "grid");
    GgazeGrid *p_grid = GGAZE_GRID(
       gtk_stack_get_child_by_name(ggaze_window_get_stack(p_win), "grid"));
@@ -238,22 +201,22 @@ test_trash_and_delete_on_a_folder_cell_say_so(void) {
 
    g_assert_true(ggaze_grid_select_folder(p_grid, p_sub));
    gtk_widget_activate_action(GTK_WIDGET(p_win), "win.trash", NULL);
-   drain_main(50);
+   ggtest_drain_main(50);
    g_assert_cmpstr(gtk_label_get_text(p_status), ==,
                    "Select an image to trash");
    gtk_widget_activate_action(GTK_WIDGET(p_win), "win.delete", NULL);
-   drain_main(50);
+   ggtest_drain_main(50);
    g_assert_cmpstr(gtk_label_get_text(p_status), ==,
                    "Select an image to delete");
    g_assert_true(g_file_test(c_sub, G_FILE_TEST_IS_DIR)); /* untouched */
 
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(300);
+   ggtest_drain_main(300);
    g_object_unref(p_sub);
    g_object_unref(p_root);
    g_assert_cmpint(g_rmdir(c_sub), ==, 0);
    g_free(c_sub);
-   cleanup_temp_dir(c_root);
+   ggtest_cleanup_temp_dir(c_root);
 }
 
 /* 9o4: nothing to show, nothing to enter. The slideshow key on an empty
@@ -267,32 +230,32 @@ test_no_image_no_large_view(void) {
    GFile       *p_empty = g_file_new_for_path(c_empty);
    GgazeWindow *p_win   = new_window();
    ggaze_window_open(p_win, p_empty);
-   drain_main(200);
+   ggtest_drain_main(200);
    g_assert_cmpstr(visible_page(p_win), ==, "empty");
    gtk_widget_activate_action(GTK_WIDGET(p_win), "win.slideshow", NULL);
-   drain_main(100);
+   ggtest_drain_main(100);
    g_assert_cmpstr(visible_page(p_win), ==, "empty");
 
    /* A folder with a sub-folder and no image: the grid stays. */
    char *c_sub = g_build_filename(c_empty, "sub", NULL);
    g_assert_cmpint(g_mkdir(c_sub, 0700), ==, 0);
    ggaze_window_open(p_win, p_empty);
-   drain_main(200);
+   ggtest_drain_main(200);
    g_assert_cmpstr(visible_page(p_win), ==, "grid");
    static const char *const ACTIONS[] = {"win.toggle-view", "win.slideshow",
                                          "win.crop"};
    for (gsize u = 0; u < G_N_ELEMENTS(ACTIONS); u++) {
       gtk_widget_activate_action(GTK_WIDGET(p_win), ACTIONS[u], NULL);
-      drain_main(100);
+      ggtest_drain_main(100);
       g_assert_cmpstr(visible_page(p_win), ==, "grid");
    }
 
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(300);
+   ggtest_drain_main(300);
    g_object_unref(p_empty);
    g_assert_cmpint(g_rmdir(c_sub), ==, 0);
    g_free(c_sub);
-   cleanup_temp_dir(c_empty);
+   ggtest_cleanup_temp_dir(c_empty);
 }
 
 static void
@@ -328,24 +291,24 @@ test_walk_sample(void) {
    ggaze_window_open(p_win, p_file);
    g_object_unref(p_file);
    /* wait for the async load to land a texture */
-   for (guint u = 0; u < 3000 && viewer_texture(p_win) == NULL; u++) {
+   for (guint u = 0; u < 3000 && ggtest_viewer_texture(p_win) == NULL; u++) {
       g_main_context_iteration(g_main_context_default(), FALSE);
       g_usleep(1000);
    }
-   g_assert_nonnull(viewer_texture(p_win));
+   g_assert_nonnull(ggtest_viewer_texture(p_win));
 
    /* Walk a few; each step must produce a (possibly new) texture. */
    for (int i = 0; i < 5; i++) {
       ggaze_window_next(p_win);
    }
-   for (guint u = 0; u < 3000 && viewer_texture(p_win) == NULL; u++) {
+   for (guint u = 0; u < 3000 && ggtest_viewer_texture(p_win) == NULL; u++) {
       g_main_context_iteration(g_main_context_default(), FALSE);
       g_usleep(1000);
    }
-   g_assert_nonnull(viewer_texture(p_win));
+   g_assert_nonnull(ggtest_viewer_texture(p_win));
 
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(500);
+   ggtest_drain_main(500);
    g_free(c_path);
 }
 

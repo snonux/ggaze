@@ -32,6 +32,8 @@
 
 #include "viewer.h"
 #include "window.h"
+#include "temp_dir.h"
+#include "gtk_helpers.h"
 
 #include <gdk-pixbuf/gdk-pixbuf.h>
 #include <gdk/gdk.h>
@@ -91,27 +93,6 @@ make_large_jpeg(const char *c_dir, const char *c_name) {
    return (c_path);
 }
 
-static void
-cleanup_temp_dir(char *c_dir) {
-   GFile           *p_dir = g_file_new_for_path(c_dir);
-   GFileEnumerator *p_e =
-      g_file_enumerate_children(p_dir, "standard::name,standard::type",
-                                G_FILE_QUERY_INFO_NONE, NULL, NULL);
-   if (p_e != NULL) {
-      GFileInfo *p_info;
-      while ((p_info = g_file_enumerator_next_file(p_e, NULL, NULL)) != NULL) {
-         GFile *p_child = g_file_get_child(p_dir, g_file_info_get_name(p_info));
-         g_file_delete(p_child, NULL, NULL);
-         g_object_unref(p_child);
-         g_object_unref(p_info);
-      }
-      g_object_unref(p_e);
-   }
-   g_file_delete(p_dir, NULL, NULL);
-   g_object_unref(p_dir);
-   g_free(c_dir);
-}
-
 /* Windows built here are torn down with gtk_window_destroy(), never a plain
  * g_object_unref(): GTK4 hands the caller's reference to its internal
  * toplevel list and only destroy() takes the entry back out (it drops that
@@ -120,23 +101,6 @@ cleanup_temp_dir(char *c_dir) {
 static GgazeWindow *
 new_window(void) {
    return (GGAZE_WINDOW(g_object_new(GGAZE_TYPE_WINDOW, NULL)));
-}
-
-static GdkTexture *
-viewer_texture(GgazeWindow *p_win) {
-   GtkStack  *p_stack = ggaze_window_get_stack(p_win);
-   GtkWidget *p_large = gtk_stack_get_child_by_name(p_stack, "large");
-   return (ggaze_viewer_get_texture(GGAZE_VIEWER(p_large)));
-}
-
-/* Drain in-flight async loads so their callbacks (which hold a ref on the
- * window via LoadCtx) fire and release before the process exits. */
-static void
-drain_main(guint u_ms) {
-   for (guint u = 0; u < u_ms; u++) {
-      g_main_context_iteration(g_main_context_default(), FALSE);
-      g_usleep(1000);
-   }
 }
 
 static gboolean
@@ -155,7 +119,7 @@ pump_until(gboolean (*p_pred)(gpointer), gpointer p_data, guint u_ms) {
 static gboolean
 _dims_are(gpointer p_data) {
    GgazeWindow *p_win = GGAZE_WINDOW(p_data);
-   GdkTexture  *p_t   = viewer_texture(p_win);
+   GdkTexture  *p_t   = ggtest_viewer_texture(p_win);
    if (p_t == NULL) {
       return (FALSE);
    }
@@ -200,8 +164,8 @@ test_stale_partial_does_not_overwrite_cache_hit(void) {
     * so nothing will correct the viewer afterwards. This happens while A's
     * worker is still decoding, before A's partial is emitted. */
    ggaze_window_next(p_win); /* current = B (idx 1), cache hit */
-   g_assert_true(gdk_texture_get_width(viewer_texture(p_win)) == 6);
-   g_assert_true(gdk_texture_get_height(viewer_texture(p_win)) == 3);
+   g_assert_true(gdk_texture_get_width(ggtest_viewer_texture(p_win)) == 6);
+   g_assert_true(gdk_texture_get_height(ggtest_viewer_texture(p_win)) == 3);
 
    /* Step 4: drain long enough for A's worker to emit its partial and for
     * A's full decode to finish (or be cancelled) -- i.e. reach steady state.
@@ -211,16 +175,16 @@ test_stale_partial_does_not_overwrite_cache_hit(void) {
     * overwrote B here and nothing corrected it (B was a cache hit, A's full
     * result is dropped by the finish guard); with the fix the partial is
     * never shown (cancelled at the source, or dropped as stale). */
-   drain_main(3000);
+   ggtest_drain_main(3000);
    g_object_set_data(G_OBJECT(p_win), "w", GINT_TO_POINTER(6));
    g_object_set_data(G_OBJECT(p_win), "h", GINT_TO_POINTER(3));
    g_assert_true(_dims_are(p_win));
 
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(800);
+   ggtest_drain_main(800);
    g_object_unref(p_b);
    g_free(c_a_path);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 int

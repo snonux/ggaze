@@ -103,56 +103,14 @@ copy_fixture(const char *c_dir, const char *c_name) {
    g_free(c_dst);
 }
 
-/* Flat (no subdirs) temp-dir cleanup -- the fixtures this test copies never
- * nest, unlike test_delete_nav.c's version of this helper. */
-static void
-cleanup_temp_dir(char *c_dir) {
-   GFile           *p_dir = g_file_new_for_path(c_dir);
-   GFileEnumerator *p_e   = g_file_enumerate_children(
-      p_dir, "standard::name", G_FILE_QUERY_INFO_NONE, NULL, NULL);
-   if (p_e != NULL) {
-      GFileInfo *p_info;
-      while ((p_info = g_file_enumerator_next_file(p_e, NULL, NULL)) != NULL) {
-         GFile *p_child = g_file_get_child(p_dir, g_file_info_get_name(p_info));
-         g_file_delete(p_child, NULL, NULL);
-         g_object_unref(p_child);
-         g_object_unref(p_info);
-      }
-      g_object_unref(p_e);
-   }
-   g_file_delete(p_dir, NULL, NULL);
-   g_object_unref(p_dir);
-   g_free(c_dir);
-}
-
-static void
-drain_main(guint u_ms) {
-   for (guint u = 0; u < u_ms; u++) {
-      g_main_context_iteration(g_main_context_default(), FALSE);
-      g_usleep(1000);
-   }
-}
-
-static GdkTexture *
-viewer_texture(GgazeWindow *p_win) {
-   GtkStack  *p_stack = ggaze_window_get_stack(p_win);
-   GtkWidget *p_large = gtk_stack_get_child_by_name(p_stack, "large");
-   return (ggaze_viewer_get_texture(GGAZE_VIEWER(p_large)));
-}
-
 static void
 wait_for_load(GgazeWindow *p_win) {
-   for (guint u = 0; u < 3000 && viewer_texture(p_win) == NULL; u++) {
+   for (guint u = 0; u < 3000 && ggtest_viewer_texture(p_win) == NULL; u++) {
       g_main_context_iteration(g_main_context_default(), FALSE);
       g_usleep(1000);
    }
-   g_assert_nonnull(viewer_texture(p_win));
-   drain_main(200);
-}
-
-static void
-fire(GgazeWindow *p_win, const char *c_action) {
-   gtk_widget_activate_action(GTK_WIDGET(p_win), c_action, NULL);
+   g_assert_nonnull(ggtest_viewer_texture(p_win));
+   ggtest_drain_main(200);
 }
 
 /* _show_info gathers the info off the main thread (a GTask) and applies it
@@ -168,7 +126,7 @@ wait_for_info(GgazeWindow *p_win) {
       g_usleep(1000);
    }
    g_assert_true(gtk_widget_get_visible(p_lbl));
-   drain_main(50);
+   ggtest_drain_main(50);
 }
 
 static void
@@ -211,7 +169,7 @@ test_unreadable_folder_keeps_its_reason(void) {
    GgazeWindow *p_win  = new_window();
    GFile       *p_file = g_file_new_for_path(c_locked);
    ggaze_window_open(p_win, p_file);
-   drain_main(100);
+   ggtest_drain_main(100);
    GtkStack *p_stack = ggaze_window_get_stack(p_win);
    g_assert_cmpstr(gtk_stack_get_visible_child_name(p_stack), ==, "empty");
    AdwStatusPage *p_page =
@@ -221,12 +179,12 @@ test_unreadable_folder_keeps_its_reason(void) {
    g_assert_nonnull(g_strstr_len(c_desc, -1, "Permission denied"));
    g_assert_nonnull(g_strstr_len(c_desc, -1, "R&amp;D &lt;raw&gt;"));
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(100);
+   ggtest_drain_main(100);
    g_object_unref(p_file);
    g_assert_cmpint(g_chmod(c_locked, 0700), ==, 0);
    g_assert_cmpint(g_rmdir(c_locked), ==, 0);
    g_free(c_locked);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* TRUE iff p_model (sections included) has an item for c_action. */
@@ -346,13 +304,13 @@ test_info_follows_navigation(void) {
    ggaze_window_open(p_win, p_f0);
    wait_for_load(p_win);
 
-   fire(p_win, "win.info");
+   ggtest_fire(p_win, "win.info");
    GtkWidget *p_lbl = ggaze_window_get_info_label(p_win);
    wait_for_info(p_win);
    g_assert_nonnull(
       g_strstr_len(gtk_label_get_text(GTK_LABEL(p_lbl)), -1, "6×3"));
 
-   fire(p_win, "win.next");                       /* -> B */
+   ggtest_fire(p_win, "win.next");                /* -> B */
    g_assert_false(gtk_widget_get_visible(p_lbl)); /* A's card is gone ... */
    wait_for_load(p_win);
    wait_for_info(p_win); /* ... and B's comes up by itself */
@@ -361,29 +319,29 @@ test_info_follows_navigation(void) {
    g_assert_null(g_strstr_len(gtk_label_get_text(GTK_LABEL(p_lbl)), -1, "6×3"));
 
    /* `i` still closes it, and then navigation brings nothing up. */
-   fire(p_win, "win.info");
+   ggtest_fire(p_win, "win.info");
    g_assert_false(gtk_widget_get_visible(p_lbl));
-   fire(p_win, "win.prev");
+   ggtest_fire(p_win, "win.prev");
    wait_for_load(p_win);
-   drain_main(300);
+   ggtest_drain_main(300);
    g_assert_false(gtk_widget_get_visible(p_lbl));
 
    /* A status line right after the navigation is not overwritten by the
     * card that was on its way. */
-   fire(p_win, "win.info");
+   ggtest_fire(p_win, "win.info");
    wait_for_info(p_win);
-   fire(p_win, "win.next");
-   fire(p_win, "win.mark"); /* "Marked rot6.jpg ..." */
+   ggtest_fire(p_win, "win.next");
+   ggtest_fire(p_win, "win.mark"); /* "Marked rot6.jpg ..." */
    wait_for_load(p_win);
-   drain_main(500);
+   ggtest_drain_main(500);
    g_assert_nonnull(
       g_strstr_len(gtk_label_get_text(GTK_LABEL(p_lbl)), -1, "Marked"));
 
    g_object_unref(p_f0);
    g_free(c_p0);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(300);
-   cleanup_temp_dir(c_dir);
+   ggtest_drain_main(300);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* gu0 fresh-context review gap: ggaze_window_open() (File->Open dialog,
@@ -415,7 +373,7 @@ test_info_hides_on_reopen(void) {
    ggaze_window_open(p_win, p_f0);
    wait_for_load(p_win);
 
-   fire(p_win, "win.info");
+   ggtest_fire(p_win, "win.info");
    GtkWidget *p_lbl = ggaze_window_get_info_label(p_win);
    wait_for_info(p_win);
 
@@ -433,9 +391,9 @@ test_info_hides_on_reopen(void) {
    g_object_unref(p_f0);
    g_free(c_p0);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(300);
-   cleanup_temp_dir(c_dir1);
-   cleanup_temp_dir(c_dir2);
+   ggtest_drain_main(300);
+   ggtest_cleanup_temp_dir(c_dir1);
+   ggtest_cleanup_temp_dir(c_dir2);
 }
 
 /* Drain until the plot is up holding a histogram built from exactly
@@ -488,7 +446,7 @@ wait_for_plot_never_other(GgazeWindow *p_win, guint64 u_samples) {
  * wait_for_plot for what u_samples pins down). */
 static const Histogram *
 show_info_expect_plot(GgazeWindow *p_win, guint64 u_samples) {
-   fire(p_win, "win.info");
+   ggtest_fire(p_win, "win.info");
    wait_for_info(p_win);
    return (wait_for_plot(p_win, u_samples));
 }
@@ -499,11 +457,11 @@ show_info_expect_plot(GgazeWindow *p_win, guint64 u_samples) {
 static void
 assert_grid_card_has_no_plot(GgazeWindow *p_win) {
    GtkWidget *p_plot = ggaze_window_get_info_histogram(p_win);
-   fire(p_win, "win.toggle-view");
+   ggtest_fire(p_win, "win.toggle-view");
    g_assert_cmpstr(
       gtk_stack_get_visible_child_name(ggaze_window_get_stack(p_win)), ==,
       "grid");
-   fire(p_win, "win.info");
+   ggtest_fire(p_win, "win.info");
    wait_for_info(p_win);
    g_assert_false(gtk_widget_get_visible(p_plot));
    g_assert_null(
@@ -541,8 +499,8 @@ open_two_image_folder(char **pc_dir) {
 static void
 close_window_and_folder(GgazeWindow *p_win, char *c_dir) {
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(300);
-   cleanup_temp_dir(c_dir);
+   ggtest_drain_main(300);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* 0c2: `i` in the large view shows a histogram of the displayed texture,
@@ -561,7 +519,7 @@ test_info_shows_histogram(void) {
 
    Histogram hist_a = *show_info_expect_plot(p_win, 6 * 3); /* A's bins */
 
-   fire(p_win, "win.next"); /* -> B: the card and its plot go with A */
+   ggtest_fire(p_win, "win.next"); /* -> B: the card and its plot go with A */
    g_assert_false(gtk_widget_get_visible(p_lbl));
    assert_no_plot(p_win);
    wait_for_load(p_win);
@@ -574,7 +532,7 @@ test_info_shows_histogram(void) {
 
    /* `i` again toggles B's card off, and the plot goes with it: the widget
     * holds no histogram, not merely a hidden one. */
-   fire(p_win, "win.info");
+   ggtest_fire(p_win, "win.info");
    g_assert_false(gtk_widget_get_visible(p_lbl));
    assert_no_plot(p_win);
    assert_grid_card_has_no_plot(p_win);
@@ -613,7 +571,7 @@ test_info_plots_animation_first_frame(void) {
    g_object_unref(p_file);
    g_free(c_path);
 
-   GdkTexture *p_tex = viewer_texture(p_win);
+   GdkTexture *p_tex = ggtest_viewer_texture(p_win);
    g_assert_nonnull(animation_lookup(p_tex));
    assert_first_frame_plot(show_info_expect_plot(p_win, 8 * 6));
 
@@ -626,10 +584,10 @@ test_info_plots_animation_first_frame(void) {
       g_usleep(1000);
    }
    g_assert_true(ggaze_viewer_get_frame(p_v) != p_tex); /* playing */
-   g_assert_true(viewer_texture(p_win) == p_tex);
+   g_assert_true(ggtest_viewer_texture(p_win) == p_tex);
    /* ... then drop the plot and gather it afresh: a NEW histogram of the
     * texture as it is now, not the one kept from before playback. */
-   fire(p_win, "win.info"); /* off */
+   ggtest_fire(p_win, "win.info"); /* off */
    assert_no_plot(p_win);
    assert_first_frame_plot(show_info_expect_plot(p_win, 8 * 6));
 
@@ -648,30 +606,30 @@ test_info_no_plot_while_loading(void) {
    char        *c_dir = NULL;
    GgazeWindow *p_win = open_two_image_folder(&c_dir);
    GtkWidget   *p_lbl = ggaze_window_get_info_label(p_win);
-   GdkTexture  *p_a   = g_object_ref(viewer_texture(p_win)); /* see wait */
+   GdkTexture  *p_a = g_object_ref(ggtest_viewer_texture(p_win)); /* see wait */
 
    ggaze_window_clear_texture_cache(p_win); /* B must decode async */
-   fire(p_win, "win.next");
+   ggtest_fire(p_win, "win.next");
    /* A still up: the interval this test is about. Deterministic, no race
     * the test wins -- nothing has iterated the main loop since `next`, and
     * B's decode reaches the viewer only through the main loop, its JPEG
     * partial included (fe2: that one used to be handed over on the decode
     * thread whenever the loop was idle, and replaced A inside `next`). */
-   g_assert_true(viewer_texture(p_win) == p_a);
-   fire(p_win, "win.info");
+   g_assert_true(ggtest_viewer_texture(p_win) == p_a);
+   ggtest_fire(p_win, "win.info");
    /* The card's text and B's decode both land within milliseconds and in
     * either order, so the assertion is the invariant, not an instant: from
     * here on the plot is NULL for as long as A is the picture, and B's
     * (32 samples) once B landed -- A's (18) at no point in between. */
    wait_for_plot_never_other(p_win, 4 * 8);
-   g_assert_true(viewer_texture(p_win) != p_a); /* B did land, upright */
-   g_assert_cmpint(gdk_texture_get_width(viewer_texture(p_win)), ==, 4);
+   g_assert_true(ggtest_viewer_texture(p_win) != p_a); /* B did land, upright */
+   g_assert_cmpint(gdk_texture_get_width(ggtest_viewer_texture(p_win)), ==, 4);
    /* B's text (rot6.jpg stores 8x4; the card prints stored dimensions). */
    g_assert_true(gtk_widget_get_visible(p_lbl));
    g_assert_nonnull(
       g_strstr_len(gtk_label_get_text(GTK_LABEL(p_lbl)), -1, "8×4"));
 
-   fire(p_win, "win.info"); /* off ... */
+   ggtest_fire(p_win, "win.info"); /* off ... */
    g_assert_false(gtk_widget_get_visible(p_lbl));
    show_info_expect_plot(p_win, 4 * 8); /* ... and on: B's own plot */
 
@@ -689,7 +647,7 @@ test_status_clears_plot(void) {
    GtkWidget   *p_lbl = ggaze_window_get_info_label(p_win);
 
    show_info_expect_plot(p_win, 6 * 3);
-   fire(p_win, "win.empty-trash");
+   ggtest_fire(p_win, "win.empty-trash");
    g_assert_true(gtk_widget_get_visible(p_lbl));
    g_assert_nonnull(g_strstr_len(gtk_label_get_text(GTK_LABEL(p_lbl)), -1,
                                  "Trash is already empty"));
@@ -719,28 +677,28 @@ test_empty_trash_confirm_holds_the_window(void) {
       g_file_new_build_filename(c_dir, ".Trash", "plain.jpg", NULL);
    g_object_ref(p_win);
    gtk_window_present(GTK_WINDOW(p_win)); /* an unrealized window ignores */
-   drain_main(200);                       /* close requests */
-   fire(p_win, "win.trash");
-   drain_main(200);
+   ggtest_drain_main(200);                /* close requests */
+   ggtest_fire(p_win, "win.trash");
+   ggtest_drain_main(200);
    g_assert_true(g_file_query_exists(p_binned, NULL));
 
-   fire(p_win, "win.empty-trash");
+   ggtest_fire(p_win, "win.empty-trash");
    GGTEST_ASSERT_DIALOG_UP(GTK_WINDOW(p_win), "Empty Trash");
    gtk_window_close(GTK_WINDOW(p_win));
-   drain_main(200);
+   ggtest_drain_main(200);
    g_assert_true(ggtest_is_open_toplevel(GTK_WINDOW(p_win)));
    g_assert_true(ggtest_click_dialog_button(GTK_WINDOW(p_win), "Cancel"));
-   drain_main(300);
+   ggtest_drain_main(300);
    g_assert_true(g_file_query_exists(p_binned, NULL));
 
    /* Answered: the window closes as usual. */
    gtk_window_close(GTK_WINDOW(p_win));
-   drain_main(200);
+   ggtest_drain_main(200);
    g_assert_false(ggtest_is_open_toplevel(GTK_WINDOW(p_win)));
 
    g_object_unref(p_binned);
    g_object_unref(p_win);
-   drain_main(300);
+   ggtest_drain_main(300);
    ggtest_cleanup_temp_dir(c_dir);
 }
 
@@ -758,29 +716,29 @@ test_empty_trash_confirm_empties_and_clears_undo(void) {
       g_file_new_build_filename(c_dir, ".Trash", "plain.jpg", NULL);
    GFile *p_other = g_file_new_build_filename(c_dir, "rot6.jpg", NULL);
 
-   fire(p_win, "win.trash"); /* `d`: plain.jpg -> .Trash, undoable */
-   drain_main(200);
+   ggtest_fire(p_win, "win.trash"); /* `d`: plain.jpg -> .Trash, undoable */
+   ggtest_drain_main(200);
    g_assert_true(g_file_query_exists(p_binned, NULL));
 
-   fire(p_win, "win.empty-trash");
+   ggtest_fire(p_win, "win.empty-trash");
    g_assert_true(ggtest_click_dialog_button(GTK_WINDOW(p_win), "Cancel"));
-   drain_main(300);
+   ggtest_drain_main(300);
    g_assert_true(g_file_query_exists(p_binned, NULL)); /* Cancel keeps it */
 
-   fire(p_win, "win.empty-trash");
+   ggtest_fire(p_win, "win.empty-trash");
    g_assert_true(ggtest_click_dialog_button(GTK_WINDOW(p_win), "Empty Trash"));
-   drain_main(300);
+   ggtest_drain_main(300);
    g_assert_false(g_file_query_exists(p_binned, NULL));
    g_assert_true(g_file_query_exists(p_other, NULL)); /* not in the Trash */
    g_assert_true(status_has(p_win, "Emptied Trash (1 file)"));
 
-   fire(p_win, "win.undo");
+   ggtest_fire(p_win, "win.undo");
    g_assert_true(status_has(p_win, "Nothing to undo"));
 
    g_object_unref(p_binned);
    g_object_unref(p_other);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(300);
+   ggtest_drain_main(300);
    ggtest_cleanup_temp_dir(c_dir); /* recursive: the emptied .Trash is left */
 }
 
@@ -797,16 +755,16 @@ test_toggle_view_follows_card(void) {
    GtkWidget   *p_lbl = ggaze_window_get_info_label(p_win);
 
    show_info_expect_plot(p_win, 6 * 3);
-   fire(p_win, "win.toggle-view"); /* -> grid, card still up */
+   ggtest_fire(p_win, "win.toggle-view"); /* -> grid, card still up */
    g_assert_cmpstr(
       gtk_stack_get_visible_child_name(ggaze_window_get_stack(p_win)), ==,
       "grid");
    g_assert_true(gtk_widget_get_visible(p_lbl));
    assert_no_plot(p_win);
-   drain_main(100); /* nothing lands later either */
+   ggtest_drain_main(100); /* nothing lands later either */
    assert_no_plot(p_win);
 
-   fire(p_win, "win.toggle-view"); /* -> large: the plot comes back */
+   ggtest_fire(p_win, "win.toggle-view"); /* -> large: the plot comes back */
    g_assert_cmpstr(
       gtk_stack_get_visible_child_name(ggaze_window_get_stack(p_win)), ==,
       "large");
@@ -833,7 +791,7 @@ assert_edit_keys_say_no_gegl(GgazeWindow *p_win, GtkWidget *p_lbl) {
       "win.rotate-ccw", "win.enhance-save", "win.edit-revert"};
    for (gsize u = 0; u < G_N_ELEMENTS(EDIT_ACTIONS); u++) {
       gtk_label_set_text(GTK_LABEL(p_lbl), "");
-      fire(p_win, EDIT_ACTIONS[u]);
+      ggtest_fire(p_win, EDIT_ACTIONS[u]);
       g_assert_nonnull(g_strstr_len(gtk_label_get_text(GTK_LABEL(p_lbl)), -1,
                                     "Editing is not available in this build"));
    }
@@ -854,7 +812,7 @@ test_enhance_a_is_safe_with_and_without_gegl(void) {
    wait_for_load(p_win);
 
    g_assert_false(ggaze_window_enhance_is_dirty(p_win));
-   fire(p_win, "win.enhance");
+   ggtest_fire(p_win, "win.enhance");
 #if GGAZE_HAVE_GEGL
    /* GEGL built in: `a` opens the preset popover -- no crash, and nothing
     * was toggled, so still not dirty.
@@ -879,22 +837,22 @@ test_enhance_a_is_safe_with_and_without_gegl(void) {
    /* Hold-Space and win.enhance-save must also be safe no-ops either way. */
    ggaze_window_set_hold_original(p_win, TRUE);
    ggaze_window_set_hold_original(p_win, FALSE);
-   fire(p_win, "win.enhance-save");
+   ggtest_fire(p_win, "win.enhance-save");
    /* wb2: the crop / straighten / rotate tools. Both lanes: the hooks are
     * defined either way and a full turn (] then [) is the identity, so the
     * window ends clean. */
-   fire(p_win, "win.rotate-cw");
-   fire(p_win, "win.rotate-ccw");
+   ggtest_fire(p_win, "win.rotate-cw");
+   ggtest_fire(p_win, "win.rotate-ccw");
    g_assert_false(ggaze_window_enhance_is_dirty(p_win));
    g_assert_false(ggaze_window_tool_key(p_win, GDK_KEY_h, 0)); /* no tool */
    ggaze_window_tool_drag(p_win, GGAZE_VIEWER_DRAG_BEGIN, 1.0, 1.0);
    ggaze_window_tool_drag(p_win, GGAZE_VIEWER_DRAG_END, 2.0, 2.0);
-   fire(p_win, "win.crop");
+   ggtest_fire(p_win, "win.crop");
 #if GGAZE_HAVE_GEGL
    g_assert_cmpint(ggaze_window_get_tool(p_win), ==, GGAZE_TOOL_CROP);
-   fire(p_win, "win.back"); /* Esc: cancels the tool, nothing else */
+   ggtest_fire(p_win, "win.back"); /* Esc: cancels the tool, nothing else */
    g_assert_cmpint(ggaze_window_get_tool(p_win), ==, GGAZE_TOOL_NONE);
-   fire(p_win, "win.straighten");
+   ggtest_fire(p_win, "win.straighten");
    g_assert_cmpint(ggaze_window_get_tool(p_win), ==, GGAZE_TOOL_STRAIGHTEN);
    g_assert_true(ggaze_window_tool_key(p_win, GDK_KEY_Escape, 0));
    g_assert_cmpint(ggaze_window_get_tool(p_win), ==, GGAZE_TOOL_NONE);
@@ -904,7 +862,7 @@ test_enhance_a_is_safe_with_and_without_gegl(void) {
    g_assert_cmpint(ggaze_window_get_tool(p_win), ==, GGAZE_TOOL_NONE);
    g_assert_nonnull(g_strstr_len(gtk_label_get_text(GTK_LABEL(p_lbl)), -1,
                                  "Editing is not available in this build"));
-   fire(p_win, "win.straighten");
+   ggtest_fire(p_win, "win.straighten");
    g_assert_cmpint(ggaze_window_get_tool(p_win), ==, GGAZE_TOOL_NONE);
    g_assert_false(ggaze_window_tool_key(p_win, GDK_KEY_Return, 0));
    assert_edit_keys_say_no_gegl(p_win, p_lbl);
@@ -914,7 +872,7 @@ test_enhance_a_is_safe_with_and_without_gegl(void) {
    g_object_unref(p_file);
    gtk_window_destroy(GTK_WINDOW(p_win));
    g_free(c_path);
-   drain_main(200);
+   ggtest_drain_main(200);
 }
 
 /* xb2: the `i` card names the file's colour space -- the embedded
@@ -935,12 +893,13 @@ test_info_shows_color_space(void) {
    wait_for_load(p_win);
    GtkWidget *p_lbl = ggaze_window_get_info_label(p_win);
 
-   fire(p_win, "win.info");
+   ggtest_fire(p_win, "win.info");
    wait_for_info(p_win);
    const char *c_text = gtk_label_get_text(GTK_LABEL(p_lbl));
    g_assert_nonnull(g_strstr_len(c_text, -1, "Color space: sRGB (assumed"));
 
-   fire(p_win, "win.next"); /* -> swapped.png; the card went with plain */
+   ggtest_fire(p_win,
+               "win.next"); /* -> swapped.png; the card went with plain */
    g_assert_false(gtk_widget_get_visible(p_lbl));
    wait_for_load(p_win);
    wait_for_info(p_win); /* and comes back for the new file (mo4) */
@@ -957,8 +916,8 @@ test_info_shows_color_space(void) {
    g_object_unref(p_file);
    g_free(c_path);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(200);
-   cleanup_temp_dir(c_dir);
+   ggtest_drain_main(200);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 int

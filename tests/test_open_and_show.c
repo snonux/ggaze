@@ -23,6 +23,7 @@
 #include "temp_dir.h"
 #include "viewer.h"
 #include "window.h"
+#include "gtk_helpers.h"
 
 #include <gdk/gdk.h>
 #include <gio/gio.h>
@@ -48,15 +49,6 @@ fixture_file(const gchar *c_name) {
 static GgazeWindow *
 new_window(void) {
    return (GGAZE_WINDOW(g_object_new(GGAZE_TYPE_WINDOW, NULL)));
-}
-/* Drain in-flight async loads so their callbacks (which hold a ref on the
- * window) fire and release before the process exits. */
-static void
-drain_main(guint u_ms) {
-   for (guint u = 0; u < u_ms; u++) {
-      g_main_context_iteration(g_main_context_default(), FALSE);
-      g_usleep(1000);
-   }
 }
 
 /* The large view's viewer (the "large" stack child), whichever child is
@@ -105,7 +97,7 @@ test_open_fixture_shows_large(void) {
    assert_shown_large_with_dims(p_win, 6, 3);
    g_object_unref(p_file);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(500);
+   ggtest_drain_main(500);
 }
 
 static void
@@ -116,7 +108,7 @@ test_open_rotated_fixture(void) {
    assert_shown_large_with_dims(p_win, 4, 8);
    g_object_unref(p_file);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(500);
+   ggtest_drain_main(500);
 }
 
 static void
@@ -172,7 +164,7 @@ test_open_sample_image(void) {
 
    g_object_unref(p_file);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(500);
+   ggtest_drain_main(500);
    g_free(c_path);
 }
 
@@ -277,13 +269,13 @@ test_open_many_starts_on_the_given_file_once(void) {
    wait_for_large_dims(p_win, 4, 8);
    /* Nothing touched the folder (thumbnails go to the XDG cache), so no
     * rescan re-entered the load path either: still one. */
-   drain_main(200);
+   ggtest_drain_main(200);
    g_assert_cmpuint(ggaze_window_load_count(p_win), ==, 1);
    for (guint u = 0; u < G_N_ELEMENTS(pp_files); u++) {
       g_object_unref(pp_files[u]);
    }
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(500);
+   ggtest_drain_main(500);
    ggtest_cleanup_temp_dir(c_dir);
 }
 
@@ -317,7 +309,7 @@ test_open_many_first_entry_is_a_folder(void) {
    g_object_unref(pp_files[0]);
    g_object_unref(pp_files[1]);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(500);
+   ggtest_drain_main(500);
    ggtest_cleanup_temp_dir(c_dir);
 }
 
@@ -335,7 +327,7 @@ test_open_many_first_entry_is_an_empty_folder(void) {
     * not decodes); with nothing listed it clears the large view and the
     * window shows its empty state for the folder instead of the grid. */
    g_assert_cmpuint(ggaze_window_load_count(p_win), ==, 1);
-   drain_main(100);
+   ggtest_drain_main(100);
    g_assert_cmpstr(
       gtk_stack_get_visible_child_name(ggaze_window_get_stack(p_win)), ==,
       "empty");
@@ -343,7 +335,7 @@ test_open_many_first_entry_is_an_empty_folder(void) {
    g_object_unref(pp_files[0]);
    g_object_unref(pp_files[1]);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(500);
+   ggtest_drain_main(500);
    ggtest_cleanup_temp_dir(c_dir);
 }
 
@@ -357,7 +349,7 @@ test_open_many_first_entry_missing(void) {
    g_assert_true(gtk_widget_get_visible(ggaze_window_get_info_label(p_win)));
    assert_on_first_of_three(p_win);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(500);
+   ggtest_drain_main(500);
    ggtest_cleanup_temp_dir(c_dir);
 }
 
@@ -371,7 +363,7 @@ test_open_many_first_entry_not_an_image(void) {
       "notes.txt is not an image in this folder \u2014 opened the folder");
    assert_on_first_of_three(p_win); /* 1/3: the text file is not listed */
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(500);
+   ggtest_drain_main(500);
    ggtest_cleanup_temp_dir(c_dir);
 }
 
@@ -391,7 +383,7 @@ test_open_many_first_entry_hidden_raw_sidecar(void) {
                    "\u2014 opened the folder");
    assert_on_first_of_three(p_win); /* 1/3: the sidecar was pruned */
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(500);
+   ggtest_drain_main(500);
    ggtest_cleanup_temp_dir(c_dir);
 }
 
@@ -413,7 +405,7 @@ test_open_many_first_entry_raw_named_dotfile(void) {
                    "\u2014 opened the folder");
    assert_on_first_of_three(p_win); /* 1/3: the dotfile was not listed */
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(500);
+   ggtest_drain_main(500);
    ggtest_cleanup_temp_dir(c_dir);
 }
 

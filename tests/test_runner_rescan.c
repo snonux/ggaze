@@ -26,6 +26,7 @@
 #include "settings.h"
 #include "viewer.h"
 #include "window.h"
+#include "temp_dir.h"
 
 #include <gdk/gdk.h>
 #include <gio/gio.h>
@@ -53,14 +54,6 @@ new_window(void) {
 }
 
 static void
-drain_main(guint u_ms) {
-   for (guint u = 0; u < u_ms; u++) {
-      g_main_context_iteration(g_main_context_default(), FALSE);
-      g_usleep(1000);
-   }
-}
-
-static void
 copy_fixture(const char *c_dir, const char *c_name) {
    const gchar *c_fx = g_getenv("GGAZE_FIXTURES_DIR");
    g_assert_nonnull(c_fx);
@@ -76,27 +69,6 @@ copy_fixture(const char *c_dir, const char *c_name) {
    g_object_unref(p_dst);
    g_free(c_src);
    g_free(c_dst);
-}
-
-static void
-cleanup_temp_dir(char *c_dir) {
-   GFile           *p_dir = g_file_new_for_path(c_dir);
-   GFileEnumerator *p_e =
-      g_file_enumerate_children(p_dir, "standard::name,standard::type",
-                                G_FILE_QUERY_INFO_NONE, NULL, NULL);
-   if (p_e != NULL) {
-      GFileInfo *p_info;
-      while ((p_info = g_file_enumerator_next_file(p_e, NULL, NULL)) != NULL) {
-         GFile *p_child = g_file_get_child(p_dir, g_file_info_get_name(p_info));
-         g_file_delete(p_child, NULL, NULL);
-         g_object_unref(p_child);
-         g_object_unref(p_info);
-      }
-      g_object_unref(p_e);
-   }
-   g_file_delete(p_dir, NULL, NULL);
-   g_object_unref(p_dir);
-   g_free(c_dir);
 }
 
 /* Reset the scripts a(ss) key to empty via the shared memory backend, so tests
@@ -142,26 +114,14 @@ set_named_scripts(guint u_n) {
    g_ptr_array_unref(p_pairs);
 }
 
-static GdkTexture *
-viewer_texture(GgazeWindow *p_win) {
-   GtkStack  *p_stack = ggaze_window_get_stack(p_win);
-   GtkWidget *p_large = gtk_stack_get_child_by_name(p_stack, "large");
-   return (ggaze_viewer_get_texture(GGAZE_VIEWER(p_large)));
-}
-
 static void
 wait_for_load(GgazeWindow *p_win) {
-   for (guint u = 0; u < 3000 && viewer_texture(p_win) == NULL; u++) {
+   for (guint u = 0; u < 3000 && ggtest_viewer_texture(p_win) == NULL; u++) {
       g_main_context_iteration(g_main_context_default(), FALSE);
       g_usleep(1000);
    }
-   g_assert_nonnull(viewer_texture(p_win));
-   drain_main(200);
-}
-
-static void
-fire(GgazeWindow *p_win, const char *c_action) {
-   gtk_widget_activate_action(GTK_WIDGET(p_win), c_action, NULL);
+   g_assert_nonnull(ggtest_viewer_texture(p_win));
+   ggtest_drain_main(200);
 }
 
 static GgazeGrid *
@@ -291,9 +251,9 @@ test_runner_rescan_creates_file(void) {
 
    g_object_unref(p_file);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(300);
+   ggtest_drain_main(300);
    g_free(c_path);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
    reset_scripts();
 }
 
@@ -322,9 +282,9 @@ test_runner_failure_no_crash(void) {
 
    g_object_unref(p_file);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(300);
+   ggtest_drain_main(300);
    g_free(c_path);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
    reset_scripts();
 }
 
@@ -347,8 +307,8 @@ test_runner_popup_structure(void) {
    wait_for_load(p_win);
 
    g_assert_null(find_run_script_popover(p_win));
-   fire(p_win, "win.run-script");
-   drain_main(200);
+   ggtest_fire(p_win, "win.run-script");
+   ggtest_drain_main(200);
    GtkPopover *p_pop = find_run_script_popover(p_win);
    g_assert_nonnull(p_pop);
    g_assert_cmpint(popover_button_count(p_pop), ==, 3);
@@ -359,15 +319,15 @@ test_runner_popup_structure(void) {
    g_assert_true(popover_has_key_controller(p_pop));
 
    /* Toggle: a second win.run-script closes it. */
-   fire(p_win, "win.run-script");
-   drain_main(200);
+   ggtest_fire(p_win, "win.run-script");
+   ggtest_drain_main(200);
    g_assert_null(find_run_script_popover(p_win));
 
    g_object_unref(p_file);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(300);
+   ggtest_drain_main(300);
    g_free(c_path);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
    reset_scripts();
 }
 
@@ -386,8 +346,8 @@ test_runner_popup_empty_message(void) {
    GgazeWindow *p_win = new_window();
    ggaze_window_open(p_win, p_file);
    wait_for_load(p_win);
-   fire(p_win, "win.run-script");
-   drain_main(200);
+   ggtest_fire(p_win, "win.run-script");
+   ggtest_drain_main(200);
    /* No chooser for an empty list (jo4): the hint is a status line, so the
     * key it names is not swallowed by a popover. */
    g_assert_null(find_run_script_popover(p_win));
@@ -398,9 +358,9 @@ test_runner_popup_empty_message(void) {
 
    g_object_unref(p_file);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(300);
+   ggtest_drain_main(300);
    g_free(c_path);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
    reset_scripts();
 }
 
@@ -420,30 +380,30 @@ test_runner_needs_an_image_for_percent_f(void) {
 
    GgazeWindow *p_win = new_window();
    ggaze_window_open(p_win, p_dir); /* no image in it */
-   drain_main(200);
+   ggtest_drain_main(200);
    set_one_script("on the image", "touch %d/ran; : %f");
-   drain_main(50);
+   ggtest_drain_main(50);
    g_assert_false(ggaze_window_run_script_index(p_win, 0));
    const char *c_status =
       gtk_label_get_text(GTK_LABEL(ggaze_window_get_info_label(p_win)));
    g_assert_nonnull(g_strstr_len(c_status, -1, "Select an image"));
-   drain_main(500);
+   ggtest_drain_main(500);
    g_assert_false(g_file_test(c_ran, G_FILE_TEST_EXISTS));
 
    set_one_script("on the folder", "touch %d/ran");
-   drain_main(50);
+   ggtest_drain_main(50);
    g_assert_true(ggaze_window_run_script_index(p_win, 0));
    for (guint u = 0; u < 3000 && !g_file_test(c_ran, G_FILE_TEST_EXISTS); u++) {
-      drain_main(1);
+      ggtest_drain_main(1);
    }
    g_assert_true(g_file_test(c_ran, G_FILE_TEST_EXISTS));
-   drain_main(300); /* its completion and the rescan */
+   ggtest_drain_main(300); /* its completion and the rescan */
 
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(300);
+   ggtest_drain_main(300);
    g_object_unref(p_dir);
    g_free(c_ran);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
    reset_scripts();
 }
 
@@ -465,9 +425,9 @@ test_runner_empty_no_scripts(void) {
 
    g_object_unref(p_file);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(300);
+   ggtest_drain_main(300);
    g_free(c_path);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
    reset_scripts();
 }
 
@@ -500,11 +460,11 @@ test_runner_rescan_refused_after_folder_replaced(void) {
    g_assert_cmpint(ggaze_grid_get_count(window_grid(p_win)), ==, 1);
 
    g_assert_true(ggaze_window_run_script_index(p_win, 0));
-   drain_main(100); /* let the script start (capturing dir=A) */
+   ggtest_drain_main(100); /* let the script start (capturing dir=A) */
 
    /* Replace the folder while the script is still running. */
    ggaze_window_open(p_win, p_b0); /* swaps p_nav to folder B */
-   drain_main(200);
+   ggtest_drain_main(200);
    g_assert_cmpint(ggaze_grid_get_count(window_grid(p_win)), ==, 1);
 
    /* Wait for the script to finish; the callback must NOT rescan B. B's grid
@@ -523,11 +483,11 @@ test_runner_rescan_refused_after_folder_replaced(void) {
    g_object_unref(p_a0);
    g_object_unref(p_b0);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(300);
+   ggtest_drain_main(300);
    g_free(c_a0);
    g_free(c_b0);
-   cleanup_temp_dir(c_dirA);
-   cleanup_temp_dir(c_dirB);
+   ggtest_cleanup_temp_dir(c_dirA);
+   ggtest_cleanup_temp_dir(c_dirB);
    reset_scripts();
 }
 

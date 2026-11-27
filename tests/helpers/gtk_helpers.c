@@ -74,6 +74,18 @@ ggtest_drain_main(guint u_ms) {
    }
 }
 
+GdkTexture *
+ggtest_viewer_texture(GgazeWindow *p_win) {
+   GtkStack  *p_stack = ggaze_window_get_stack(p_win);
+   GtkWidget *p_large = gtk_stack_get_child_by_name(p_stack, "large");
+   return (ggaze_viewer_get_texture(GGAZE_VIEWER(p_large)));
+}
+
+void
+ggtest_fire(GgazeWindow *p_win, const char *c_action) {
+   gtk_widget_activate_action(GTK_WIDGET(p_win), c_action, NULL);
+}
+
 /* TRUE iff the button label c_have reads c_want once its mnemonic marker
  * is taken out ("_Discard" reads "Discard"; "__" is a literal underscore).
  * The dialogs' buttons carry mnemonics (vo4); the tests name a button by

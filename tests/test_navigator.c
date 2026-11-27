@@ -12,6 +12,7 @@
  *:*/
 
 #include "navigator.h"
+#include "temp_dir.h"
 
 #include <gio/gio.h>
 #include <glib.h>
@@ -29,28 +30,6 @@ make_temp_dir(void) {
    char   *c_dir = g_dir_make_tmp("ggaze-nav-XXXXXX", &p_err);
    g_assert_no_error(p_err);
    return (c_dir);
-}
-
-/* Recursively remove a flat temp dir tree, then free the path string. */
-static void
-cleanup_temp_dir(char *c_dir) {
-   GFile           *p_dir = g_file_new_for_path(c_dir);
-   GFileEnumerator *p_e =
-      g_file_enumerate_children(p_dir, "standard::name,standard::type",
-                                G_FILE_QUERY_INFO_NONE, NULL, NULL);
-   if (p_e != NULL) {
-      GFileInfo *p_info;
-      while ((p_info = g_file_enumerator_next_file(p_e, NULL, NULL)) != NULL) {
-         GFile *p_child = g_file_get_child(p_dir, g_file_info_get_name(p_info));
-         g_file_delete(p_child, NULL, NULL);
-         g_object_unref(p_child);
-         g_object_unref(p_info);
-      }
-      g_object_unref(p_e);
-   }
-   g_file_delete(p_dir, NULL, NULL);
-   g_object_unref(p_dir);
-   g_free(c_dir);
 }
 
 static void
@@ -138,7 +117,7 @@ test_filter_and_listing(void) {
 
    navigator_delete(p_nav);
    g_object_unref(p_dirf);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 static void
@@ -158,7 +137,7 @@ test_hide_raw_sidecars(void) {
 
    navigator_delete(p_nav);
    g_object_unref(p_dirf);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* navigator_is_raw_name is what window.c asks before blaming a file the
@@ -214,7 +193,7 @@ test_sort_time_and_size(void) {
    g_object_unref(p_small);
    g_object_unref(p_big);
    g_object_unref(p_dirf);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 static void
@@ -248,7 +227,7 @@ test_prev_next_wrap(void) {
 
    navigator_delete(p_nav);
    g_object_unref(p_dirf);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 static void
@@ -269,7 +248,7 @@ test_set_current_file(void) {
    navigator_delete(p_nav);
    g_object_unref(p_b);
    g_object_unref(p_dirf);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 static void
@@ -316,7 +295,7 @@ test_marks(void) {
    g_object_unref(p_b);
    g_object_unref(p_c);
    g_object_unref(p_dirf);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* `v` toggle-on records the anchor used by `V` range-mark; unmarking the
@@ -379,7 +358,7 @@ test_marks_anchor_and_remove(void) {
    g_object_unref(p_b);
    g_object_unref(p_c);
    g_object_unref(p_dirf);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* The range anchor is dropped when its file leaves the listing via an
@@ -420,7 +399,7 @@ test_marks_anchor_pruned_on_rescan(void) {
    g_object_unref(p_b);
    g_object_unref(p_c);
    g_object_unref(p_dirf);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 static void
@@ -452,7 +431,7 @@ test_rescan_and_nearest_fallback(void) {
    navigator_delete(p_nav);
    g_object_unref(p_b);
    g_object_unref(p_dirf);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 static void
@@ -481,7 +460,7 @@ test_remove_clears_mark_and_falls_back(void) {
    navigator_delete(p_nav);
    g_object_unref(p_b);
    g_object_unref(p_dirf);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 static void
@@ -500,7 +479,7 @@ test_monitor_add(void) {
 
    navigator_delete(p_nav);
    g_object_unref(p_dirf);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* What the monitor subtests record of the "changed" emissions they see. */
@@ -568,7 +547,7 @@ test_monitor_reports_exact_changes(void) {
    navigator_delete(p_nav);
    g_object_unref(p_a);
    g_object_unref(p_dirf);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* A Shift+cursor selection: everything between the anchor and the cursor is
@@ -603,7 +582,7 @@ test_extend_marks(void) {
       g_object_unref(p_f[u]);
    }
    g_object_unref(p_dirf);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* Sub-folders are listed apart from the images, by name, without the
@@ -645,7 +624,7 @@ test_subdirs(void) {
    }
    g_rmdir(c_new);
    g_free(c_new);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 static void
@@ -676,7 +655,7 @@ test_changed_signal(void) {
 
    navigator_delete(p_nav);
    g_object_unref(p_dirf);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 static void
@@ -699,7 +678,7 @@ test_empty_dir(void) {
 
    navigator_delete(p_nav);
    g_object_unref(p_dirf);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 static void
@@ -724,7 +703,7 @@ test_remove_before_cursor(void) {
    g_object_unref(p_a);
    g_object_unref(p_c);
    g_object_unref(p_dirf);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* --- navigation over removed/dimmed entries (fu0) --------------------- */
@@ -759,7 +738,7 @@ test_nav_skips_removed(void) {
    g_object_unref(p_b);
    g_object_unref(p_c);
    g_object_unref(p_dirf);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 static void
@@ -809,7 +788,7 @@ test_mark_removed_list_is_one_change(void) {
    g_object_unref(p_b);
    g_object_unref(p_other);
    g_object_unref(p_dirf);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* oo4: the navigator knows which RAW it hides behind a JPEG, so that an
@@ -842,7 +821,7 @@ test_hidden_raw_twin(void) {
    g_object_unref(p_b);
    g_object_unref(p_c);
    g_object_unref(p_dirf);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* on4: a removed entry (a grey placeholder) can be neither the cursor nor
@@ -879,7 +858,7 @@ test_removed_is_never_current_or_marked(void) {
    g_object_unref(p_a);
    g_object_unref(p_b);
    g_object_unref(p_dirf);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* Wrap skips removed entries: with a, c live and b removed, next from c wraps
@@ -909,7 +888,7 @@ test_nav_wrap_skips_removed(void) {
    g_object_unref(p_b);
    g_object_unref(p_c);
    g_object_unref(p_dirf);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* With wrap off, next/prev stop at the listing edge rather than wrap, and
@@ -942,7 +921,7 @@ test_nav_nowrap_stops_at_edge(void) {
    g_object_unref(p_b);
    g_object_unref(p_c);
    g_object_unref(p_dirf);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* mn4: with wrap off, stepping off a REMOVED current entry at the listing
@@ -983,7 +962,7 @@ test_nav_nowrap_removed_edge_falls_back(void) {
    g_object_unref(p_a);
    g_object_unref(p_c);
    g_object_unref(p_dirf);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* When every entry is removed, next/prev park the cursor at -1 (no live
@@ -1016,7 +995,7 @@ test_nav_all_removed_parks(void) {
    g_object_unref(p_a);
    g_object_unref(p_b);
    g_object_unref(p_dirf);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* first/last skip removed entries and land on the first/last live one; with
@@ -1060,7 +1039,7 @@ test_first_last_skip_removed(void) {
    g_object_unref(p_c);
    g_object_unref(p_d);
    g_object_unref(p_dirf);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* Bulk-remove a contiguous block (the bulk-delete scenario from fu0): mark b
@@ -1096,7 +1075,7 @@ test_bulk_remove_then_next(void) {
    g_object_unref(p_c);
    g_object_unref(p_d);
    g_object_unref(p_dirf);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* ln4: "remaining" is the number of LIVE LISTED entries. It used to be
@@ -1133,8 +1112,8 @@ test_remaining_ignores_unlisted_removed(void) {
    g_object_unref(p_a);
    g_object_unref(p_gone);
    g_object_unref(p_dirf);
-   cleanup_temp_dir(c_empty);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_empty);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* ln4: a file announced as "removal pending" that is gone at the next
@@ -1175,7 +1154,7 @@ test_pending_removal_keeps_placeholder(void) {
    navigator_delete(p_nav);
    g_object_unref(p_b);
    g_object_unref(p_dirf);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* The negatives of the above: a file that is NOT pending and vanishes is an
@@ -1209,7 +1188,7 @@ test_not_pending_removal_drops_the_cell(void) {
    g_object_unref(p_a);
    g_object_unref(p_c);
    g_object_unref(p_dirf);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* Regression: a Latin-1 (non-UTF-8) file name used to crash the name sort
@@ -1232,7 +1211,7 @@ test_sort_non_utf8_name(void) {
    assert_name(navigator_get_file(p_nav, 2), "caf\xe9.jpg");
    navigator_delete(p_nav);
    g_object_unref(p_dir);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* Natural ("img2" before "img10") ordering of the name sort. */
@@ -1249,7 +1228,7 @@ test_sort_name_natural(void) {
    assert_name(navigator_get_file(p_nav, 2), "img10.jpg");
    navigator_delete(p_nav);
    g_object_unref(p_dir);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* The removed/dimmed-set group, registered apart so main() stays short. */

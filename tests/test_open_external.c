@@ -19,6 +19,7 @@
 #include "opener.h"
 #include "settings.h"
 #include "window.h"
+#include "temp_dir.h"
 
 #include <gdk/gdk.h>
 #include <gio/gio.h>
@@ -47,14 +48,6 @@ new_window(void) {
 }
 
 static void
-drain_main(guint u_ms) {
-   for (guint u = 0; u < u_ms; u++) {
-      g_main_context_iteration(g_main_context_default(), FALSE);
-      g_usleep(1000);
-   }
-}
-
-static void
 copy_fixture(const char *c_dir, const char *c_src_name,
              const char *c_dst_name) {
    const gchar *c_fx = g_getenv("GGAZE_FIXTURES_DIR");
@@ -71,27 +64,6 @@ copy_fixture(const char *c_dir, const char *c_src_name,
    g_object_unref(p_dst);
    g_free(c_src);
    g_free(c_dst);
-}
-
-static void
-cleanup_temp_dir(char *c_dir) {
-   GFile           *p_dir = g_file_new_for_path(c_dir);
-   GFileEnumerator *p_e =
-      g_file_enumerate_children(p_dir, "standard::name,standard::type",
-                                G_FILE_QUERY_INFO_NONE, NULL, NULL);
-   if (p_e != NULL) {
-      GFileInfo *p_info;
-      while ((p_info = g_file_enumerator_next_file(p_e, NULL, NULL)) != NULL) {
-         GFile *p_child = g_file_get_child(p_dir, g_file_info_get_name(p_info));
-         g_file_delete(p_child, NULL, NULL);
-         g_object_unref(p_child);
-         g_object_unref(p_info);
-      }
-      g_object_unref(p_e);
-   }
-   g_file_delete(p_dir, NULL, NULL);
-   g_object_unref(p_dir);
-   g_free(c_dir);
 }
 
 /* Reset the editors a(ss) key to empty via the shared memory backend, so
@@ -158,12 +130,6 @@ read_capture(const char *c_capture, guint u_timeout_ms) {
       g_usleep(20000);
    }
    return (NULL);
-}
-
-/* Fire a win.* action on the window. */
-static void
-fire(GgazeWindow *p_win, const char *c_action) {
-   gtk_widget_activate_action(GTK_WIDGET(p_win), c_action, NULL);
 }
 
 /* Find the GtkPopover parented to the window's stack (the open-external
@@ -269,7 +235,7 @@ test_open_external_launches_capture(void) {
 
    GgazeWindow *p_win = new_window();
    ggaze_window_open(p_win, p_file);
-   drain_main(200);
+   ggtest_drain_main(200);
    g_assert_true(ggaze_window_open_external_index(p_win, 0));
    /* uo4: the launch is detached and a heavy editor takes seconds to show
     * a window; until then nothing said the key had done anything. */
@@ -289,11 +255,11 @@ test_open_external_launches_capture(void) {
 
    g_object_unref(p_file);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(300);
+   ggtest_drain_main(300);
    g_free(c_path);
    g_free(c_capture);
-   cleanup_temp_dir(c_capdir);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_capdir);
+   ggtest_cleanup_temp_dir(c_dir);
    reset_editors();
 }
 
@@ -311,15 +277,15 @@ test_open_external_empty_no_editors(void) {
 
    GgazeWindow *p_win = new_window();
    ggaze_window_open(p_win, p_file);
-   drain_main(200);
+   ggtest_drain_main(200);
    g_assert_false(ggaze_window_open_external_index(p_win, 0));
    g_assert_false(ggaze_window_open_external_index(p_win, 99));
 
    g_object_unref(p_file);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(300);
+   ggtest_drain_main(300);
    g_free(c_path);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
    reset_editors();
 }
 
@@ -340,7 +306,7 @@ test_open_external_out_of_range(void) {
 
    GgazeWindow *p_win = new_window();
    ggaze_window_open(p_win, p_file);
-   drain_main(200);
+   ggtest_drain_main(200);
    g_assert_false(ggaze_window_open_external_index(p_win, 1)); /* only 0 */
    g_assert_false(ggaze_window_open_external_index(p_win, 100));
    g_assert_true(ggaze_window_open_external_index(p_win, 0));
@@ -354,11 +320,11 @@ test_open_external_out_of_range(void) {
 
    g_object_unref(p_file);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(300);
+   ggtest_drain_main(300);
    g_free(c_path);
    g_free(c_capture);
-   cleanup_temp_dir(c_capdir);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_capdir);
+   ggtest_cleanup_temp_dir(c_dir);
    reset_editors();
 }
 
@@ -378,11 +344,11 @@ test_open_external_popup_structure(void) {
 
    GgazeWindow *p_win = new_window();
    ggaze_window_open(p_win, p_file);
-   drain_main(200);
+   ggtest_drain_main(200);
 
    g_assert_null(find_open_external_popover(p_win));
-   fire(p_win, "win.open-external");
-   drain_main(200);
+   ggtest_fire(p_win, "win.open-external");
+   ggtest_drain_main(200);
    GtkPopover *p_pop = find_open_external_popover(p_win);
    g_assert_nonnull(p_pop);
    g_assert_cmpint(popover_button_count(p_pop), ==, 3);
@@ -395,15 +361,15 @@ test_open_external_popup_structure(void) {
    g_assert_true(popover_has_key_controller(p_pop));
 
    /* Toggle: a second win.open-external closes it. */
-   fire(p_win, "win.open-external");
-   drain_main(200);
+   ggtest_fire(p_win, "win.open-external");
+   ggtest_drain_main(200);
    g_assert_null(find_open_external_popover(p_win));
 
    g_object_unref(p_file);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(300);
+   ggtest_drain_main(300);
    g_free(c_path);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
    reset_editors();
 }
 
@@ -421,9 +387,9 @@ test_open_external_popup_empty_message(void) {
 
    GgazeWindow *p_win = new_window();
    ggaze_window_open(p_win, p_file);
-   drain_main(200);
-   fire(p_win, "win.open-external");
-   drain_main(200);
+   ggtest_drain_main(200);
+   ggtest_fire(p_win, "win.open-external");
+   ggtest_drain_main(200);
    /* Nothing to choose from: no chooser. It used to come up with only the
     * text "Press , to open Preferences" and then swallow that very key
     * (jo4); the hint is a status line now and every key keeps working. */
@@ -435,9 +401,9 @@ test_open_external_popup_empty_message(void) {
 
    g_object_unref(p_file);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(300);
+   ggtest_drain_main(300);
    g_free(c_path);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
    reset_editors();
 }
 
@@ -570,10 +536,10 @@ test_open_external_popup_really_maps(void) {
 
    GgazeWindow *p_win = new_window();
    ggaze_window_open(p_win, p_file);
-   drain_main(200);
+   ggtest_drain_main(200);
    g_assert_true(present_and_map(p_win));
 
-   fire(p_win, "win.open-external");
+   ggtest_fire(p_win, "win.open-external");
    g_assert_true(wait_for_popover_mapped(p_win));
    /* Still the popover the other subtests describe -- so this subtest also
     * proves their structural assertions hold on a really-presented window,
@@ -619,16 +585,16 @@ test_open_external_popup_really_maps(void) {
     * dispatches a G_PRIORITY_DEFAULT source after the close, the popover
     * must be finalized. */
    g_object_add_weak_pointer(G_OBJECT(p_pop), (gpointer *)&p_pop);
-   fire(p_win, "win.open-external"); /* toggle closed */
+   ggtest_fire(p_win, "win.open-external"); /* toggle closed */
    run_until_default_priority();
    g_assert_null(p_pop);
    g_assert_null(find_open_external_popover(p_win));
 
    g_object_unref(p_file);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(300);
+   ggtest_drain_main(300);
    g_free(c_path);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
    reset_editors();
 }
 
@@ -657,7 +623,7 @@ mapped_fixture_open(MappedFixture *p_fx, guint u_editors) {
    g_free(c_path);
    p_fx->p_win = new_window();
    ggaze_window_open(p_fx->p_win, p_fx->p_file);
-   drain_main(200);
+   ggtest_drain_main(200);
    g_assert_true(present_and_map(p_fx->p_win));
 }
 
@@ -665,8 +631,8 @@ static void
 mapped_fixture_close(MappedFixture *p_fx) {
    g_object_unref(p_fx->p_file);
    gtk_window_destroy(GTK_WINDOW(p_fx->p_win));
-   drain_main(300);
-   cleanup_temp_dir(p_fx->c_dir);
+   ggtest_drain_main(300);
+   ggtest_cleanup_temp_dir(p_fx->c_dir);
    reset_editors();
 }
 
@@ -675,7 +641,7 @@ mapped_fixture_close(MappedFixture *p_fx) {
  * it finalized). */
 static void
 open_mapped_popover(GgazeWindow *p_win, GtkPopover **pp_pop) {
-   fire(p_win, "win.open-external");
+   ggtest_fire(p_win, "win.open-external");
    g_assert_true(wait_for_popover_mapped(p_win));
    *pp_pop = find_open_external_popover(p_win);
    g_assert_nonnull(*pp_pop);
@@ -729,7 +695,7 @@ test_open_external_close_paths_restore_focus(void) {
    GtkPopover *p_pop = NULL;
 
    open_mapped_popover(s_fx.p_win, &p_pop);
-   fire(s_fx.p_win, "win.open-external"); /* toggle */
+   ggtest_fire(s_fx.p_win, "win.open-external"); /* toggle */
    assert_closed_to_viewer(s_fx.p_win, &p_pop);
 
    open_mapped_popover(s_fx.p_win, &p_pop);
@@ -776,7 +742,7 @@ test_open_external_popup_keyboard(void) {
    mapped_fixture_open(&s_fx, 3);
    char *c_capture = g_build_filename(s_fx.c_dir, "picked.txt", NULL);
    set_row_capture_editors(c_capture);
-   drain_main(50);
+   ggtest_drain_main(50);
    GtkRoot    *p_root = GTK_ROOT(s_fx.p_win);
    GtkPopover *p_pop  = NULL;
 
@@ -894,15 +860,15 @@ static void
 test_open_external_tall_list_closes_cleanly(void) {
    MappedFixture s_fx;
    mapped_fixture_open(&s_fx, 36);
-   fire(s_fx.p_win, "win.open-external");
+   ggtest_fire(s_fx.p_win, "win.open-external");
    GtkPopover *p_pop = find_open_external_popover(s_fx.p_win);
    g_assert_nonnull(p_pop);
    g_assert_cmpint(popover_button_count(p_pop), ==, 36);
    g_object_add_weak_pointer(G_OBJECT(p_pop), (gpointer *)&p_pop);
-   drain_main(300);
+   ggtest_drain_main(300);
    if (p_pop != NULL) {
       g_test_message("GTK kept the 36-row popover open: toggling it closed");
-      fire(s_fx.p_win, "win.open-external");
+      ggtest_fire(s_fx.p_win, "win.open-external");
    } else {
       g_test_message("GTK hid the 36-row popover itself");
    }
@@ -928,38 +894,38 @@ test_open_external_prefs_apply_live(void) {
 
    GgazeWindow *p_win = new_window();
    ggaze_window_open(p_win, p_file);
-   drain_main(200);
+   ggtest_drain_main(200);
 
    /* Baseline: 3 editors. */
-   fire(p_win, "win.open-external");
-   drain_main(200);
+   ggtest_fire(p_win, "win.open-external");
+   ggtest_drain_main(200);
    GtkPopover *p_pop = find_open_external_popover(p_win);
    g_assert_nonnull(p_pop);
    g_assert_cmpint(popover_button_count(p_pop), ==, 3);
-   fire(p_win, "win.open-external"); /* close */
-   drain_main(200);
+   ggtest_fire(p_win, "win.open-external"); /* close */
+   ggtest_drain_main(200);
    g_assert_null(find_open_external_popover(p_win));
 
    /* Change editors to 1 WITHOUT restarting the window. */
    reset_editors();
    set_named_editors(1);
-   drain_main(300); /* let changed::editors re-load the engine */
+   ggtest_drain_main(300); /* let changed::editors re-load the engine */
 
    /* Re-fire: the popover now reflects the single editor, live. */
-   fire(p_win, "win.open-external");
-   drain_main(200);
+   ggtest_fire(p_win, "win.open-external");
+   ggtest_drain_main(200);
    p_pop = find_open_external_popover(p_win);
    g_assert_nonnull(p_pop);
    g_assert_cmpint(popover_button_count(p_pop), ==, 1);
    g_assert_cmpstr(popover_button_label(p_pop, 0), ==, "1  GIMP");
-   fire(p_win, "win.open-external"); /* close */
-   drain_main(200);
+   ggtest_fire(p_win, "win.open-external"); /* close */
+   ggtest_drain_main(200);
 
    g_object_unref(p_file);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(300);
+   ggtest_drain_main(300);
    g_free(c_path);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
    reset_editors();
 }
 

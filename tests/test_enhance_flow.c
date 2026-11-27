@@ -140,13 +140,6 @@ copy_fixture(const char *c_dir, const char *c_name) {
  * rmdir, so a subtest that leaves a file behind -- an export still landing,
  * a permission not restored -- fails here instead of littering $TMPDIR. */
 
-static GdkTexture *
-viewer_texture(GgazeWindow *p_win) {
-   GtkStack  *p_stack = ggaze_window_get_stack(p_win);
-   GtkWidget *p_large = gtk_stack_get_child_by_name(p_stack, "large");
-   return (ggaze_viewer_get_texture(GGAZE_VIEWER(p_large)));
-}
-
 /* Take an OWNED reference on whatever the viewer is showing right now.
  *
  * Every texture pointer a subtest keeps across main-loop iterations goes
@@ -160,17 +153,17 @@ viewer_texture(GgazeWindow *p_win) {
  * borrowed pointer is a bet on the allocator not reusing the address; task
  * 3w0 measured that reuse happening in 9 runs out of 15.
  *
- * The g_assert_nonnull is deliberate rather than defensive. viewer_texture()
- * returns NULL before the first load lands and whenever the navigator has no
- * current file (window.c _load_current) -- a cache-missing navigation is NOT
- * one of those cases, it leaves the previous texture on screen until the new
- * one arrives, which is why no subtest here has ever produced NULL. Should
- * one ever do so, g_object_ref(NULL) would abort all the same (main() makes
- * criticals fatal) but blame G_IS_OBJECT inside GLib; failing here names the
- * step that had no texture to take. */
+ * The g_assert_nonnull is deliberate rather than defensive.
+ * ggtest_viewer_texture() returns NULL before the first load lands and whenever
+ * the navigator has no current file (window.c _load_current) -- a cache-missing
+ * navigation is NOT one of those cases, it leaves the previous texture on
+ * screen until the new one arrives, which is why no subtest here has ever
+ * produced NULL. Should one ever do so, g_object_ref(NULL) would abort all the
+ * same (main() makes criticals fatal) but blame G_IS_OBJECT inside GLib;
+ * failing here names the step that had no texture to take. */
 static GdkTexture *
 ref_viewer_texture(GgazeWindow *p_win) {
-   GdkTexture *p_tex = viewer_texture(p_win);
+   GdkTexture *p_tex = ggtest_viewer_texture(p_win);
    g_assert_nonnull(p_tex);
    return (g_object_ref(p_tex));
 }
@@ -293,7 +286,8 @@ wait_for_settled(GgazeWindow *p_win) {
  * that follows a preview, wait_for_settled). */
 static void
 wait_for_texture_change(GgazeWindow *p_win, GdkTexture *p_before) {
-   for (guint u = 0; u < 5000 && viewer_texture(p_win) == p_before; u++) {
+   for (guint u = 0; u < 5000 && ggtest_viewer_texture(p_win) == p_before;
+        u++) {
       g_main_context_iteration(g_main_context_default(), FALSE);
       g_usleep(1000);
    }
@@ -723,7 +717,7 @@ test_panel_cards_track_mask_and_thumbnails_stay(void) {
    fire(p_win, "win.enhance-3");
    wait_for_texture_change(p_win, p_orig);
    ggtest_drain_main(300); /* let the second apply land too */
-   g_assert_true(viewer_texture(p_win) != p_orig);
+   g_assert_true(ggtest_viewer_texture(p_win) != p_orig);
    g_assert_true(
       gtk_widget_has_css_class(find_card(p_panel, 0), "ggaze-enhance-on"));
    g_assert_true(
@@ -1068,7 +1062,7 @@ test_apply_is_async_and_original_untouched(void) {
     * synchronous; only the GEGL processing is offloaded). */
    g_assert_true(ggaze_window_enhance_is_dirty(p_win));
    wait_for_texture_change(p_win, p_orig_tex);
-   g_assert_true(viewer_texture(p_win) != p_orig_tex);
+   g_assert_true(ggtest_viewer_texture(p_win) != p_orig_tex);
    g_assert_true(ggaze_window_enhance_is_dirty(p_win));
 
    gsize u_after_len;
@@ -1110,7 +1104,7 @@ test_toggle_off_resets_to_original(void) {
    wait_for_texture_change(p_win, p_enhanced_tex);
    g_assert_false(ggaze_window_enhance_is_dirty(p_win));
    /* Back to the (cache-hit, synchronous) original texture. */
-   g_assert_true(viewer_texture(p_win) == p_orig_tex);
+   g_assert_true(ggtest_viewer_texture(p_win) == p_orig_tex);
 
    g_object_unref(p_file);
    gtk_window_destroy(GTK_WINDOW(p_win));
@@ -1134,14 +1128,14 @@ assert_crop_enter_refused_under_hold(GgazeWindow *p_win, GdkTexture *p_orig,
                                      GdkTexture *p_enhanced) {
    fire(p_win, "win.crop");
    g_assert_cmpint(ggaze_window_get_tool(p_win), ==, GGAZE_TOOL_CROP);
-   g_assert_true(viewer_texture(p_win) == p_enhanced);
+   g_assert_true(ggtest_viewer_texture(p_win) == p_enhanced);
    ggaze_window_set_hold_original(p_win, TRUE);
-   g_assert_true(viewer_texture(p_win) == p_orig);
+   g_assert_true(ggtest_viewer_texture(p_win) == p_orig);
    g_assert_true(ggaze_window_tool_key(p_win, GDK_KEY_Return, 0));
    g_assert_cmpint(ggaze_window_get_tool(p_win), ==, GGAZE_TOOL_CROP);
    g_assert_true(g_str_has_prefix(status_text(p_win), "Release Space"));
    ggaze_window_set_hold_original(p_win, FALSE);
-   g_assert_true(viewer_texture(p_win) == p_enhanced);
+   g_assert_true(ggtest_viewer_texture(p_win) == p_enhanced);
    g_assert_true(ggaze_window_tool_key(p_win, GDK_KEY_Return, 0));
    g_assert_cmpint(ggaze_window_get_tool(p_win), ==, GGAZE_TOOL_NONE);
    g_assert_true(g_str_has_prefix(status_text(p_win), "Crop removed"));
@@ -1170,16 +1164,16 @@ test_hold_space_compares_then_restores(void) {
    g_assert_true(p_enhanced_tex != p_orig_tex);
 
    ggaze_window_set_hold_original(p_win, TRUE);
-   g_assert_true(viewer_texture(p_win) == p_orig_tex);
+   g_assert_true(ggtest_viewer_texture(p_win) == p_orig_tex);
    g_assert_true(ggaze_window_enhance_is_dirty(p_win)); /* unchanged by hold */
 
    ggaze_window_set_hold_original(p_win, FALSE);
-   g_assert_true(viewer_texture(p_win) == p_enhanced_tex);
+   g_assert_true(ggtest_viewer_texture(p_win) == p_enhanced_tex);
    g_assert_true(ggaze_window_enhance_is_dirty(p_win));
 
    /* Key-repeat guard: re-requesting the same state is a no-op. */
    ggaze_window_set_hold_original(p_win, FALSE);
-   g_assert_true(viewer_texture(p_win) == p_enhanced_tex);
+   g_assert_true(ggtest_viewer_texture(p_win) == p_enhanced_tex);
 
    assert_crop_enter_refused_under_hold(p_win, p_orig_tex, p_enhanced_tex);
 
@@ -1263,7 +1257,7 @@ test_info_plots_preview(void) {
    wait_for_plot_of(p_win, p_mod); /* the preview, not the file's pixels */
 
    ggaze_window_set_hold_original(p_win, TRUE);
-   g_assert_true(viewer_texture(p_win) == p_orig);
+   g_assert_true(ggtest_viewer_texture(p_win) == p_orig);
    wait_for_plot_of(p_win, p_orig); /* follows hold-Space ... */
    ggaze_window_set_hold_original(p_win, FALSE);
    wait_for_plot_of(p_win, p_mod); /* ... and the release */
@@ -1308,9 +1302,9 @@ assert_hold_cycle_works(GgazeWindow *p_win) {
    g_assert_true(p_mod != p_orig);
 
    ggaze_window_set_hold_original(p_win, TRUE);
-   g_assert_true(viewer_texture(p_win) == p_orig);
+   g_assert_true(ggtest_viewer_texture(p_win) == p_orig);
    ggaze_window_set_hold_original(p_win, FALSE);
-   g_assert_true(viewer_texture(p_win) == p_mod);
+   g_assert_true(ggtest_viewer_texture(p_win) == p_mod);
 
    g_object_unref(p_orig);
    g_object_unref(p_mod);
@@ -1331,10 +1325,10 @@ test_hold_flag_not_stuck_after_mask_cleared(void) {
    GdkTexture *p_orig_tex = ref_viewer_texture(p_win);
    fire(p_win, "win.enhance-1");
    wait_for_texture_change(p_win, p_orig_tex);
-   g_assert_true(viewer_texture(p_win) != p_orig_tex);
+   g_assert_true(ggtest_viewer_texture(p_win) != p_orig_tex);
 
    ggaze_window_set_hold_original(p_win, TRUE); /* Space down */
-   g_assert_true(viewer_texture(p_win) == p_orig_tex);
+   g_assert_true(ggtest_viewer_texture(p_win) == p_orig_tex);
 
    /* Mask cleared WHILE Space is still down -- toggling the last enabled
     * preset back off, the path that does not go through _enhance_discard. */
@@ -1765,7 +1759,7 @@ test_grid_select_gates_dirty_enhance(void) {
     * original under a preview the user has not been asked about yet. */
    g_assert_true(ggaze_window_enhance_is_dirty(fx.p_win));
    assert_showing(fx.p_win, "plain.jpg");
-   g_assert_true(viewer_texture(fx.p_win) != fx.p_orig);
+   g_assert_true(ggtest_viewer_texture(fx.p_win) != fx.p_orig);
    answer_prompt(&fx, "Cancel"); /* leave no dialog behind for later subtests */
 
    /* Positive control, so the assertions above cannot pass merely because the
@@ -1872,7 +1866,7 @@ test_cancel_keeps_preview_and_frees_ctx(void) {
 
    g_assert_true(ggaze_window_enhance_is_dirty(fx.p_win)); /* preview kept */
    assert_showing(fx.p_win, "plain.jpg");                  /* did not move */
-   g_assert_true(viewer_texture(fx.p_win) == fx.p_mod);    /* still shown */
+   g_assert_true(ggtest_viewer_texture(fx.p_win) == fx.p_mod); /* still shown */
    assert_ref_settled(&fx);
 
    fixture_teardown(&fx);
@@ -1970,7 +1964,7 @@ test_closing_the_prompt_keeps_the_preview(void) {
                     0);
    g_assert_true(ggaze_window_enhance_is_dirty(fx.p_win)); /* preview kept */
    assert_showing(fx.p_win, "plain.jpg");                  /* select not run */
-   g_assert_true(viewer_texture(fx.p_win) == fx.p_mod);    /* still shown */
+   g_assert_true(ggtest_viewer_texture(fx.p_win) == fx.p_mod); /* still shown */
    assert_ref_settled(&fx); /* the ctx was released, not orphaned */
    g_assert_true(ggtest_is_open_toplevel(GTK_WINDOW(fx.p_win)));
 
@@ -2057,7 +2051,7 @@ test_failed_save_keeps_preview_and_aborts(void) {
    g_free(c_out);
    /* ... so the preview is still there to retry with ... */
    g_assert_true(ggaze_window_enhance_is_dirty(fx.p_win));
-   g_assert_true(viewer_texture(fx.p_win) == fx.p_mod);
+   g_assert_true(ggtest_viewer_texture(fx.p_win) == fx.p_mod);
    /* ... and the continuation was aborted, not run. */
    assert_showing(fx.p_win, "plain.jpg");
    assert_ref_settled(&fx);
@@ -2083,7 +2077,7 @@ test_activating_current_cell_does_not_prompt(void) {
                     0);
    g_assert_true(ggaze_window_enhance_is_dirty(fx.p_win));
    assert_showing(fx.p_win, "plain.jpg");
-   g_assert_true(viewer_texture(fx.p_win) == fx.p_mod);
+   g_assert_true(ggtest_viewer_texture(fx.p_win) == fx.p_mod);
    assert_ref_settled(&fx);
 
    fixture_teardown(&fx);
@@ -2109,8 +2103,8 @@ test_toggle_view_keeps_dirty_preview(void) {
    g_assert_cmpuint(ggtest_count_dialogs(GTK_WINDOW(fx.p_win), "Cancel"), ==,
                     0);
    g_assert_true(ggaze_window_enhance_is_dirty(fx.p_win));
-   g_assert_true(viewer_texture(fx.p_win) != fx.p_orig);
-   g_assert_true(viewer_texture(fx.p_win) == fx.p_mod);
+   g_assert_true(ggtest_viewer_texture(fx.p_win) != fx.p_orig);
+   g_assert_true(ggtest_viewer_texture(fx.p_win) == fx.p_mod);
 
    fixture_teardown(&fx);
 }
@@ -2490,7 +2484,7 @@ test_close_request_failed_save_keeps_window(void) {
 
    g_assert_true(ggtest_is_open_toplevel(GTK_WINDOW(fx.p_win)));
    g_assert_true(ggaze_window_enhance_is_dirty(fx.p_win));
-   g_assert_true(viewer_texture(fx.p_win) == fx.p_mod);
+   g_assert_true(ggtest_viewer_texture(fx.p_win) == fx.p_mod);
 
    b_stop = FALSE; /* still blocked, and re-asks rather than going quiet */
    g_signal_emit_by_name(fx.p_win, "close-request", &b_stop);
@@ -2523,7 +2517,7 @@ test_cache_miss_reload_keeps_dirty_preview(void) {
    g_assert_cmpuint(ggtest_count_dialogs(GTK_WINDOW(fx.p_win), "Cancel"), ==,
                     0);
    g_assert_true(ggaze_window_enhance_is_dirty(fx.p_win));
-   g_assert_true(viewer_texture(fx.p_win) == fx.p_mod);
+   g_assert_true(ggtest_viewer_texture(fx.p_win) == fx.p_mod);
 
    /* Proof the async load really landed (rather than the assertion above
     * passing because nothing ever repainted): hold-Space reads the ORIGINAL
@@ -2543,12 +2537,12 @@ test_cache_miss_reload_keeps_dirty_preview(void) {
     * viewer's reference underneath it. Putting a drain in that gap would
     * restore exactly the dangling comparison 3w0 removed; take an owned ref
     * through ref_viewer_texture() instead, as the rest of the file does. */
-   GdkTexture *p_reloaded = viewer_texture(fx.p_win);
+   GdkTexture *p_reloaded = ggtest_viewer_texture(fx.p_win);
    g_assert_nonnull(p_reloaded);
    g_assert_true(p_reloaded != fx.p_mod);
    g_assert_true(p_reloaded != fx.p_orig);
    ggaze_window_set_hold_original(fx.p_win, FALSE);
-   g_assert_true(viewer_texture(fx.p_win) == fx.p_mod);
+   g_assert_true(ggtest_viewer_texture(fx.p_win) == fx.p_mod);
 
    fixture_teardown(&fx);
 }
@@ -3158,7 +3152,8 @@ test_manual_save_clears_dirty_until_next_change(void) {
    wait_for_status_prefix(fx.p_win, "Saved");
    g_free(c_out);
    g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win));
-   g_assert_true(viewer_texture(fx.p_win) == fx.p_mod); /* still on screen */
+   g_assert_true(ggtest_viewer_texture(fx.p_win) ==
+                 fx.p_mod); /* still on screen */
 
    /* Another preset on top: dirty again ... */
    fire(fx.p_win, "win.enhance-2");
@@ -3204,7 +3199,7 @@ test_esc_never_discards_the_edit(void) {
    fire(fx.p_win, "win.back");
    g_assert_null(find_panel(fx.p_win));
    g_assert_true(ggaze_window_enhance_is_dirty(fx.p_win));
-   g_assert_true(viewer_texture(fx.p_win) == fx.p_mod);
+   g_assert_true(ggtest_viewer_texture(fx.p_win) == fx.p_mod);
    g_assert_true(g_str_has_prefix(status_text(fx.p_win), "Edit panel closed"));
    fire(fx.p_win, "win.back"); /* large -> grid, nothing discarded */
    ggtest_drain_main(200);
@@ -3215,7 +3210,7 @@ test_esc_never_discards_the_edit(void) {
    fire(fx.p_win, "win.toggle-view"); /* back: the edit is still there */
    ggtest_drain_main(200);
    g_assert_true(ggaze_window_enhance_is_dirty(fx.p_win));
-   g_assert_true(viewer_texture(fx.p_win) == fx.p_mod);
+   g_assert_true(ggtest_viewer_texture(fx.p_win) == fx.p_mod);
    fixture_teardown(&fx);
 }
 
@@ -3237,12 +3232,12 @@ test_zero_zooms_and_x_reverts(void) {
    fire(fx.p_win, "win.zoom-reset");
    ggtest_drain_main(200);
    g_assert_true(ggaze_window_enhance_is_dirty(fx.p_win)); /* kept */
-   g_assert_true(viewer_texture(fx.p_win) == fx.p_mod);
+   g_assert_true(ggtest_viewer_texture(fx.p_win) == fx.p_mod);
    fire(fx.p_win, "win.edit-revert");
    ggtest_drain_main(200);
    g_assert_true(g_str_has_prefix(status_text(fx.p_win), "Reverted"));
    g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win));
-   g_assert_true(viewer_texture(fx.p_win) == fx.p_orig);
+   g_assert_true(ggtest_viewer_texture(fx.p_win) == fx.p_orig);
    g_assert_true(find_panel(fx.p_win) == p_panel);
    g_assert_nonnull(find_label_prefix(p_panel, "No edits yet"));
    fire(fx.p_win, "win.edit-revert"); /* nothing left */
@@ -3405,7 +3400,7 @@ static void
 wait_for_texture_size(GgazeWindow *p_win, gint i_w, gint i_h) {
    GGTEST_WAIT_FOR_TEXTURE(p_win, i_w, i_h);
    ggtest_drain_main(50);
-   GdkTexture *p_tex = viewer_texture(p_win);
+   GdkTexture *p_tex = ggtest_viewer_texture(p_win);
    g_assert_nonnull(p_tex);
    g_assert_cmpint(gdk_texture_get_width(p_tex), ==, i_w);
    g_assert_cmpint(gdk_texture_get_height(p_tex), ==, i_h);
@@ -3422,7 +3417,7 @@ tool_fx_close(ToolFx *p_fx) {
 
 static void
 assert_texture_size(GgazeWindow *p_win, gint i_w, gint i_h) {
-   GdkTexture *p_tex = viewer_texture(p_win);
+   GdkTexture *p_tex = ggtest_viewer_texture(p_win);
    g_assert_nonnull(p_tex);
    g_assert_cmpint(gdk_texture_get_width(p_tex), ==, i_w);
    g_assert_cmpint(gdk_texture_get_height(p_tex), ==, i_h);
@@ -3447,7 +3442,7 @@ touch_file(const char *c_path) {
 static void
 wait_for_fresh_texture(GgazeWindow *p_win, GdkTexture *p_a, GdkTexture *p_b) {
    for (guint u = 0; u < 5000; u++) {
-      GdkTexture *p_tex = viewer_texture(p_win);
+      GdkTexture *p_tex = ggtest_viewer_texture(p_win);
       if (p_tex != NULL && p_tex != p_a && p_tex != p_b) {
          break;
       }
@@ -3455,7 +3450,7 @@ wait_for_fresh_texture(GgazeWindow *p_win, GdkTexture *p_a, GdkTexture *p_b) {
       g_usleep(1000);
    }
    ggtest_drain_main(50);
-   GdkTexture *p_tex = viewer_texture(p_win);
+   GdkTexture *p_tex = ggtest_viewer_texture(p_win);
    g_assert_nonnull(p_tex);
    g_assert_true(p_tex != p_a && p_tex != p_b);
 }
@@ -3541,7 +3536,7 @@ test_rotate_cw_repeats_to_the_original(void) {
    g_assert_nonnull(g_strstr_len(window_title(fx.p_win), -1, "90° CCW"));
    fire_and_wait(fx.p_win, "win.rotate-cw");
    g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win));
-   g_assert_true(viewer_texture(fx.p_win) == fx.p_orig);
+   g_assert_true(ggtest_viewer_texture(fx.p_win) == fx.p_orig);
    g_assert_null(g_strstr_len(window_title(fx.p_win), -1, "°"));
    tool_fx_close(&fx);
 }
@@ -3617,7 +3612,7 @@ test_dirty_rotate_gates_navigation(void) {
    answer_prompt(&fx, "Cancel");
    assert_showing(fx.p_win, "plain.jpg");
    g_assert_true(ggaze_window_enhance_is_dirty(fx.p_win));
-   g_assert_true(viewer_texture(fx.p_win) == fx.p_mod);
+   g_assert_true(ggtest_viewer_texture(fx.p_win) == fx.p_mod);
    assert_ref_settled(&fx);
    fire(fx.p_win, "win.next");
    answer_prompt(&fx, "Discard");
@@ -3636,7 +3631,7 @@ test_crop_keys_then_enter_commits(void) {
    tool_fx_open(&fx, FALSE);
    fire(fx.p_win, "win.crop");
    g_assert_cmpint(ggaze_window_get_tool(fx.p_win), ==, GGAZE_TOOL_CROP);
-   g_assert_true(viewer_texture(fx.p_win) == fx.p_orig);
+   g_assert_true(ggtest_viewer_texture(fx.p_win) == fx.p_orig);
    g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win));
    g_assert_true(g_str_has_prefix(status_text(fx.p_win), "Crop"));
    for (guint u = 0; u < 10; u++) {
@@ -3676,7 +3671,7 @@ test_crop_esc_and_toggle_cancel(void) {
    tool_key(fx.p_win, GDK_KEY_Escape);
    g_assert_cmpint(ggaze_window_get_tool(fx.p_win), ==, GGAZE_TOOL_NONE);
    g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win));
-   g_assert_true(viewer_texture(fx.p_win) == fx.p_orig);
+   g_assert_true(ggtest_viewer_texture(fx.p_win) == fx.p_orig);
    g_assert_cmpstr(status_text(fx.p_win), ==, "Crop cancelled");
    fire(fx.p_win, "win.crop");
    g_assert_cmpint(ggaze_window_get_tool(fx.p_win), ==, GGAZE_TOOL_CROP);
@@ -3716,12 +3711,12 @@ test_crop_tool_holds_animation_first_frame(void) {
    g_object_unref(p_file);
    g_free(c_path);
    GgazeViewer *p_v    = GGTEST_WAIT_FOR_VIEW(p_win, 8, 6);
-   GdkTexture  *p_orig = viewer_texture(p_win);
+   GdkTexture  *p_orig = ggtest_viewer_texture(p_win);
    g_assert_true(ggaze_viewer_is_animating(p_v));
 
    fire(p_win, "win.crop");
    g_assert_cmpint(ggaze_window_get_tool(p_win), ==, GGAZE_TOOL_CROP);
-   g_assert_true(viewer_texture(p_win) == p_orig);
+   g_assert_true(ggtest_viewer_texture(p_win) == p_orig);
    g_assert_false(ggaze_viewer_is_animating(p_v));
    g_assert_true(ggaze_viewer_get_frame(p_v) == p_orig);
    ggtest_drain_main(250); /* more than two of the fixture's 100 ms frames */
@@ -3737,7 +3732,7 @@ test_crop_tool_holds_animation_first_frame(void) {
    tool_key(p_win, GDK_KEY_Return); /* the whole image: no crop */
    g_assert_cmpint(ggaze_window_get_tool(p_win), ==, GGAZE_TOOL_NONE);
    ggtest_drain_main(100);
-   g_assert_true(viewer_texture(p_win) == p_orig);
+   g_assert_true(ggtest_viewer_texture(p_win) == p_orig);
    g_assert_true(ggaze_viewer_is_animating(p_v));
    gtk_window_destroy(GTK_WINDOW(p_win));
    ggtest_drain_main(300);
@@ -3856,7 +3851,7 @@ test_straighten_nudge_and_autocrop(void) {
    g_assert_true(g_str_has_prefix(status_text(fx.p_win), "Straighten 0.0° —"));
    tool_key_and_wait(fx.p_win, GDK_KEY_l);
    tool_key_and_wait(fx.p_win, GDK_KEY_l);
-   GdkTexture *p_tex = viewer_texture(fx.p_win);
+   GdkTexture *p_tex = ggtest_viewer_texture(fx.p_win);
    g_assert_cmpint(gdk_texture_get_width(p_tex), <, TOOL_W);
    g_assert_cmpint(gdk_texture_get_height(p_tex), <, TOOL_H);
    g_assert_nonnull(
@@ -3864,7 +3859,7 @@ test_straighten_nudge_and_autocrop(void) {
    g_assert_true(g_str_has_prefix(status_text(fx.p_win), "Straighten 1.0"));
    g_assert_false(ggaze_window_tool_key(fx.p_win, GDK_KEY_A, GDK_SHIFT_MASK));
    tool_key_and_wait(fx.p_win, GDK_KEY_a); /* auto-crop off */
-   p_tex = viewer_texture(fx.p_win);
+   p_tex = ggtest_viewer_texture(fx.p_win);
    g_assert_cmpint(gdk_texture_get_width(p_tex), >, TOOL_W);
    g_assert_cmpint(gdk_texture_get_height(p_tex), >, TOOL_H);
    tool_key_and_wait(fx.p_win, GDK_KEY_minus); /* back to 0.5 CW */
@@ -3884,7 +3879,7 @@ test_straighten_nudge_and_autocrop(void) {
    fire(fx.p_win, "win.edit-revert"); /* x: the one key that reverts */
    ggtest_drain_main(100);
    g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win));
-   g_assert_true(viewer_texture(fx.p_win) == fx.p_orig);
+   g_assert_true(ggtest_viewer_texture(fx.p_win) == fx.p_orig);
    tool_fx_close(&fx);
 }
 
@@ -3964,7 +3959,7 @@ test_tool_refuses_switch_and_turn_while_active(void) {
    fire(fx.p_win, "win.rotate-cw");
    tool_key(fx.p_win, GDK_KEY_bracketleft);
    ggtest_drain_main(200);
-   g_assert_true(viewer_texture(fx.p_win) == fx.p_orig);
+   g_assert_true(ggtest_viewer_texture(fx.p_win) == fx.p_orig);
    g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win));
    tool_key(fx.p_win, GDK_KEY_Escape);
    fire(fx.p_win, "win.straighten");
@@ -4204,7 +4199,7 @@ test_straighten_drag_end_without_begin_is_ignored(void) {
    ggaze_window_tool_drag(fx.p_win, GGAZE_VIEWER_DRAG_END, g.d_x + 300 * d_s,
                           g.d_y + 200 * d_s);
    ggtest_drain_main(300);
-   g_assert_true(viewer_texture(fx.p_win) == fx.p_orig);
+   g_assert_true(ggtest_viewer_texture(fx.p_win) == fx.p_orig);
    g_assert_null(g_strstr_len(window_title(fx.p_win), -1, "straighten"));
    /* A zero angle has no direction (it used to read "0.0° CW"). */
    g_assert_true(g_str_has_prefix(status_text(fx.p_win), "Straighten 0.0° —"));
@@ -4662,7 +4657,7 @@ test_hidden_panel_in_the_grid_is_inert(void) {
    g_assert_cmpint(ggaze_window_get_key_mode(fx.p_win), ==,
                    GGAZE_KEY_MODE_PANEL);
    g_assert_true(ggaze_window_enhance_is_dirty(fx.p_win));
-   g_assert_true(viewer_texture(fx.p_win) == fx.p_mod);
+   g_assert_true(ggtest_viewer_texture(fx.p_win) == fx.p_mod);
    fire(fx.p_win, "win.back"); /* now Esc closes it, keeping the edit */
    g_assert_null(find_panel(fx.p_win));
    g_assert_true(ggaze_window_enhance_is_dirty(fx.p_win));
@@ -4770,7 +4765,7 @@ test_undo_redo_a_preset(void) {
    edit_key_and_wait(fx.p_win, GDK_KEY_u, 0);
    assert_status_prefix(fx.p_win, "Undid: Auto-fix on");
    g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win));
-   g_assert_true(viewer_texture(fx.p_win) == fx.p_orig);
+   g_assert_true(ggtest_viewer_texture(fx.p_win) == fx.p_orig);
    g_assert_null(g_strstr_len(window_title(fx.p_win), -1, "Auto-fix"));
    assert_history_buttons(fx.p_win, FALSE, TRUE);
    edit_key(fx.p_win, GDK_KEY_u, 0); /* nothing left */
@@ -4903,7 +4898,8 @@ test_undo_redo_a_straighten(void) {
    assert_status_prefix(fx.p_win, "Redid: straighten 1.0° CW");
    g_assert_true(ggaze_window_enhance_is_dirty(fx.p_win));
    /* The title names the state once its render has landed. */
-   g_assert_cmpint(gdk_texture_get_width(viewer_texture(fx.p_win)), <, TOOL_W);
+   g_assert_cmpint(gdk_texture_get_width(ggtest_viewer_texture(fx.p_win)), <,
+                   TOOL_W);
    g_assert_nonnull(g_strstr_len(window_title(fx.p_win), -1, "1.0°"));
    tool_fx_close(&fx);
 }
@@ -5375,12 +5371,12 @@ test_discard_ends_the_straighten_tool(void) {
    ggtest_click_button(find_action_button(p_panel, "win.edit-revert"));
    ggtest_drain_main(300);
    g_assert_cmpint(ggaze_window_get_tool(fx.p_win), ==, GGAZE_TOOL_NONE);
-   g_assert_true(viewer_texture(fx.p_win) == fx.p_orig);
+   g_assert_true(ggtest_viewer_texture(fx.p_win) == fx.p_orig);
    g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win));
    g_assert_false(ggaze_window_tool_key(fx.p_win, GDK_KEY_l, 0)); /* no tool */
    ggtest_drain_main(300);
    g_assert_null(g_strstr_len(window_title(fx.p_win), -1, "straighten"));
-   g_assert_true(viewer_texture(fx.p_win) == fx.p_orig);
+   g_assert_true(ggtest_viewer_texture(fx.p_win) == fx.p_orig);
    /* x is the same discard; `0` under the tool is only a zoom now. */
    fire(fx.p_win, "win.straighten");
    tool_key_and_wait(fx.p_win, GDK_KEY_h);
@@ -5393,7 +5389,7 @@ test_discard_ends_the_straighten_tool(void) {
    g_assert_false(ggaze_window_tool_key(fx.p_win, GDK_KEY_l, 0));
    ggtest_drain_main(300);
    g_assert_null(g_strstr_len(window_title(fx.p_win), -1, "straighten"));
-   g_assert_true(viewer_texture(fx.p_win) == fx.p_orig);
+   g_assert_true(ggtest_viewer_texture(fx.p_win) == fx.p_orig);
    g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win));
    tool_fx_close(&fx);
 }
@@ -5416,12 +5412,12 @@ test_discard_ends_the_crop_tool_and_its_turn(void) {
    ggtest_click_button(find_action_button(p_panel, "win.edit-revert"));
    ggtest_drain_main(300);
    g_assert_cmpint(ggaze_window_get_tool(fx.p_win), ==, GGAZE_TOOL_NONE);
-   g_assert_true(viewer_texture(fx.p_win) == fx.p_orig);
+   g_assert_true(ggtest_viewer_texture(fx.p_win) == fx.p_orig);
    g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win));
    g_assert_false(ggaze_window_tool_key(fx.p_win, GDK_KEY_Return, 0));
    fire(fx.p_win, "win.enter-large"); /* what a real Enter activates */
    ggtest_drain_main(300);
-   g_assert_true(viewer_texture(fx.p_win) == fx.p_orig);
+   g_assert_true(ggtest_viewer_texture(fx.p_win) == fx.p_orig);
    g_assert_null(g_strstr_len(window_title(fx.p_win), -1, "90°"));
    g_assert_null(g_strstr_len(window_title(fx.p_win), -1, "crop"));
    g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win));
@@ -5552,7 +5548,7 @@ test_straighten_drag_refused_while_rendering(void) {
    ggaze_window_tool_drag(fx.p_win, GGAZE_VIEWER_DRAG_END, g.d_x + 150 * d_s,
                           g.d_y + 117.63 * d_s);
    ggtest_drain_main(300);
-   g_assert_true(viewer_texture(fx.p_win) == fx.p_orig);
+   g_assert_true(ggtest_viewer_texture(fx.p_win) == fx.p_orig);
    g_assert_null(g_strstr_len(window_title(fx.p_win), -1, "straighten"));
    g_assert_true(g_str_has_prefix(status_text(fx.p_win), "Straighten 0.0° —"));
    tool_key(fx.p_win, GDK_KEY_Escape);
@@ -5575,7 +5571,7 @@ test_straighten_drag_refused_while_holding_original(void) {
    GdkTexture *p_tilted = ref_viewer_texture(fx.p_win);
    ggaze_window_set_hold_original(fx.p_win, TRUE);
    ggtest_drain_main(50);
-   g_assert_true(viewer_texture(fx.p_win) == fx.p_orig);
+   g_assert_true(ggtest_viewer_texture(fx.p_win) == fx.p_orig);
    GgazeViewerGeom g;
    g_assert_true(ggaze_viewer_get_geometry(p_v, &g));
    gdouble d_s = g.d_scale;
@@ -5587,10 +5583,10 @@ test_straighten_drag_refused_while_holding_original(void) {
    ggtest_drain_main(300);
    g_assert_nonnull(
       g_strstr_len(window_title(fx.p_win), -1, "straighten 1.0° CW"));
-   g_assert_true(viewer_texture(fx.p_win) == fx.p_orig); /* still held */
+   g_assert_true(ggtest_viewer_texture(fx.p_win) == fx.p_orig); /* still held */
    ggaze_window_set_hold_original(fx.p_win, FALSE);
    ggtest_drain_main(50);
-   g_assert_true(viewer_texture(fx.p_win) == p_tilted);
+   g_assert_true(ggtest_viewer_texture(fx.p_win) == p_tilted);
    g_assert_true(ggaze_viewer_get_geometry(p_v, &g));
    d_s = g.d_scale;
    ggaze_window_tool_drag(fx.p_win, GGAZE_VIEWER_DRAG_BEGIN, g.d_x + 50 * d_s,
@@ -5707,7 +5703,7 @@ test_gate_discard_ends_the_straighten_tool(void) {
    g_assert_nonnull(g_strstr_len(window_title(fx.p_win), -1, "tool.png"));
    g_assert_cmpint(ggaze_window_get_tool(fx.p_win), ==, GGAZE_TOOL_NONE);
    g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win));
-   g_assert_true(viewer_texture(fx.p_win) == fx.p_orig);
+   g_assert_true(ggtest_viewer_texture(fx.p_win) == fx.p_orig);
    g_assert_null(g_strstr_len(window_title(fx.p_win), -1, "straighten"));
    g_assert_false(ggaze_window_tool_key(fx.p_win, GDK_KEY_l, 0)); /* no tool */
    ggtest_drain_main(300);
@@ -5772,7 +5768,7 @@ test_slideshow_discard_ends_the_tool(void) {
    ggtest_drain_main(600);  /* at least one tick */
    g_assert_cmpint(ggaze_window_get_tool(fx.p_win), ==, GGAZE_TOOL_NONE);
    g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win));
-   g_assert_true(viewer_texture(fx.p_win) == fx.p_orig);
+   g_assert_true(ggtest_viewer_texture(fx.p_win) == fx.p_orig);
    g_assert_null(g_strstr_len(window_title(fx.p_win), -1, "straighten"));
    g_assert_null(g_strstr_len(window_title(fx.p_win), -1, "crop"));
    g_assert_false(ggaze_window_tool_key(fx.p_win, GDK_KEY_l, 0)); /* no tool */
@@ -5809,7 +5805,7 @@ test_failed_render_ends_the_tool(void) {
    g_assert_cmpint(ggaze_window_get_tool(fx.p_win), ==, GGAZE_TOOL_NONE);
    g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win));
    g_assert_null(g_strstr_len(window_title(fx.p_win), -1, "straighten"));
-   g_assert_true(viewer_texture(fx.p_win) == fx.p_orig);
+   g_assert_true(ggtest_viewer_texture(fx.p_win) == fx.p_orig);
    g_assert_false(ggaze_window_tool_key(fx.p_win, GDK_KEY_l, 0)); /* no tool */
    ggtest_drain_main(300);
    g_assert_null(g_strstr_len(window_title(fx.p_win), -1, "straighten"));
@@ -5857,7 +5853,7 @@ test_refused_drag_begin_grabs_nothing(void) {
                           g.d_y + 150 * d_s);
    ggaze_window_set_hold_original(fx.p_win, TRUE);
    ggtest_drain_main(50);
-   g_assert_true(viewer_texture(fx.p_win) == fx.p_orig);
+   g_assert_true(ggtest_viewer_texture(fx.p_win) == fx.p_orig);
    ggaze_window_tool_drag(fx.p_win, GGAZE_VIEWER_DRAG_BEGIN, g.d_x + 100 * d_s,
                           g.d_y + 100 * d_s);
    g_assert_true(g_str_has_prefix(status_text(fx.p_win), "Release Space"));
@@ -5900,7 +5896,7 @@ test_crop_overlay_survives_a_touch(void) {
    touch_file(fx.c_path);
    ggaze_window_clear_texture_cache(fx.p_win); /* the entry is gone */
    ggtest_drain_main(400); /* past the monitor's debounce: no rescan */
-   g_assert_true(viewer_texture(fx.p_win) == fx.p_orig);
+   g_assert_true(ggtest_viewer_texture(fx.p_win) == fx.p_orig);
    g_assert_cmpint(ggaze_window_get_tool(fx.p_win), ==, GGAZE_TOOL_CROP);
    fire_and_wait(fx.p_win, "win.enhance-1"); /* a preset under the tool */
    GdkTexture *p_render = ref_viewer_texture(fx.p_win);
@@ -5985,7 +5981,7 @@ test_rewritten_file_rebases_the_crop_tool(void) {
    fire_and_wait(fx.p_win, "win.enhance-1"); /* the decode says 400x300 */
    revert_edits(fx.p_win);                   /* x: discarded, original */
    ggtest_drain_main(100);
-   g_assert_true(viewer_texture(fx.p_win) == fx.p_orig);
+   g_assert_true(ggtest_viewer_texture(fx.p_win) == fx.p_orig);
    rewrite_as_200x150(fx.c_path);
    wait_for_texture_size(fx.p_win, 200, 150); /* the rescan reloaded it */
    g_assert_nonnull(g_strstr_len(window_title(fx.p_win), -1, "tool.png"));
@@ -6077,22 +6073,22 @@ test_rewrite_under_a_preset_rerenders(void) {
    ggtest_drain_main(700); /* past the monitor's debounce: the copy's
                             * rescan, with a fresh entry: no re-render */
    g_assert_cmpuint(enhance_ctrl_get_render_count(ctrl(fx.p_win)), ==, 1);
-   g_assert_true(viewer_texture(fx.p_win) == p_r1);
+   g_assert_true(ggtest_viewer_texture(fx.p_win) == p_r1);
    rewrite_as_200x150(fx.c_path);
    wait_for_texture_size(fx.p_win, 200, 150); /* a new render, new size */
-   g_assert_true(viewer_texture(fx.p_win) != p_r1);
+   g_assert_true(ggtest_viewer_texture(fx.p_win) != p_r1);
    g_assert_cmpuint(enhance_ctrl_get_render_count(ctrl(fx.p_win)), ==, 2);
    g_assert_nonnull(g_strstr_len(window_title(fx.p_win), -1, "Auto-fix"));
    GdkTexture *p_r2 = ref_viewer_texture(fx.p_win);
    ggaze_window_set_hold_original(fx.p_win, TRUE);
    ggtest_drain_main(50);
-   GdkTexture *p_held = viewer_texture(fx.p_win);
+   GdkTexture *p_held = ggtest_viewer_texture(fx.p_win);
    g_assert_nonnull(p_held);
    g_assert_true(p_held != p_r2 && p_held != fx.p_orig); /* the new one */
    assert_texture_size(fx.p_win, 200, 150);
    ggaze_window_set_hold_original(fx.p_win, FALSE);
    ggtest_drain_main(50);
-   g_assert_true(viewer_texture(fx.p_win) == p_r2);
+   g_assert_true(ggtest_viewer_texture(fx.p_win) == p_r2);
    g_object_unref(p_r2);
    g_object_unref(p_r1);
    tool_fx_close(&fx);
@@ -6376,7 +6372,7 @@ test_crop_tool_follows_a_render_of_another_size(void) {
    wait_for_status_dismissed(fx.p_win); /* the rescan happened (it hides
                                          * the crop hint): the entry was
                                          * fresh, the reload a hit */
-   g_assert_true(viewer_texture(fx.p_win) == fx.p_orig);
+   g_assert_true(ggtest_viewer_texture(fx.p_win) == fx.p_orig);
    g_assert_cmpint(ggaze_window_get_tool(fx.p_win), ==, GGAZE_TOOL_CROP);
    fire_and_wait(fx.p_win, "win.enhance-1"); /* renders the decode shown */
    assert_texture_size(fx.p_win, TOOL_W, TOOL_H);
@@ -6414,7 +6410,7 @@ test_same_second_same_size_rewrite_shows_the_new_picture(void) {
    wait_for_texture_size(fx.p_win, 200, 150); /* the rescan's reload was
                                                * a miss: the new decode */
    ggtest_drain_main(100);
-   g_assert_true(viewer_texture(fx.p_win) != fx.p_orig);
+   g_assert_true(ggtest_viewer_texture(fx.p_win) != fx.p_orig);
    g_assert_cmpuint(enhance_ctrl_get_render_count(ctrl(fx.p_win)), ==, 0);
    g_assert_cmpint(ggaze_window_get_tool(fx.p_win), ==, GGAZE_TOOL_CROP);
    g_assert_true(ggaze_window_tool_crop_rect(fx.p_win, &t_rect, &i_bw, &i_bh));
@@ -6452,7 +6448,7 @@ test_first_rescan_after_an_open_is_a_same_file_event(void) {
    wait_for_title_part(fx.p_win, "/2"); /* ... and the rescan happened:
                                          * two files in the title now */
    g_assert_cmpint(ggaze_window_get_tool(fx.p_win), ==, GGAZE_TOOL_CROP);
-   g_assert_true(viewer_texture(fx.p_win) == fx.p_orig);
+   g_assert_true(ggtest_viewer_texture(fx.p_win) == fx.p_orig);
    g_assert_cmpuint(enhance_ctrl_get_render_count(ctrl(fx.p_win)), ==, 0);
    g_assert_true(ggaze_window_tool_crop_rect(fx.p_win, &t_rect, &i_bw, &i_bh));
    g_assert_cmpint(i_bw, ==, TOOL_W);
@@ -6829,7 +6825,7 @@ test_failed_reload_under_the_crop_tool_says_so(void) {
    g_assert_true(
       g_file_set_contents(fx.c_path, "not an image at all", -1, NULL));
    wait_for_status_prefix(fx.p_win, "Cannot show");
-   g_assert_null(viewer_texture(fx.p_win));
+   g_assert_null(ggtest_viewer_texture(fx.p_win));
    g_assert_cmpint(ggaze_window_get_tool(fx.p_win), ==, GGAZE_TOOL_CROP);
    tool_key(fx.p_win, GDK_KEY_h);
    g_assert_true(
@@ -6918,7 +6914,7 @@ assert_hold_shows_the_managed_original(GgazeWindow *p_win, GdkTexture *p_orig,
                                        GdkTexture        *p_prev,
                                        const ManagedLook *p_look) {
    ggaze_window_set_hold_original(p_win, TRUE);
-   g_assert_true(viewer_texture(p_win) == p_orig);
+   g_assert_true(ggtest_viewer_texture(p_win) == p_orig);
    wait_for_texture_change(p_win, p_orig);
    GdkTexture *p_held = ref_viewer_texture(p_win);
    g_assert_true(p_held != p_orig);
@@ -6929,9 +6925,9 @@ assert_hold_shows_the_managed_original(GgazeWindow *p_win, GdkTexture *p_orig,
    wait_for_plot_of(p_win, p_held);
    fire(p_win, "win.info"); /* the card down again */
    ggaze_window_set_hold_original(p_win, FALSE);
-   g_assert_true(viewer_texture(p_win) == p_prev);
+   g_assert_true(ggtest_viewer_texture(p_win) == p_prev);
    ggaze_window_set_hold_original(p_win, TRUE);
-   g_assert_true(viewer_texture(p_win) == p_held);
+   g_assert_true(ggtest_viewer_texture(p_win) == p_held);
    ggaze_window_set_hold_original(p_win, FALSE);
    return (p_held);
 }
@@ -7033,9 +7029,10 @@ check_hold_on(const char *c_name, const ManagedLook *p_look) {
    wait_for_texture_change(p_win, p_orig2);
    GdkTexture *p_prev2 = ref_viewer_texture(p_win);
    ggaze_window_set_hold_original(p_win, TRUE);
-   g_assert_true(viewer_texture(p_win) != p_held); /* dropped, not reused */
+   g_assert_true(ggtest_viewer_texture(p_win) !=
+                 p_held); /* dropped, not reused */
    wait_for_texture_change(p_win, p_orig2);
-   assert_texture_pixel(viewer_texture(p_win), p_look->i_w, p_look->i_h,
+   assert_texture_pixel(ggtest_viewer_texture(p_win), p_look->i_w, p_look->i_h,
                         p_look->i_r, p_look->i_g, p_look->i_b);
    ggaze_window_set_hold_original(p_win, FALSE);
    g_object_unref(p_prev2);
@@ -7132,14 +7129,14 @@ test_icc_release_before_the_fetch_lands(void) {
    IccFx                    fx;
    icc_fx_open(&fx, NULL);
    ggaze_window_set_hold_original(fx.p_win, TRUE);
-   g_assert_true(viewer_texture(fx.p_win) == fx.p_orig);
+   g_assert_true(ggtest_viewer_texture(fx.p_win) == fx.p_orig);
    ggaze_window_set_hold_original(fx.p_win, FALSE);
-   g_assert_true(viewer_texture(fx.p_win) == fx.p_prev);
+   g_assert_true(ggtest_viewer_texture(fx.p_win) == fx.p_prev);
    wait_for_managed(fx.p_win);
    pump_ms(50);
-   g_assert_true(viewer_texture(fx.p_win) == fx.p_prev); /* not put up */
+   g_assert_true(ggtest_viewer_texture(fx.p_win) == fx.p_prev); /* not put up */
    ggaze_window_set_hold_original(fx.p_win, TRUE);
-   GdkTexture *p_held = viewer_texture(fx.p_win);
+   GdkTexture *p_held = ggtest_viewer_texture(fx.p_win);
    g_assert_true(p_held != fx.p_orig && p_held != fx.p_prev);
    assert_texture_pixel(p_held, C_BLUE.i_w, C_BLUE.i_h, C_BLUE.i_r, C_BLUE.i_g,
                         C_BLUE.i_b);
@@ -7171,7 +7168,7 @@ test_icc_navigation_mid_fetch(void) {
    wait_for_texture_change(fx.p_win, fx.p_prev);
    pump_ms(300); /* the dropped fetch lands, stale */
    g_assert_false(enhance_ctrl_has_managed_original(ctrl(fx.p_win)));
-   GdkTexture *p_now = viewer_texture(fx.p_win);
+   GdkTexture *p_now = ggtest_viewer_texture(fx.p_win);
    g_assert_true(p_now != fx.p_orig && p_now != fx.p_prev);
    g_assert_null(g_strstr_len(window_title(fx.p_win), -1, "Contrast"));
    ggaze_window_set_hold_original(fx.p_win, FALSE);
@@ -7242,10 +7239,10 @@ check_rewrite_drops_the_managed_original(gboolean b_landed) {
                     2);
    wait_for_managed(fx.p_win);
    pump_ms(50);
-   assert_texture_pixel(viewer_texture(fx.p_win), C_GREY.i_w, C_GREY.i_h,
+   assert_texture_pixel(ggtest_viewer_texture(fx.p_win), C_GREY.i_w, C_GREY.i_h,
                         C_GREY.i_r, C_GREY.i_g, C_GREY.i_b);
    ggaze_window_set_hold_original(fx.p_win, FALSE);
-   g_assert_true(viewer_texture(fx.p_win) == p_rend);
+   g_assert_true(ggtest_viewer_texture(fx.p_win) == p_rend);
    g_object_unref(p_rend);
    icc_fx_close(&fx);
 }
@@ -7580,7 +7577,7 @@ test_strength_run_undoes_as_one_step(void) {
    edit_key_and_wait(fx.p_win, GDK_KEY_u, 0);
    assert_status_prefix(fx.p_win, "Undid: Brightness +1");
    g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win));
-   g_assert_true(viewer_texture(fx.p_win) == fx.p_orig);
+   g_assert_true(ggtest_viewer_texture(fx.p_win) == fx.p_orig);
    g_assert_cmpstr(card_value(fx.p_win, 1), ==, "+0.5");
    assert_history_buttons(fx.p_win, FALSE, TRUE);
    edit_key_and_wait(fx.p_win, GDK_KEY_U, GDK_SHIFT_MASK);
@@ -7739,7 +7736,7 @@ test_strength_survives_a_preference_change(void) {
    g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win));
    g_assert_cmpuint(enhance_ctrl_get_render_count(ctrl(fx.p_win)), ==,
                     u_renders);
-   g_assert_true(viewer_texture(fx.p_win) == p_shown);
+   g_assert_true(ggtest_viewer_texture(fx.p_win) == p_shown);
    g_assert_cmpstr(card_value(fx.p_win, 1), ==, "+0.6");
    g_assert_cmpfloat(
       gtk_range_get_value(GTK_RANGE(find_scale(find_panel(fx.p_win), 1))), ==,
@@ -8224,7 +8221,8 @@ set_user_presets_and_wait(GgazeWindow *p_win, const char *const *c_pairs,
    g_assert_cmpuint(enhance_ctrl_get_render_count(ctrl(p_win)), ==,
                     u_renders + 1);
    wait_for_texture_change(p_win, p_before);
-   g_assert_true(viewer_texture(p_win) != p_before); /* (the wait is silent) */
+   g_assert_true(ggtest_viewer_texture(p_win) !=
+                 p_before); /* (the wait is silent) */
    g_object_unref(p_before);
 }
 
@@ -8304,7 +8302,7 @@ carry_swap_edit_remove(GgazeWindow *p_win, GdkTexture *p_orig) {
    edit_key_and_wait(p_win, GDK_KEY_u, 0);
    assert_status_prefix(p_win, "Undid: Gamma 0.6");
    g_assert_false(ggaze_window_enhance_is_dirty(p_win));
-   g_assert_true(viewer_texture(p_win) == p_orig);
+   g_assert_true(ggtest_viewer_texture(p_win) == p_orig);
    assert_history_buttons(p_win, FALSE, TRUE);
 }
 
@@ -8466,7 +8464,7 @@ tex_px(GdkTexture *p_tex, gint i_x, gint i_y, gint i_c) {
 static void
 assert_scaled_texture(GgazeWindow *p_win, gint i_w, gint i_h, gint i_lw,
                       gint i_lh) {
-   GdkTexture *p_tex = viewer_texture(p_win);
+   GdkTexture *p_tex = ggtest_viewer_texture(p_win);
    g_assert_nonnull(p_tex);
    g_assert_cmpint(gdk_texture_get_width(p_tex), ==, i_w);
    g_assert_cmpint(gdk_texture_get_height(p_tex), ==, i_h);
@@ -8525,7 +8523,7 @@ test_scaled_preview_zoom_and_compare(void) {
    g_assert_cmpint(t_g.i_img_w, ==, TOOL_W);
    assert_scaled_texture(fx.p_win, 100, 75, TOOL_W, TOOL_H);
    ggaze_window_set_hold_original(fx.p_win, TRUE);
-   GdkTexture *p_held = viewer_texture(fx.p_win);
+   GdkTexture *p_held = ggtest_viewer_texture(fx.p_win);
    g_assert_true(p_held != fx.p_orig && p_held != p_prev);
    assert_scaled_texture(fx.p_win, 100, 75, TOOL_W, TOOL_H);
    /* Brightness lifts the dark half; the compare shows it as it is. */
@@ -8534,7 +8532,7 @@ test_scaled_preview_zoom_and_compare(void) {
                        (gint)tex_px(fx.p_orig, 40, 160, 0)),
                    <=, 3);
    ggaze_window_set_hold_original(fx.p_win, FALSE);
-   g_assert_true(viewer_texture(fx.p_win) == p_prev);
+   g_assert_true(ggtest_viewer_texture(fx.p_win) == p_prev);
    g_assert_cmpuint(enhance_ctrl_get_managed_fetch_count(ctrl(fx.p_win)), ==,
                     0);
    g_object_unref(p_prev);
@@ -8604,10 +8602,11 @@ test_straighten_on_a_scaled_preview(void) {
    gdouble d_w, d_h;
    transform_base_size(&t, TOOL_W, TOOL_H, &d_w, &d_h);
    gint i_lw, i_lh;
-   logical_size_get(viewer_texture(fx.p_win), &i_lw, &i_lh);
+   logical_size_get(ggtest_viewer_texture(fx.p_win), &i_lw, &i_lh);
    g_assert_cmpint(i_lw, ==, (gint)d_w);
    g_assert_cmpint(i_lh, ==, (gint)d_h);
-   g_assert_cmpint(gdk_texture_get_width(viewer_texture(fx.p_win)), <, 100);
+   g_assert_cmpint(gdk_texture_get_width(ggtest_viewer_texture(fx.p_win)), <,
+                   100);
    tool_key(fx.p_win, GDK_KEY_Return);
    scaled_fx_close(&fx);
 }
@@ -8691,7 +8690,7 @@ test_thumbnails_wait_for_the_preview(void) {
    fire(p_win, "win.enhance-2"); /* the preview goes first */
    g_assert_cmpuint(enhance_ctrl_get_preview_count(ctrl(p_win)), ==, 1);
    ggtest_drain_main(300); /* the source lands; the render is held */
-   g_assert_true(viewer_texture(p_win) == p_orig);
+   g_assert_true(ggtest_viewer_texture(p_win) == p_orig);
    g_assert_cmpuint(enhance_ctrl_get_thumb_launch_count(ctrl(p_win)), ==, 0);
    g_assert_false(ggaze_window_enhance_is_settled(p_win));
    wait_for_texture_change(p_win, p_orig); /* ... and the cards after it */
@@ -8919,7 +8918,7 @@ cards_after_a_dropped_preview(DropHow e_how) {
    wait_for_settled(p_win);
    g_assert_cmpuint(enhance_ctrl_get_thumb_launch_count(ctrl(p_win)), ==, 1);
    g_assert_false(ggaze_window_enhance_is_dirty(p_win));
-   g_assert_true(viewer_texture(p_win) == p_orig);
+   g_assert_true(ggtest_viewer_texture(p_win) == p_orig);
    GPtrArray *p_pics = g_ptr_array_new();
    collect_pictures(find_panel(p_win), p_pics);
    wait_for_pictures_painted(p_pics);
@@ -8927,7 +8926,7 @@ cards_after_a_dropped_preview(DropHow e_how) {
    enhancer_test_set_render_delay(0);
    /* the dropped render lands, stale */
    ggtest_drain_main(CARDS_DROP_RENDER_DELAY_MS + 300);
-   g_assert_true(viewer_texture(p_win) == p_orig);
+   g_assert_true(ggtest_viewer_texture(p_win) == p_orig);
    g_object_unref(p_orig);
    close_presented(p_win, c_dir, c_path);
 }
@@ -9032,7 +9031,7 @@ test_failed_preset_steps_back_and_says_why(void) {
    g_assert_null(strstr(window_title(fx.p_win), "Typo"));
    g_assert_false(card_on(fx.p_win, 8));
    g_assert_true(card_on(fx.p_win, 1));
-   g_assert_true(viewer_texture(fx.p_win) != fx.p_orig);
+   g_assert_true(ggtest_viewer_texture(fx.p_win) != fx.p_orig);
    assert_texture_size(fx.p_win, TOOL_H, TOOL_W); /* still turned */
    g_object_unref(p_good);
    /* The step before the failed one is the next to undo. */
@@ -9059,7 +9058,7 @@ test_first_failed_step_leaves_the_original(void) {
    g_free(c_status);
    g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win));
    g_assert_false(card_on(fx.p_win, 8));
-   g_assert_true(viewer_texture(fx.p_win) == fx.p_orig);
+   g_assert_true(ggtest_viewer_texture(fx.p_win) == fx.p_orig);
    tool_fx_close(&fx);
    reset_user_presets();
 }
@@ -9087,7 +9086,7 @@ test_render_failing_every_time_ends_at_the_original(void) {
    g_assert_true(ggaze_window_enhance_is_settled(fx.p_win));
    g_assert_cmpstr(status_text(fx.p_win), ==,
                    "Edit failed: render failed (test seam)");
-   g_assert_true(viewer_texture(fx.p_win) == fx.p_orig);
+   g_assert_true(ggtest_viewer_texture(fx.p_win) == fx.p_orig);
    fire_and_wait(fx.p_win, "win.edit-redo");
    g_assert_nonnull(strstr(window_title(fx.p_win), "90° CW"));
    fire_and_wait(fx.p_win, "win.edit-redo");
@@ -9153,7 +9152,7 @@ test_failed_render_under_a_tool_keeps_the_applied_edit(void) {
    g_assert_true(ggaze_window_enhance_is_dirty(fx.p_win));
    g_assert_nonnull(strstr(window_title(fx.p_win), "Brightness"));
    g_assert_null(strstr(window_title(fx.p_win), "straighten"));
-   g_assert_true(viewer_texture(fx.p_win) != fx.p_orig);
+   g_assert_true(ggtest_viewer_texture(fx.p_win) != fx.p_orig);
    assert_texture_size(fx.p_win, TOOL_W, TOOL_H); /* no auto-crop left */
    g_assert_false(ggaze_window_tool_key(fx.p_win, GDK_KEY_l, 0)); /* no tool */
    tool_fx_close(&fx);
@@ -9279,16 +9278,16 @@ test_held_space_keeps_the_original_when_a_render_lands(void) {
    DirtyFixture fx = {0};
    fixture_open(&fx, "ggaze-enhance-holdland-XXXXXX");
    ggaze_window_set_hold_original(fx.p_win, TRUE);
-   g_assert_true(viewer_texture(fx.p_win) == fx.p_orig);
+   g_assert_true(ggtest_viewer_texture(fx.p_win) == fx.p_orig);
    guint u_renders = enhance_ctrl_get_render_count(ctrl(fx.p_win));
    fire(fx.p_win, "win.enhance-2"); /* a render starts under the held Space */
    wait_for_settled(fx.p_win);
    ggtest_drain_main(100);
    g_assert_cmpuint(enhance_ctrl_get_render_count(ctrl(fx.p_win)), ==,
                     u_renders + 1);
-   g_assert_true(viewer_texture(fx.p_win) == fx.p_orig); /* still held */
+   g_assert_true(ggtest_viewer_texture(fx.p_win) == fx.p_orig); /* still held */
    ggaze_window_set_hold_original(fx.p_win, FALSE);
-   GdkTexture *p_now = viewer_texture(fx.p_win);
+   GdkTexture *p_now = ggtest_viewer_texture(fx.p_win);
    g_assert_true(p_now != fx.p_orig); /* the render that landed meanwhile */
    g_assert_true(p_now != fx.p_mod);
    g_assert_nonnull(strstr(window_title(fx.p_win), "Brightness"));

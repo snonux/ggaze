@@ -15,6 +15,8 @@
 #include "gridview.h"
 #include "viewer.h"
 #include "window.h"
+#include "temp_dir.h"
+#include "gtk_helpers.h"
 
 #include <gdk/gdk.h>
 #include <gio/gio.h>
@@ -34,21 +36,6 @@ new_window(void) {
    return (GGAZE_WINDOW(g_object_new(GGAZE_TYPE_WINDOW, NULL)));
 }
 
-static GdkTexture *
-viewer_texture(GgazeWindow *p_win) {
-   GtkStack  *p_stack = ggaze_window_get_stack(p_win);
-   GtkWidget *p_large = gtk_stack_get_child_by_name(p_stack, "large");
-   return (ggaze_viewer_get_texture(GGAZE_VIEWER(p_large)));
-}
-
-static void
-drain_main(guint u_ms) {
-   for (guint u = 0; u < u_ms; u++) {
-      g_main_context_iteration(g_main_context_default(), FALSE);
-      g_usleep(1000);
-   }
-}
-
 static void
 copy_fixture(const char *c_dir, const char *c_name) {
    const gchar *c_fx = g_getenv("GGAZE_FIXTURES_DIR");
@@ -65,49 +52,6 @@ copy_fixture(const char *c_dir, const char *c_name) {
    g_object_unref(p_dst);
    g_free(c_src);
    g_free(c_dst);
-}
-
-static void
-cleanup_temp_dir(char *c_dir) {
-   GFile           *p_dir = g_file_new_for_path(c_dir);
-   GFileEnumerator *p_e =
-      g_file_enumerate_children(p_dir, "standard::name,standard::type",
-                                G_FILE_QUERY_INFO_NONE, NULL, NULL);
-   if (p_e != NULL) {
-      GFileInfo *p_info;
-      while ((p_info = g_file_enumerator_next_file(p_e, NULL, NULL)) != NULL) {
-         GFile *p_child = g_file_get_child(p_dir, g_file_info_get_name(p_info));
-         if (g_file_info_get_file_type(p_info) == G_FILE_TYPE_DIRECTORY) {
-            GFileEnumerator *p_e2 = g_file_enumerate_children(
-               p_child, "standard::name", G_FILE_QUERY_INFO_NONE, NULL, NULL);
-            if (p_e2 != NULL) {
-               GFileInfo *p_i2;
-               while ((p_i2 = g_file_enumerator_next_file(p_e2, NULL, NULL)) !=
-                      NULL) {
-                  GFile *p_c2 =
-                     g_file_get_child(p_child, g_file_info_get_name(p_i2));
-                  g_file_delete(p_c2, NULL, NULL);
-                  g_object_unref(p_c2);
-                  g_object_unref(p_i2);
-               }
-               g_object_unref(p_e2);
-            }
-         }
-         g_file_delete(p_child, NULL, NULL);
-         g_object_unref(p_child);
-         g_object_unref(p_info);
-      }
-      g_object_unref(p_e);
-   }
-   g_file_delete(p_dir, NULL, NULL);
-   g_object_unref(p_dir);
-   g_free(c_dir);
-}
-
-/* Fire a win.* action on the window. */
-static void
-fire(GgazeWindow *p_win, const char *c_action) {
-   gtk_widget_activate_action(GTK_WIDGET(p_win), c_action, NULL);
 }
 
 /* The grid built on open (the stack's "grid" child), even when not visible. */
@@ -179,7 +123,7 @@ title_mark_count(GgazeWindow *p_win) {
 
 static void
 assert_marks(GgazeWindow *p_win, guint u_expect) {
-   drain_main(100);
+   ggtest_drain_main(100);
    g_assert_cmpint(title_mark_count(p_win), ==, u_expect);
    g_assert_cmpint(grid_marked_count(window_grid(p_win)), ==, u_expect);
 }
@@ -201,12 +145,12 @@ setup_dir_with_three(GFile **p_plain_out) {
 
 static void
 wait_for_load(GgazeWindow *p_win) {
-   for (guint u = 0; u < 3000 && viewer_texture(p_win) == NULL; u++) {
+   for (guint u = 0; u < 3000 && ggtest_viewer_texture(p_win) == NULL; u++) {
       g_main_context_iteration(g_main_context_default(), FALSE);
       g_usleep(1000);
    }
-   g_assert_nonnull(viewer_texture(p_win));
-   drain_main(200);
+   g_assert_nonnull(ggtest_viewer_texture(p_win));
+   ggtest_drain_main(200);
 }
 
 /* --- subtests ----------------------------------------------------------- */
@@ -226,16 +170,16 @@ test_mark_toggle(void) {
    g_assert_cmpint(ggaze_grid_get_count(window_grid(p_win)), ==, 3);
    assert_marks(p_win, 0);
 
-   fire(p_win, "win.mark");
+   ggtest_fire(p_win, "win.mark");
    assert_marks(p_win, 1);
 
-   fire(p_win, "win.mark"); /* untoggle */
+   ggtest_fire(p_win, "win.mark"); /* untoggle */
    assert_marks(p_win, 0);
 
    g_object_unref(p_plain);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(300);
-   cleanup_temp_dir(c_dir);
+   ggtest_drain_main(300);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* `Ctrl+a` marks every image; `Esc` (win.back) clears all marks contextually
@@ -251,22 +195,22 @@ test_mark_all_and_clear(void) {
    ggaze_window_open(p_win, p_plain);
    wait_for_load(p_win);
 
-   fire(p_win, "win.mark-all");
+   ggtest_fire(p_win, "win.mark-all");
    assert_marks(p_win, 3);
 
    /* Esc clears marks first (contextual back), rather than leaving large view.
     */
    GtkStack *p_stack = ggaze_window_get_stack(p_win);
    g_assert_cmpstr(gtk_stack_get_visible_child_name(p_stack), ==, "large");
-   fire(p_win, "win.back");
+   ggtest_fire(p_win, "win.back");
    assert_marks(p_win, 0);
    /* Still in large view: Esc only cleared marks, did not back out. */
    g_assert_cmpstr(gtk_stack_get_visible_child_name(p_stack), ==, "large");
 
    g_object_unref(p_plain);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(300);
-   cleanup_temp_dir(c_dir);
+   ggtest_drain_main(300);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* ko4: marking gives feedback where the grid's badge is not on screen. In
@@ -290,35 +234,35 @@ test_mark_feedback_in_large_view(void) {
    const char *c_title = gtk_window_get_title(GTK_WINDOW(p_win));
    g_assert_null(strstr(c_title, "✓"));
 
-   fire(p_win, "win.mark");
+   ggtest_fire(p_win, "win.mark");
    g_assert_nonnull(strstr(status_text(p_win), "Marked plain.jpg"));
    g_assert_nonnull(strstr(status_text(p_win), "1 marked"));
    c_title = gtk_window_get_title(GTK_WINDOW(p_win));
    g_assert_nonnull(strstr(c_title, "✓ 1 marked"));
 
    /* On an image that is not marked the title says so by omission. */
-   fire(p_win, "win.next");
-   drain_main(100);
+   ggtest_fire(p_win, "win.next");
+   ggtest_drain_main(100);
    c_title = gtk_window_get_title(GTK_WINDOW(p_win));
    g_assert_null(strstr(c_title, "✓"));
    g_assert_nonnull(strstr(c_title, "1 marked"));
 
-   fire(p_win, "win.mark");
+   ggtest_fire(p_win, "win.mark");
    g_assert_nonnull(strstr(status_text(p_win), "2 marked"));
-   fire(p_win, "win.mark");
+   ggtest_fire(p_win, "win.mark");
    g_assert_nonnull(strstr(status_text(p_win), "Unmarked"));
    g_assert_nonnull(strstr(status_text(p_win), "1 marked"));
 
    /* Esc clears the marks (first, as designed) and says so. */
-   fire(p_win, "win.mark-all");
-   fire(p_win, "win.back");
+   ggtest_fire(p_win, "win.mark-all");
+   ggtest_fire(p_win, "win.back");
    assert_marks(p_win, 0);
    g_assert_nonnull(strstr(status_text(p_win), "Cleared 3 marks"));
 
    g_object_unref(p_plain);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(300);
-   cleanup_temp_dir(c_dir);
+   ggtest_drain_main(300);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* `V` range-marks from the last `v`-toggled anchor to the current image.
@@ -335,30 +279,30 @@ test_mark_range(void) {
 
    /* uo4: with no mark to start from, V says what it needs -- it used to
     * do nothing, silently. */
-   fire(p_win, "win.mark-range");
+   ggtest_fire(p_win, "win.mark-range");
    assert_marks(p_win, 0);
    g_assert_cmpstr(status_text(p_win), ==, "Mark a start with v first");
 
    /* current = plain.jpg (idx 0). Mark it -> anchor. */
-   fire(p_win, "win.mark");
+   ggtest_fire(p_win, "win.mark");
    assert_marks(p_win, 1);
 
    /* advance to rot6.jpg (idx 1), range from anchor -> a, b marked. */
-   fire(p_win, "win.next");
-   drain_main(100);
-   fire(p_win, "win.mark-range");
+   ggtest_fire(p_win, "win.next");
+   ggtest_drain_main(100);
+   ggtest_fire(p_win, "win.mark-range");
    assert_marks(p_win, 2);
 
    /* advance to small.png (idx 2), range from anchor -> a, b, c marked. */
-   fire(p_win, "win.next");
-   drain_main(100);
-   fire(p_win, "win.mark-range");
+   ggtest_fire(p_win, "win.next");
+   ggtest_drain_main(100);
+   ggtest_fire(p_win, "win.mark-range");
    assert_marks(p_win, 3);
 
    g_object_unref(p_plain);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(300);
-   cleanup_temp_dir(c_dir);
+   ggtest_drain_main(300);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* Marks persist across a large > grid > large view switch: the grid shows
@@ -372,30 +316,30 @@ test_marks_persist_across_view_switch(void) {
    ggaze_window_open(p_win, p_plain);
    wait_for_load(p_win);
 
-   fire(p_win, "win.mark");
-   fire(p_win, "win.next");
-   drain_main(100);
-   fire(p_win, "win.mark"); /* mark 2 images */
+   ggtest_fire(p_win, "win.mark");
+   ggtest_fire(p_win, "win.next");
+   ggtest_drain_main(100);
+   ggtest_fire(p_win, "win.mark"); /* mark 2 images */
    assert_marks(p_win, 2);
 
    /* large -> grid: badges reflect the 2 marks. */
    GtkStack *p_stack = ggaze_window_get_stack(p_win);
-   fire(p_win, "win.toggle-view");
-   drain_main(200);
+   ggtest_fire(p_win, "win.toggle-view");
+   ggtest_drain_main(200);
    g_assert_cmpstr(gtk_stack_get_visible_child_name(p_stack), ==, "grid");
    g_assert_cmpint(grid_marked_count(window_grid(p_win)), ==, 2);
    g_assert_cmpint(title_mark_count(p_win), ==, 2);
 
    /* grid -> large: marks still present. */
-   fire(p_win, "win.toggle-view");
-   drain_main(200);
+   ggtest_fire(p_win, "win.toggle-view");
+   ggtest_drain_main(200);
    g_assert_cmpstr(gtk_stack_get_visible_child_name(p_stack), ==, "large");
    assert_marks(p_win, 2);
 
    g_object_unref(p_plain);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(300);
-   cleanup_temp_dir(c_dir);
+   ggtest_drain_main(300);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* `d` bins the marked set, like `D` and `m` (it used to bin only the file
@@ -411,14 +355,14 @@ test_marks_clear_on_trash(void) {
    ggaze_window_open(p_win, p_plain);
    wait_for_load(p_win);
 
-   fire(p_win, "win.mark"); /* the current one ... */
-   fire(p_win, "win.next");
-   drain_main(100);
-   fire(p_win, "win.mark"); /* ... and the next */
+   ggtest_fire(p_win, "win.mark"); /* the current one ... */
+   ggtest_fire(p_win, "win.next");
+   ggtest_drain_main(100);
+   ggtest_fire(p_win, "win.mark"); /* ... and the next */
    assert_marks(p_win, 2);
 
-   fire(p_win, "win.trash");
-   drain_main(300);
+   ggtest_fire(p_win, "win.trash");
+   ggtest_drain_main(300);
    g_assert_cmpint(title_mark_count(p_win), ==, 0);
    g_assert_cmpint(grid_marked_count(window_grid(p_win)), ==, 0);
    g_assert_cmpuint(ggaze_grid_get_count(window_grid(p_win)), ==, 3);
@@ -434,8 +378,8 @@ test_marks_clear_on_trash(void) {
 
    g_object_unref(p_plain);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(300);
-   cleanup_temp_dir(c_dir);
+   ggtest_drain_main(300);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* A middle-click GtkGestureClick is attached to the grid flowbox, wired to
@@ -473,8 +417,8 @@ test_pointer_middle_click_wired(void) {
 
    g_object_unref(p_plain);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(300);
-   cleanup_temp_dir(c_dir);
+   ggtest_drain_main(300);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 int

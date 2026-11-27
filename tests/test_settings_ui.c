@@ -24,6 +24,7 @@
 #include "prefs.h"
 #include "settings.h"
 #include "window.h"
+#include "gtk_helpers.h"
 
 #include <adwaita.h>
 #include <gio/gio.h>
@@ -39,20 +40,6 @@
 static GgazeWindow *
 new_window(void) {
    return (GGAZE_WINDOW(g_object_new(GGAZE_TYPE_WINDOW, NULL)));
-}
-
-/* Iterate the main context for roughly u_ms milliseconds. This is a SETTLE,
- * not a wait: it dispatches whatever is ready and returns after a fixed
- * number of iterations regardless of what happened. Only use it where the
- * assertions that follow are themselves the check, so a settle that was too
- * short fails loudly. Where the condition is "this object is gone", use
- * wait_for_finalized() / destroy_window_and_wait() below instead. */
-static void
-drain_main(guint u_ms) {
-   for (guint u = 0; u < u_ms; u++) {
-      g_main_context_iteration(g_main_context_default(), FALSE);
-      g_usleep(1000);
-   }
 }
 
 /* g_object_weak_notify: flips the gboolean the caller passed once the watched
@@ -290,7 +277,7 @@ test_prefs_dialog_constructs(void) {
    GgazeWindow *p_win       = new_window();
    g_object_weak_ref(G_OBJECT(p_dlg), note_finalized, &b_finalized);
    adw_dialog_present(ADW_DIALOG(p_dlg), GTK_WIDGET(p_win));
-   drain_main(200);
+   ggtest_drain_main(200);
    /* Presenting really happened. NOT :visible -- an AdwDialog is already
     * visible=TRUE at construction (measured), so asserting that can never
     * fail and would still pass if present() silently did nothing. These two
@@ -336,12 +323,12 @@ test_window_size_is_remembered(void) {
    /* Closing it stores what it had become. (A window has to be on screen
     * to be closed: gtk_window_close() ignores an unrealized one.) */
    gtk_window_present(GTK_WINDOW(p_win));
-   drain_main(200);
+   ggtest_drain_main(200);
    gtk_window_set_default_size(GTK_WINDOW(p_win), 1000, 700);
-   drain_main(200);
+   ggtest_drain_main(200);
    g_object_ref(p_win);
    gtk_window_close(GTK_WINDOW(p_win));
-   drain_main(100);
+   ggtest_drain_main(100);
    g_object_unref(p_win);
    gboolean b_max = TRUE;
    int      i_fs  = -1;
@@ -378,7 +365,7 @@ test_prefs_row_title_is_plain_text(void) {
    GgazeWindow *p_win       = new_window();
    g_object_weak_ref(G_OBJECT(p_dlg), note_finalized, &b_finalized);
    adw_dialog_present(ADW_DIALOG(p_dlg), GTK_WIDGET(p_win));
-   drain_main(200);
+   ggtest_drain_main(200);
    g_assert_true(gtk_widget_get_mapped(GTK_WIDGET(p_dlg)));
    adw_dialog_close(ADW_DIALOG(p_dlg));
    g_assert_true(wait_for_finalized(&b_finalized));
@@ -440,7 +427,7 @@ dialog_with_presets(Settings *p_cfg, guint u_n, GgazeWindow *p_win) {
    g_ptr_array_unref(p_pairs);
    AdwPreferencesDialog *p_dlg = prefs_build_dialog(p_cfg);
    adw_dialog_present(ADW_DIALOG(p_dlg), GTK_WIDGET(p_win));
-   drain_main(200);
+   ggtest_drain_main(200);
    return (p_dlg);
 }
 
@@ -610,7 +597,7 @@ test_prefs_preset_graph_is_checked(void) {
    GtkWidget *p_add = find_tip_button(p_group, "Add entry");
    g_assert_nonnull(p_add);
    g_signal_emit_by_name(p_add, "clicked");
-   drain_main(200);
+   ggtest_drain_main(200);
    EntryForm t_form;
    entry_form_find(&t_form);
    g_assert_cmpstr(gtk_label_get_text(t_form.p_value_label), ==, "GEGL graph");

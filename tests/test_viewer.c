@@ -157,11 +157,6 @@ fx_close(ViewerFx *p_fx) {
    cleanup_dir(p_fx->c_dir, p_fx->c_img);
 }
 
-static void
-fire(GgazeWindow *p_win, const char *c_action) {
-   gtk_widget_activate_action(GTK_WIDGET(p_win), c_action, NULL);
-}
-
 /* hx0 as an assertion: win.zoom-in must actually increase the drawn scale
  * while the stack is on "large". */
 static void
@@ -174,7 +169,7 @@ test_zoom_in_action_increases_scale(void) {
 
    gdouble d_before = ggaze_viewer_get_scale(fx.p_viewer);
    g_assert_cmpfloat(d_before, >, 0.0);
-   fire(fx.p_win, "win.zoom-in");
+   ggtest_fire(fx.p_win, "win.zoom-in");
    ggtest_drain_main(50);
    g_assert_cmpfloat(ggaze_viewer_get_scale(fx.p_viewer), >, d_before);
 
@@ -188,7 +183,7 @@ test_zoom_out_action_decreases_scale(void) {
 
    gdouble d_before = ggaze_viewer_get_scale(fx.p_viewer);
    g_assert_cmpfloat(d_before, >, 0.0);
-   fire(fx.p_win, "win.zoom-out");
+   ggtest_fire(fx.p_win, "win.zoom-out");
    ggtest_drain_main(50);
    g_assert_cmpfloat(ggaze_viewer_get_scale(fx.p_viewer), <, d_before);
 

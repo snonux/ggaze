@@ -76,6 +76,16 @@ typedef enum {
  * buttons that look their keys up (shortcuts_hint_keys). */
 #define SHORTCUTS_HINT_CLOSE "close"
 
+/* Call fn once per global binding of the key table, in table order: the
+ * rows shortcuts_install() binds (an action and no mode scope; not the
+ * help-only rows, not a mode's keys). c_action is the detailed action name
+ * ("win.next"). For whatever must hold for EVERY binding -- a test that
+ * each one's action exists used to carry a hand-copied list of names and
+ * a row count that had to be edited with every new key. */
+typedef void (*ShortcutsBindingFn)(const char *c_action, guint u_keyval,
+                                   GdkModifierType e_mods, gpointer p_data);
+void shortcuts_foreach_global(ShortcutsBindingFn fn, gpointer p_data);
+
 /* Build a shortcut controller for the default (GLOBAL) keybinding set and
  * attach it to p_widget (the window). The actions ("win.prev", "win.next",
  * ...) must be installed on p_widget's GActionMap by the caller.

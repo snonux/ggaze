@@ -54,6 +54,7 @@
 #include "gtk_helpers.h"
 #include "navigator.h"
 #include "thumbnail.h"
+#include "temp_dir.h"
 
 #include <gio/gio.h>
 #include <glib.h>
@@ -78,26 +79,6 @@ copy_fixture(const char *c_dir, const char *c_name) {
    g_object_unref(p_dst);
    g_free(c_src);
    g_free(c_dst);
-}
-
-static void
-cleanup_temp_dir(char *c_dir) {
-   GFile           *p_dir = g_file_new_for_path(c_dir);
-   GFileEnumerator *p_e   = g_file_enumerate_children(
-      p_dir, "standard::name", G_FILE_QUERY_INFO_NONE, NULL, NULL);
-   if (p_e != NULL) {
-      GFileInfo *p_info;
-      while ((p_info = g_file_enumerator_next_file(p_e, NULL, NULL)) != NULL) {
-         GFile *p_child = g_file_get_child(p_dir, g_file_info_get_name(p_info));
-         g_file_delete(p_child, NULL, NULL);
-         g_object_unref(p_child);
-         g_object_unref(p_info);
-      }
-      g_object_unref(p_e);
-   }
-   g_file_delete(p_dir, NULL, NULL);
-   g_object_unref(p_dir);
-   g_free(c_dir);
 }
 
 static char *
@@ -202,7 +183,7 @@ test_activate_respects_refusing_gate(void) {
    thumbnail_delete(p_thumb);
    navigator_delete(p_nav);
    ggtest_drain_main(100);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* An allowing gate must let the very same activation through -- otherwise
@@ -240,7 +221,7 @@ test_activate_allows_when_gate_allows(void) {
    thumbnail_delete(p_thumb);
    navigator_delete(p_nav);
    ggtest_drain_main(100);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* No gate installed at all (the default, and what every non-GgazeWindow
@@ -274,7 +255,7 @@ test_activate_without_gate_moves_current(void) {
    thumbnail_delete(p_thumb);
    navigator_delete(p_nav);
    ggtest_drain_main(100);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* Clearing the gate again (fn == NULL) must restore that fallback rather than
@@ -310,7 +291,7 @@ test_clearing_gate_restores_fallback(void) {
    thumbnail_delete(p_thumb);
    navigator_delete(p_nav);
    ggtest_drain_main(100);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* Lay the grid out for real so the geometry-driven call sites work: j/k
@@ -376,7 +357,7 @@ test_move_cursor_respects_refusing_gate(void) {
    thumbnail_delete(p_thumb);
    navigator_delete(p_nav);
    ggtest_drain_main(100);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* Find the GtkFlowBox inside the grid widget (grid -> scrolled window ->
@@ -468,7 +449,7 @@ test_mark_at_pos_respects_refusing_gate(void) {
    thumbnail_delete(p_thumb);
    navigator_delete(p_nav);
    ggtest_drain_main(100);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* A single click (here: the flowbox selection moving, which is what a click
@@ -513,7 +494,7 @@ test_click_selection_syncs_current(void) {
    thumbnail_delete(p_thumb);
    navigator_delete(p_nav);
    ggtest_drain_main(100);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* Regression: a rebuild of a grid that is NOT on screen (the listing changed
@@ -541,7 +522,7 @@ test_hidden_grid_rebuild_keeps_focus_off_it(void) {
    thumbnail_delete(p_thumb);
    navigator_delete(p_nav);
    ggtest_drain_main(100);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* A listing change keeps the cells of the files that stay: the grid used to
@@ -596,7 +577,7 @@ test_refresh_keeps_cells_of_kept_files(void) {
    thumbnail_delete(p_thumb);
    navigator_delete(p_nav);
    ggtest_drain_main(100);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 int

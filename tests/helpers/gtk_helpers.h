@@ -195,6 +195,15 @@ void ggtest_focus_viewer(GgazeWindow *p_win);
 /* Iterate the main context for roughly u_ms milliseconds. */
 void ggtest_drain_main(guint u_ms);
 
+/* The texture the window's large view holds (borrowed; NULL for none):
+ * the file's own decode, whatever frame an animation is on. Fifteen suites
+ * carried a copy of this lookup each (2p4). */
+GdkTexture *ggtest_viewer_texture(GgazeWindow *p_win);
+
+/* Activate the window action c_action ("win.next") as a key or a menu
+ * item would. Ten suites carried a copy each (2p4). */
+void ggtest_fire(GgazeWindow *p_win, const char *c_action);
+
 /* Depth-first search for a GtkButton labelled c_label below p_root. */
 GtkWidget *ggtest_find_button(GtkWidget *p_root, const char *c_label);
 

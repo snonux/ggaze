@@ -26,6 +26,7 @@
 #include "settings.h"
 #include "wait_until.h"
 #include "window.h"
+#include "temp_dir.h"
 
 #include <gdk/gdk.h>
 #include <gio/gio.h>
@@ -54,14 +55,6 @@ new_window(void) {
 }
 
 static void
-drain_main(guint u_ms) {
-   for (guint u = 0; u < u_ms; u++) {
-      g_main_context_iteration(g_main_context_default(), FALSE);
-      g_usleep(1000);
-   }
-}
-
-static void
 copy_fixture(const char *c_dir, const char *c_name) {
    const gchar *c_fx = g_getenv("GGAZE_FIXTURES_DIR");
    g_assert_nonnull(c_fx);
@@ -77,50 +70,6 @@ copy_fixture(const char *c_dir, const char *c_name) {
    g_object_unref(p_dst);
    g_free(c_src);
    g_free(c_dst);
-}
-
-/* Recursively delete and free a temp directory (destinations can end up with
- * nested subfolders in principle; kept flat here but written defensively). */
-static void
-cleanup_temp_dir(char *c_dir) {
-   GFile           *p_dir = g_file_new_for_path(c_dir);
-   GFileEnumerator *p_e =
-      g_file_enumerate_children(p_dir, "standard::name,standard::type",
-                                G_FILE_QUERY_INFO_NONE, NULL, NULL);
-   if (p_e != NULL) {
-      GFileInfo *p_info;
-      while ((p_info = g_file_enumerator_next_file(p_e, NULL, NULL)) != NULL) {
-         GFile *p_child = g_file_get_child(p_dir, g_file_info_get_name(p_info));
-         if (g_file_info_get_file_type(p_info) == G_FILE_TYPE_DIRECTORY) {
-            /* recursively clean a subdir (.Trash) so a file trapped in it
-             * (e.g. by test_undo_folder_switch_does_not_undo_stale_move,
-             * which deliberately never restores it) doesn't leave the
-             * subdir -- and consequently this outer temp dir -- non-empty
-             * and undeletable. */
-            GFileEnumerator *p_e2 = g_file_enumerate_children(
-               p_child, "standard::name", G_FILE_QUERY_INFO_NONE, NULL, NULL);
-            if (p_e2 != NULL) {
-               GFileInfo *p_i2;
-               while ((p_i2 = g_file_enumerator_next_file(p_e2, NULL, NULL)) !=
-                      NULL) {
-                  GFile *p_c2 =
-                     g_file_get_child(p_child, g_file_info_get_name(p_i2));
-                  g_file_delete(p_c2, NULL, NULL);
-                  g_object_unref(p_c2);
-                  g_object_unref(p_i2);
-               }
-               g_object_unref(p_e2);
-            }
-         }
-         g_file_delete(p_child, NULL, NULL);
-         g_object_unref(p_child);
-         g_object_unref(p_info);
-      }
-      g_object_unref(p_e);
-   }
-   g_file_delete(p_dir, NULL, NULL);
-   g_object_unref(p_dir);
-   g_free(c_dir);
 }
 
 /* Reset the destinations a(ss) key to empty via the shared memory backend, so
@@ -149,12 +98,6 @@ set_destinations(const char *const *c_names, const char *const *c_paths,
    g_assert_cmpint(settings_set_destinations(p_s, p_pairs), ==, u_n);
    settings_delete(p_s);
    g_ptr_array_unref(p_pairs);
-}
-
-/* Fire a win.* action on the window. */
-static void
-fire(GgazeWindow *p_win, const char *c_action) {
-   gtk_widget_activate_action(GTK_WIDGET(p_win), c_action, NULL);
 }
 
 /* A tmp dir with plain.jpg/rot6.jpg/small.png; *p_plain_out gets plain.jpg. */
@@ -252,20 +195,20 @@ test_move_current_no_marks(void) {
 
    GgazeWindow *p_win = new_window();
    ggaze_window_open(p_win, p_plain);
-   drain_main(200);
+   ggtest_drain_main(200);
 
    g_assert_true(path_exists(c_dir, "plain.jpg"));
    g_assert_true(ggaze_window_move_index(p_win, 0));
-   drain_main(200);
+   ggtest_drain_main(200);
 
    g_assert_false(path_exists(c_dir, "plain.jpg"));
    g_assert_true(path_exists(c_dest, "plain.jpg"));
 
    g_object_unref(p_plain);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(300);
-   cleanup_temp_dir(c_dir);
-   cleanup_temp_dir(c_dest);
+   ggtest_drain_main(300);
+   ggtest_cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dest);
    reset_destinations();
 }
 
@@ -284,16 +227,16 @@ test_move_multiple_marks(void) {
 
    GgazeWindow *p_win = new_window();
    ggaze_window_open(p_win, p_plain);
-   drain_main(200);
+   ggtest_drain_main(200);
 
-   fire(p_win, "win.mark");
-   fire(p_win, "win.next");
-   drain_main(100);
-   fire(p_win, "win.mark"); /* plain.jpg + rot6.jpg marked */
-   drain_main(100);
+   ggtest_fire(p_win, "win.mark");
+   ggtest_fire(p_win, "win.next");
+   ggtest_drain_main(100);
+   ggtest_fire(p_win, "win.mark"); /* plain.jpg + rot6.jpg marked */
+   ggtest_drain_main(100);
 
    g_assert_true(ggaze_window_move_index(p_win, 0));
-   drain_main(200);
+   ggtest_drain_main(200);
 
    g_assert_false(path_exists(c_dir, "plain.jpg"));
    g_assert_false(path_exists(c_dir, "rot6.jpg"));
@@ -308,9 +251,9 @@ test_move_multiple_marks(void) {
 
    g_object_unref(p_plain);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(300);
-   cleanup_temp_dir(c_dir);
-   cleanup_temp_dir(c_dest);
+   ggtest_drain_main(300);
+   ggtest_cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dest);
    reset_destinations();
 }
 
@@ -331,10 +274,10 @@ test_move_collision_suffix(void) {
 
    GgazeWindow *p_win = new_window();
    ggaze_window_open(p_win, p_plain);
-   drain_main(200);
+   ggtest_drain_main(200);
 
    g_assert_true(ggaze_window_move_index(p_win, 0));
-   drain_main(200);
+   ggtest_drain_main(200);
 
    g_assert_false(path_exists(c_dir, "plain.jpg"));
    g_assert_true(path_exists(c_dest, "plain.jpg"));   /* the pre-existing one */
@@ -342,9 +285,9 @@ test_move_collision_suffix(void) {
 
    g_object_unref(p_plain);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(300);
-   cleanup_temp_dir(c_dir);
-   cleanup_temp_dir(c_dest);
+   ggtest_drain_main(300);
+   ggtest_cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dest);
    reset_destinations();
 }
 
@@ -363,22 +306,22 @@ test_move_then_undo(void) {
 
    GgazeWindow *p_win = new_window();
    ggaze_window_open(p_win, p_plain);
-   drain_main(200);
+   ggtest_drain_main(200);
 
    g_assert_true(ggaze_window_move_index(p_win, 0));
-   drain_main(200);
+   ggtest_drain_main(200);
    g_assert_false(path_exists(c_dir, "plain.jpg"));
 
-   fire(p_win, "win.undo");
-   drain_main(300);
+   ggtest_fire(p_win, "win.undo");
+   ggtest_drain_main(300);
    g_assert_true(path_exists(c_dir, "plain.jpg"));
    g_assert_false(path_exists(c_dest, "plain.jpg"));
 
    g_object_unref(p_plain);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(300);
-   cleanup_temp_dir(c_dir);
-   cleanup_temp_dir(c_dest);
+   ggtest_drain_main(300);
+   ggtest_cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dest);
    reset_destinations();
 }
 
@@ -399,27 +342,27 @@ test_undo_prefers_most_recent(void) {
 
    GgazeWindow *p_win = new_window();
    ggaze_window_open(p_win, p_plain);
-   drain_main(200);
+   ggtest_drain_main(200);
 
    /* Trash plain.jpg (current), then move rot6.jpg (advances to it first). */
-   fire(p_win, "win.trash");
-   drain_main(200);
+   ggtest_fire(p_win, "win.trash");
+   ggtest_drain_main(200);
    g_assert_true(path_exists(c_dir, ".Trash"));
 
    g_assert_true(ggaze_window_move_index(p_win, 0));
-   drain_main(200);
+   ggtest_drain_main(200);
    g_assert_false(path_exists(c_dir, "rot6.jpg"));
    g_assert_true(path_exists(c_dest, "rot6.jpg"));
 
    /* First `u`: undoes the move (most recent). */
-   fire(p_win, "win.undo");
-   drain_main(300);
+   ggtest_fire(p_win, "win.undo");
+   ggtest_drain_main(300);
    g_assert_true(path_exists(c_dir, "rot6.jpg"));
    g_assert_false(path_exists(c_dest, "rot6.jpg"));
 
    /* Second `u`: nothing left to undo for move, falls back to trash. */
-   fire(p_win, "win.undo");
-   drain_main(300);
+   ggtest_fire(p_win, "win.undo");
+   ggtest_drain_main(300);
    char  *c_trashpath = g_build_filename(c_dir, ".Trash", "plain.jpg", NULL);
    GFile *p_trashed   = g_file_new_for_path(c_trashpath);
    g_assert_false(g_file_query_exists(p_trashed, NULL));
@@ -429,9 +372,9 @@ test_undo_prefers_most_recent(void) {
 
    g_object_unref(p_plain);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(300);
-   cleanup_temp_dir(c_dir);
-   cleanup_temp_dir(c_dest);
+   ggtest_drain_main(300);
+   ggtest_cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dest);
    reset_destinations();
 }
 
@@ -459,14 +402,14 @@ test_undo_folder_switch_does_not_undo_stale_move(void) {
 
    GgazeWindow *p_win = new_window();
    ggaze_window_open(p_win, p_plain);
-   drain_main(200);
+   ggtest_drain_main(200);
 
    /* Move plain.jpg (current), then trash whatever is current next
     * (rot6.jpg) -- trash becomes the preferred undo (most recent). */
    g_assert_true(ggaze_window_move_index(p_win, 0));
-   drain_main(200);
-   fire(p_win, "win.trash");
-   drain_main(200);
+   ggtest_drain_main(200);
+   ggtest_fire(p_win, "win.trash");
+   ggtest_drain_main(200);
    g_assert_false(path_exists(c_dir_a, "plain.jpg"));
    g_assert_true(path_exists(c_dest, "plain.jpg"));
    g_assert_true(path_exists(c_dir_a, ".Trash"));
@@ -479,11 +422,11 @@ test_undo_folder_switch_does_not_undo_stale_move(void) {
    GFile *p_file_b = g_file_new_for_path(c_path_b);
    g_free(c_path_b);
    ggaze_window_open(p_win, p_file_b);
-   drain_main(200);
+   ggtest_drain_main(200);
 
    /* `u` in folder B: must not reach back into folder A's stale move. */
-   fire(p_win, "win.undo");
-   drain_main(300);
+   ggtest_fire(p_win, "win.undo");
+   ggtest_drain_main(300);
 
    g_assert_true(path_exists(c_dest, "plain.jpg"));   /* still moved-away */
    g_assert_false(path_exists(c_dir_a, "plain.jpg")); /* did NOT come back */
@@ -492,10 +435,10 @@ test_undo_folder_switch_does_not_undo_stale_move(void) {
    g_object_unref(p_plain);
    g_object_unref(p_file_b);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(300);
-   cleanup_temp_dir(c_dir_a);
-   cleanup_temp_dir(c_dest);
-   cleanup_temp_dir(c_dir_b);
+   ggtest_drain_main(300);
+   ggtest_cleanup_temp_dir(c_dir_a);
+   ggtest_cleanup_temp_dir(c_dest);
+   ggtest_cleanup_temp_dir(c_dir_b);
    reset_destinations();
 }
 
@@ -509,10 +452,10 @@ test_undo_nothing_to_undo(void) {
 
    GgazeWindow *p_win = new_window();
    ggaze_window_open(p_win, p_plain);
-   drain_main(200);
+   ggtest_drain_main(200);
 
-   fire(p_win, "win.undo");
-   drain_main(200);
+   ggtest_fire(p_win, "win.undo");
+   ggtest_drain_main(200);
 
    g_assert_true(path_exists(c_dir, "plain.jpg"));
    g_assert_true(path_exists(c_dir, "rot6.jpg"));
@@ -521,8 +464,8 @@ test_undo_nothing_to_undo(void) {
 
    g_object_unref(p_plain);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(300);
-   cleanup_temp_dir(c_dir);
+   ggtest_drain_main(300);
+   ggtest_cleanup_temp_dir(c_dir);
    reset_destinations();
 }
 
@@ -561,36 +504,36 @@ test_repeated_undo_restores_every_trash(void) {
    char        *c_dir   = setup_dir_with_three(&p_plain);
    GgazeWindow *p_win   = new_window();
    ggaze_window_open(p_win, p_plain);
-   drain_main(200);
+   ggtest_drain_main(200);
 
-   fire(p_win, "win.trash");
+   ggtest_fire(p_win, "win.trash");
    g_assert_true(wait_status(p_win, "Trashed plain.jpg"));
-   fire(p_win, "win.trash");
+   ggtest_fire(p_win, "win.trash");
    g_assert_true(wait_status(p_win, "Trashed rot6.jpg"));
-   fire(p_win, "win.trash");
+   ggtest_fire(p_win, "win.trash");
    g_assert_true(wait_status(p_win, "Trashed small.png"));
    g_assert_false(path_exists(c_dir, "plain.jpg"));
    g_assert_false(path_exists(c_dir, "rot6.jpg"));
    g_assert_false(path_exists(c_dir, "small.png"));
 
-   fire(p_win, "win.undo");
+   ggtest_fire(p_win, "win.undo");
    g_assert_true(wait_status(p_win, "Restored small.png from Trash"));
    g_assert_true(path_exists(c_dir, "small.png"));
    g_assert_false(path_exists(c_dir, "rot6.jpg"));
-   fire(p_win, "win.undo");
+   ggtest_fire(p_win, "win.undo");
    g_assert_true(wait_status(p_win, "Restored rot6.jpg from Trash"));
    g_assert_true(path_exists(c_dir, "rot6.jpg"));
    g_assert_false(path_exists(c_dir, "plain.jpg"));
-   fire(p_win, "win.undo");
+   ggtest_fire(p_win, "win.undo");
    g_assert_true(wait_status(p_win, "Restored plain.jpg from Trash"));
    g_assert_true(path_exists(c_dir, "plain.jpg"));
-   fire(p_win, "win.undo");
+   ggtest_fire(p_win, "win.undo");
    g_assert_true(wait_status(p_win, "Nothing to undo"));
 
    g_object_unref(p_plain);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(300);
-   cleanup_temp_dir(c_dir);
+   ggtest_drain_main(300);
+   ggtest_cleanup_temp_dir(c_dir);
    reset_destinations();
 }
 
@@ -614,13 +557,13 @@ test_move_all_targets_collide(void) {
 
    GgazeWindow *p_win = new_window();
    ggaze_window_open(p_win, p_plain);
-   drain_main(200);
+   ggtest_drain_main(200);
 
-   fire(p_win, "win.mark-all"); /* mark all 3 */
-   drain_main(100);
+   ggtest_fire(p_win, "win.mark-all"); /* mark all 3 */
+   ggtest_drain_main(100);
 
    g_assert_true(ggaze_window_move_index(p_win, 0));
-   drain_main(200);
+   ggtest_drain_main(200);
 
    g_assert_false(path_exists(c_dir, "plain.jpg"));
    g_assert_false(path_exists(c_dir, "rot6.jpg"));
@@ -635,9 +578,9 @@ test_move_all_targets_collide(void) {
 
    g_object_unref(p_plain);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(300);
-   cleanup_temp_dir(c_dir);
-   cleanup_temp_dir(c_dest);
+   ggtest_drain_main(300);
+   ggtest_cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dest);
    reset_destinations();
 }
 
@@ -663,10 +606,10 @@ test_move_destination_not_a_directory(void) {
 
    GgazeWindow *p_win = new_window();
    ggaze_window_open(p_win, p_plain);
-   drain_main(200);
+   ggtest_drain_main(200);
 
    g_assert_false(ggaze_window_move_index(p_win, 0));
-   drain_main(200);
+   ggtest_drain_main(200);
 
    /* Nothing moved; the bogus "destination" file is untouched. */
    g_assert_true(path_exists(c_dir, "plain.jpg"));
@@ -678,11 +621,11 @@ test_move_destination_not_a_directory(void) {
 
    g_object_unref(p_plain);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(300);
+   ggtest_drain_main(300);
    g_unlink(c_notdir);
    g_free(c_notdir);
-   cleanup_temp_dir(c_dir);
-   cleanup_temp_dir(c_tmp);
+   ggtest_cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_tmp);
    reset_destinations();
 }
 
@@ -705,11 +648,11 @@ test_move_popup_structure(void) {
 
    GgazeWindow *p_win = new_window();
    ggaze_window_open(p_win, p_plain);
-   drain_main(200);
+   ggtest_drain_main(200);
 
    g_assert_null(find_move_popover(p_win));
-   fire(p_win, "win.move");
-   drain_main(200);
+   ggtest_fire(p_win, "win.move");
+   ggtest_drain_main(200);
    GtkPopover *p_pop = find_move_popover(p_win);
    g_assert_nonnull(p_pop);
    g_assert_cmpint(popover_button_count(p_pop), ==, 2);
@@ -718,16 +661,16 @@ test_move_popup_structure(void) {
                    "2  alt irregular ninja");
 
    /* Toggle: a second win.move closes it. */
-   fire(p_win, "win.move");
-   drain_main(200);
+   ggtest_fire(p_win, "win.move");
+   ggtest_drain_main(200);
    g_assert_null(find_move_popover(p_win));
 
    g_object_unref(p_plain);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(300);
-   cleanup_temp_dir(c_dir);
-   cleanup_temp_dir(c_dest_a);
-   cleanup_temp_dir(c_dest_b);
+   ggtest_drain_main(300);
+   ggtest_cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dest_a);
+   ggtest_cleanup_temp_dir(c_dest_b);
    reset_destinations();
 }
 
@@ -742,12 +685,12 @@ test_move_empty_no_destinations(void) {
 
    GgazeWindow *p_win = new_window();
    ggaze_window_open(p_win, p_plain);
-   drain_main(200);
+   ggtest_drain_main(200);
 
    g_assert_false(ggaze_window_move_index(p_win, 0));
 
-   fire(p_win, "win.move");
-   drain_main(200);
+   ggtest_fire(p_win, "win.move");
+   ggtest_drain_main(200);
    g_assert_null(find_move_popover(p_win));
    const char *c_status =
       gtk_label_get_text(GTK_LABEL(ggaze_window_get_info_label(p_win)));
@@ -756,8 +699,8 @@ test_move_empty_no_destinations(void) {
 
    g_object_unref(p_plain);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(300);
-   cleanup_temp_dir(c_dir);
+   ggtest_drain_main(300);
+   ggtest_cleanup_temp_dir(c_dir);
    reset_destinations();
 }
 

@@ -63,14 +63,6 @@ new_window(void) {
 }
 
 static void
-drain_main(guint u_ms) {
-   for (guint u = 0; u < u_ms; u++) {
-      g_main_context_iteration(g_main_context_default(), FALSE);
-      g_usleep(1000);
-   }
-}
-
-static void
 copy_fixture(const char *c_dir, const char *c_name) {
    const gchar *c_fx = g_getenv("GGAZE_FIXTURES_DIR");
    g_assert_nonnull(c_fx);
@@ -89,62 +81,13 @@ copy_fixture(const char *c_dir, const char *c_name) {
 }
 
 static void
-cleanup_temp_dir(char *c_dir) {
-   GFile           *p_dir = g_file_new_for_path(c_dir);
-   GFileEnumerator *p_e =
-      g_file_enumerate_children(p_dir, "standard::name,standard::type",
-                                G_FILE_QUERY_INFO_NONE, NULL, NULL);
-   if (p_e != NULL) {
-      GFileInfo *p_info;
-      while ((p_info = g_file_enumerator_next_file(p_e, NULL, NULL)) != NULL) {
-         GFile *p_child = g_file_get_child(p_dir, g_file_info_get_name(p_info));
-         if (g_file_info_get_file_type(p_info) == G_FILE_TYPE_DIRECTORY) {
-            GFileEnumerator *p_e2 = g_file_enumerate_children(
-               p_child, "standard::name", G_FILE_QUERY_INFO_NONE, NULL, NULL);
-            if (p_e2 != NULL) {
-               GFileInfo *p_i2;
-               while ((p_i2 = g_file_enumerator_next_file(p_e2, NULL, NULL)) !=
-                      NULL) {
-                  GFile *p_c2 =
-                     g_file_get_child(p_child, g_file_info_get_name(p_i2));
-                  g_file_delete(p_c2, NULL, NULL);
-                  g_object_unref(p_c2);
-                  g_object_unref(p_i2);
-               }
-               g_object_unref(p_e2);
-            }
-         }
-         g_file_delete(p_child, NULL, NULL);
-         g_object_unref(p_child);
-         g_object_unref(p_info);
-      }
-      g_object_unref(p_e);
-   }
-   g_file_delete(p_dir, NULL, NULL);
-   g_object_unref(p_dir);
-   g_free(c_dir);
-}
-
-static GdkTexture *
-viewer_texture(GgazeWindow *p_win) {
-   GtkStack  *p_stack = ggaze_window_get_stack(p_win);
-   GtkWidget *p_large = gtk_stack_get_child_by_name(p_stack, "large");
-   return (ggaze_viewer_get_texture(GGAZE_VIEWER(p_large)));
-}
-
-static void
 wait_for_load(GgazeWindow *p_win) {
-   for (guint u = 0; u < 3000 && viewer_texture(p_win) == NULL; u++) {
+   for (guint u = 0; u < 3000 && ggtest_viewer_texture(p_win) == NULL; u++) {
       g_main_context_iteration(g_main_context_default(), FALSE);
       g_usleep(1000);
    }
-   g_assert_nonnull(viewer_texture(p_win));
-   drain_main(200);
-}
-
-static void
-fire(GgazeWindow *p_win, const char *c_action) {
-   gtk_widget_activate_action(GTK_WIDGET(p_win), c_action, NULL);
+   g_assert_nonnull(ggtest_viewer_texture(p_win));
+   ggtest_drain_main(200);
 }
 
 static gboolean
@@ -194,8 +137,8 @@ test_delete_refused_after_folder_replaced(void) {
    wait_for_load(p_win);
 
    /* Mark all 3 in folder A (the bulk-delete prompt condition: >1 marks). */
-   fire(p_win, "win.mark-all");
-   drain_main(100);
+   ggtest_fire(p_win, "win.mark-all");
+   ggtest_drain_main(100);
 
    /* Capture the prompt-time context: the owning dir + the target list. */
    GFile            *p_dirA      = g_file_new_for_path(c_dirA);
@@ -211,7 +154,7 @@ test_delete_refused_after_folder_replaced(void) {
    char  *c_b0 = g_build_filename(c_dirB, "plain.jpg", NULL);
    GFile *p_b0 = g_file_new_for_path(c_b0);
    ggaze_window_open(p_win, p_b0); /* swaps p_nav to folder B */
-   drain_main(200);
+   ggtest_drain_main(200);
    GFile *p_dirB = g_file_new_for_path(c_dirB);
    g_assert_true(ggaze_window_delete_targets_still_current(p_win, p_dirB));
    /* The captured folder-A dir is no longer current -> must be FALSE. */
@@ -221,7 +164,7 @@ test_delete_refused_after_folder_replaced(void) {
    gboolean b_proceeded =
       ggaze_window_delete_captured(p_win, p_dirA, p_captured);
    g_assert_false(b_proceeded);
-   drain_main(200);
+   ggtest_drain_main(200);
 
    /* No file in either folder was deleted. */
    for (guint i = 0; i < G_N_ELEMENTS(c_a_names); i++) {
@@ -244,9 +187,9 @@ test_delete_refused_after_folder_replaced(void) {
    g_object_unref(p_a0);
    g_free(c_a0);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(300);
-   cleanup_temp_dir(c_dirA);
-   cleanup_temp_dir(c_dirB);
+   ggtest_drain_main(300);
+   ggtest_cleanup_temp_dir(c_dirA);
+   ggtest_cleanup_temp_dir(c_dirB);
 }
 
 /* Happy path: with the folder still open, ggaze_window_delete_captured deletes
@@ -276,7 +219,7 @@ test_delete_captured_deletes_only_targets(void) {
    gboolean b_proceeded =
       ggaze_window_delete_captured(p_win, p_dir, p_captured);
    g_assert_true(b_proceeded);
-   drain_main(300);
+   ggtest_drain_main(300);
 
    /* The captured files are gone; the un-captured file remains. */
    for (guint i = 0; i < G_N_ELEMENTS(c_del); i++) {
@@ -295,8 +238,8 @@ test_delete_captured_deletes_only_targets(void) {
    g_object_unref(p_f0);
    g_free(c_p0);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(300);
-   cleanup_temp_dir(c_dir);
+   ggtest_drain_main(300);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* NULL-nav branch: with nothing open, no captured dir is "still current" and
@@ -309,7 +252,7 @@ test_delete_targets_still_current_no_nav(void) {
    g_assert_false(ggaze_window_delete_captured(p_win, p_any, NULL));
    g_object_unref(p_any);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(100);
+   ggtest_drain_main(100);
 }
 
 /* --- aw0: the real confirm dialog, on screen ----------------------------
@@ -357,11 +300,11 @@ fixture_confirm_open(ConfirmFixture *p_fx, const char *c_tmpl) {
    /* Presented on purpose: gtk_window_close() is a no-op on a window that was
     * never realized, and it is the path Alt+F4 and the WM button take. */
    gtk_window_present(GTK_WINDOW(p_fx->p_win));
-   drain_main(200);
-   fire(p_fx->p_win, "win.mark-all");
-   drain_main(100);
+   ggtest_drain_main(200);
+   ggtest_fire(p_fx->p_win, "win.mark-all");
+   ggtest_drain_main(100);
    p_fx->u_ref = ((GObject *)p_fx->p_win)->ref_count;
-   fire(p_fx->p_win, "win.delete"); /* >1 marks -> the confirm dialog */
+   ggtest_fire(p_fx->p_win, "win.delete"); /* >1 marks -> the confirm dialog */
    GGTEST_ASSERT_DIALOG_UP(GTK_WINDOW(p_fx->p_win), "Delete");
    /* The dialog's _DeleteCtx owns a window ref for as long as it lives. */
    g_assert_cmpuint(((GObject *)p_fx->p_win)->ref_count, ==, p_fx->u_ref + 1);
@@ -373,8 +316,8 @@ static void
 fixture_confirm_teardown(ConfirmFixture *p_fx) {
    gtk_window_destroy(GTK_WINDOW(p_fx->p_win)); /* no-op if already closed */
    g_object_unref(p_fx->p_win);                 /* the fixture's own ref */
-   drain_main(300);
-   cleanup_temp_dir(p_fx->c_dir);
+   ggtest_drain_main(300);
+   ggtest_cleanup_temp_dir(p_fx->c_dir);
 }
 
 /* Assert every file the fixture created is still on disk (nothing deleted). */
@@ -418,7 +361,7 @@ test_close_request_blocked_while_confirm_is_up(void) {
    g_assert_true(b_stop); /* the handler must refuse the close */
 
    gtk_window_close(GTK_WINDOW(fx.p_win)); /* the real Alt+F4 path */
-   drain_main(300);
+   ggtest_drain_main(300);
    g_assert_true(ggtest_is_open_toplevel(GTK_WINDOW(fx.p_win)));
    g_assert_cmpuint(ggtest_count_dialogs(GTK_WINDOW(fx.p_win), "Delete"), ==,
                     1); /* not orphaned: still parented, still answerable */
@@ -426,13 +369,13 @@ test_close_request_blocked_while_confirm_is_up(void) {
 
    /* The way out: answering the confirm clears the gate. */
    g_assert_true(ggtest_click_dialog_button(GTK_WINDOW(fx.p_win), "Cancel"));
-   drain_main(300);
+   ggtest_drain_main(300);
    g_assert_cmpuint(ggtest_count_dialogs(GTK_WINDOW(fx.p_win), "Delete"), ==,
                     0);
    assert_all_files_present(&fx); /* Cancel deletes nothing */
 
    gtk_window_close(GTK_WINDOW(fx.p_win));
-   drain_main(300);
+   ggtest_drain_main(300);
    g_assert_false(ggtest_is_open_toplevel(GTK_WINDOW(fx.p_win)));
 
    fixture_confirm_teardown(&fx); /* the fixture ref is what keeps this valid */
@@ -467,7 +410,7 @@ test_dispose_under_a_live_confirm_cancels_it(void) {
    fixture_confirm_open(&fx, "ggaze-delsafe-disposeconfirm-XXXXXX");
 
    g_object_run_dispose(G_OBJECT(fx.p_win));
-   drain_main(400);
+   ggtest_drain_main(400);
 
    g_assert_cmpuint(ggtest_count_dialogs(GTK_WINDOW(fx.p_win), "Delete"), ==,
                     0);
@@ -495,7 +438,7 @@ test_dismissing_the_confirm_deletes_nothing(void) {
 
    GtkWindow *p_dlg = GGTEST_ASSERT_DIALOG_UP(GTK_WINDOW(fx.p_win), "Delete");
    gtk_window_close(p_dlg); /* what Escape does */
-   drain_main(300);
+   ggtest_drain_main(300);
 
    g_assert_cmpuint(ggtest_count_dialogs(GTK_WINDOW(fx.p_win), "Delete"), ==,
                     0);
@@ -515,7 +458,7 @@ test_confirming_deletes_the_marked_files(void) {
    fixture_confirm_open(&fx, "ggaze-delsafe-confirmdelete-XXXXXX");
 
    g_assert_true(ggtest_click_dialog_button(GTK_WINDOW(fx.p_win), "Delete"));
-   drain_main(400);
+   ggtest_drain_main(400);
 
    for (guint u = 0; u < G_N_ELEMENTS(CONFIRM_FILES); u++) {
       char *c_p = g_build_filename(fx.c_dir, CONFIRM_FILES[u], NULL);
@@ -570,40 +513,40 @@ test_delete_of_an_off_screen_mark_asks(void) {
    ggaze_window_open(p_win, p_first);
    wait_for_load(p_win);
    gtk_window_present(GTK_WINDOW(p_win));
-   drain_main(200);
-   fire(p_win, "win.next");
-   drain_main(100);
-   fire(p_win, "win.mark"); /* the second image ... */
-   fire(p_win, "win.prev"); /* ... and back on the first */
-   drain_main(100);
+   ggtest_drain_main(200);
+   ggtest_fire(p_win, "win.next");
+   ggtest_drain_main(100);
+   ggtest_fire(p_win, "win.mark"); /* the second image ... */
+   ggtest_fire(p_win, "win.prev"); /* ... and back on the first */
+   ggtest_drain_main(100);
 
-   fire(p_win, "win.delete");
+   ggtest_fire(p_win, "win.delete");
    GGTEST_ASSERT_DIALOG_UP(GTK_WINDOW(p_win), "Delete");
    g_assert_true(path_exists(c_second)); /* nothing happened yet */
    g_assert_true(ggtest_click_dialog_button(GTK_WINDOW(p_win), "Cancel"));
-   drain_main(300);
+   ggtest_drain_main(300);
    g_assert_true(path_exists(c_second));
 
-   fire(p_win, "win.delete");
+   ggtest_fire(p_win, "win.delete");
    GGTEST_ASSERT_DIALOG_UP(GTK_WINDOW(p_win), "Delete");
    g_assert_true(ggtest_click_dialog_button(GTK_WINDOW(p_win), "Delete"));
-   drain_main(400);
+   ggtest_drain_main(400);
    g_assert_false(path_exists(c_second)); /* the marked one, as asked */
    g_assert_true(path_exists(c_first));   /* the image on screen is kept */
 
    /* No mark left: `D` on the image on screen is the documented quick
     * delete, with no question. */
-   fire(p_win, "win.delete");
-   drain_main(400);
+   ggtest_fire(p_win, "win.delete");
+   ggtest_drain_main(400);
    g_assert_cmpuint(ggtest_count_dialogs(GTK_WINDOW(p_win), "Delete"), ==, 0);
    g_assert_false(path_exists(c_first));
 
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(300);
+   ggtest_drain_main(300);
    g_object_unref(p_first);
    g_free(c_first);
    g_free(c_second);
-   cleanup_temp_dir(c_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* The eu0 scenario for Empty Trash. The callback used to empty
@@ -632,12 +575,12 @@ test_empty_trash_refused_after_folder_replaced(void) {
    ggaze_window_open(p_win, p_a0);
    wait_for_load(p_win);
 
-   fire(p_win, "win.empty-trash"); /* the prompt counts A's one file */
+   ggtest_fire(p_win, "win.empty-trash"); /* the prompt counts A's one file */
    GGTEST_ASSERT_DIALOG_UP(GTK_WINDOW(p_win), "Empty Trash");
    ggaze_window_open(p_win, p_b0); /* single-instance open behind it */
-   drain_main(200);
+   ggtest_drain_main(200);
    g_assert_true(ggtest_click_dialog_button(GTK_WINDOW(p_win), "Empty Trash"));
-   drain_main(300);
+   ggtest_drain_main(300);
 
    g_assert_true(trash_has(c_dirB, "keep-1.jpg")); /* never asked about */
    g_assert_true(trash_has(c_dirB, "keep-2.jpg"));
@@ -650,7 +593,7 @@ test_empty_trash_refused_after_folder_replaced(void) {
    g_object_unref(p_a0);
    g_object_unref(p_b0);
    gtk_window_destroy(GTK_WINDOW(p_win));
-   drain_main(300);
+   ggtest_drain_main(300);
    ggtest_cleanup_temp_dir(c_dirA);
    ggtest_cleanup_temp_dir(c_dirB);
 }
