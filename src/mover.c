@@ -72,42 +72,64 @@ _dest_for(GFile *p_ddir, GFile *p_src) {
    return (p_dst);
 }
 
+/* Move p_src into p_ddir under a non-colliding name and add the pair to
+ * p_srcs / p_dsts (the record of the move in progress). FALSE with p_err
+ * set, and nothing added, when the file will not move. */
+static gboolean
+_move_one(GFile *p_ddir, GFile *p_src, GPtrArray *p_srcs, GPtrArray *p_dsts,
+          GError **p_err) {
+   GFile *p_dst = _dest_for(p_ddir, p_src);
+   if (p_dst == NULL) {
+      g_set_error(p_err, G_IO_ERROR, G_IO_ERROR_EXISTS,
+                  "could not find a non-colliding move destination");
+      return (FALSE);
+   }
+   if (!g_file_move(p_src, p_dst, G_FILE_COPY_NOFOLLOW_SYMLINKS, NULL, NULL,
+                    NULL, p_err)) {
+      g_object_unref(p_dst);
+      return (FALSE);
+   }
+   g_ptr_array_add(p_srcs, g_object_ref(p_src));
+   g_ptr_array_add(p_dsts, p_dst); /* take ownership */
+   return (TRUE);
+}
+
 gboolean
 mover_move(Mover *p_m, GList *p_files, const SettingsPair *p_dest,
            GError **p_err) {
    g_return_val_if_fail(p_m != NULL, FALSE);
    g_return_val_if_fail(p_dest != NULL, FALSE);
-   /* Per call, and reset before anything can fail: a move that never gets
-    * as far as its destination folder keeps the PREVIOUS move's undo
-    * record (below), which must not be read as this call's count. */
+   /* Per call, and reset before anything can fail: a move that moves
+    * nothing keeps the PREVIOUS move's undo record (below), which must not
+    * be read as this call's count. */
    p_m->u_moved  = 0;
    GFile *p_ddir = g_file_new_for_path(p_dest->c_value);
    if (!pathutil_ensure_dir(p_ddir, p_err)) {
       g_object_unref(p_ddir);
       return (FALSE);
    }
-   g_ptr_array_set_size(p_m->p_last_src, 0);
-   g_ptr_array_set_size(p_m->p_last_dst, 0);
-
-   gboolean b_ok = TRUE;
+   /* This call's pairs are collected apart and replace the undo record
+    * only once a file has really moved. The record used to be cleared
+    * right here, so a move that then moved nothing (a read-only
+    * destination, a file that was gone) threw away the undo of the move
+    * before it: `u` said "Nothing to undo" with that move's files still
+    * in their destination. */
+   GPtrArray *p_srcs = g_ptr_array_new_with_free_func(g_object_unref);
+   GPtrArray *p_dsts = g_ptr_array_new_with_free_func(g_object_unref);
+   gboolean   b_ok   = TRUE;
    for (GList *p_it = p_files; b_ok && p_it != NULL; p_it = p_it->next) {
-      GFile *p_src = G_FILE(p_it->data);
-      GFile *p_dst = _dest_for(p_ddir, p_src);
-      if (p_dst == NULL) {
-         g_set_error(p_err, G_IO_ERROR, G_IO_ERROR_EXISTS,
-                     "could not find a non-colliding move destination");
-         b_ok = FALSE;
-      } else if (!g_file_move(p_src, p_dst, G_FILE_COPY_NOFOLLOW_SYMLINKS, NULL,
-                              NULL, NULL, p_err)) {
-         g_object_unref(p_dst);
-         b_ok = FALSE;
-      } else {
-         g_ptr_array_add(p_m->p_last_src, g_object_ref(p_src));
-         g_ptr_array_add(p_m->p_last_dst, p_dst);
-         p_m->u_moved++;
-      }
+      b_ok = _move_one(p_ddir, G_FILE(p_it->data), p_srcs, p_dsts, p_err);
    }
    g_object_unref(p_ddir);
+   p_m->u_moved = p_srcs->len;
+   if (p_m->u_moved > 0) {
+      g_ptr_array_unref(p_m->p_last_src);
+      g_ptr_array_unref(p_m->p_last_dst);
+      p_m->p_last_src = g_steal_pointer(&p_srcs);
+      p_m->p_last_dst = g_steal_pointer(&p_dsts);
+   }
+   g_clear_pointer(&p_srcs, g_ptr_array_unref);
+   g_clear_pointer(&p_dsts, g_ptr_array_unref);
    return (b_ok);
 }
 

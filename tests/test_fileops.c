@@ -548,6 +548,30 @@ test_failed_move_leaves_the_file_and_cursor(void) {
    fx_teardown(&fx);
 }
 
+/* qn4: the same for a move that gets as far as its destination folder and
+ * then moves nothing (its one file is gone). The mover used to drop the
+ * previous move's record there: "Move to keep failed: ..." and then `u`
+ * answered "Nothing to undo" with c.jpg still in the destination. */
+static void
+test_move_that_moves_nothing_keeps_the_undo(void) {
+   Fx fx = {0};
+   fx_setup(&fx);
+   GList t_c = {nav_file(&fx, 2), NULL, NULL};
+   g_assert_true(fileops_move(fx.p_fo, 0, &t_c)); /* c.jpg -> keep */
+
+   GList *p_t = fileops_capture_targets(fx.p_fo); /* a.jpg (current) */
+   unlink_in(fx.c_dir, "a.jpg");
+   g_assert_false(fileops_move(fx.p_fo, 0, p_t));
+   g_assert_true(g_str_has_prefix(fx.c_last, "Move to keep failed: "));
+   g_list_free_full(p_t, g_object_unref);
+
+   fileops_undo(fx.p_fo);
+   g_assert_cmpstr(fx.c_last, ==, "Move undone");
+   g_assert_true(exists(fx.c_dir, "c.jpg"));
+   g_assert_false(exists(fx.c_dest, "c.jpg"));
+   fx_teardown(&fx);
+}
+
 static void
 test_no_folder_is_noop(void) {
    Fx fx = {0};
@@ -868,6 +892,8 @@ main(int i_argc, char **c_argv) {
                    test_move_counts_what_the_mover_moved);
    g_test_add_func("/fileops/failed_move_leaves_the_file_and_cursor",
                    test_failed_move_leaves_the_file_and_cursor);
+   g_test_add_func("/fileops/move_that_moves_nothing_keeps_the_undo",
+                   test_move_that_moves_nothing_keeps_the_undo);
    g_test_add_func("/fileops/no_folder_is_noop", test_no_folder_is_noop);
    add_failure_branch_tests();
    return (g_test_run());

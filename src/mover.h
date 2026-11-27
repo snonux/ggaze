@@ -27,7 +27,11 @@ void             mover_set_dests(Mover *p_m, const GPtrArray *p_dests);
 const GPtrArray *mover_get_dests(Mover *p_m);
 
 /* Move p_files into p_dest->c_value (creating it if needed), stopping at the
- * first file that will not move. Records the move for mover_undo_last(). */
+ * first file that will not move. Records the move for mover_undo_last() --
+ * what it moved, as soon as it moved at least one file, also when it then
+ * failed. A call that moves NOTHING (refused destination, a file that will
+ * not move) leaves the record of the previous move as it was: that move is
+ * still what mover_undo_last() undoes. */
 gboolean mover_move(Mover *p_m, GList *p_files, const SettingsPair *p_dest,
                     GError **p_err);
 

@@ -458,7 +458,9 @@ image's histogram.
   is what the mover moved: a target that had already vanished is reported as
   a failure ("Move to X failed: …", or "Moved 1 of 2 files to X; then
   failed: …"), records no undo of its own, and only has its cell dimmed if
-  it still had one.
+  it still had one. A move that moves **nothing** (a read-only destination,
+  a file that is gone) leaves the undo of the move before it in place: `u`
+  still takes that one back.
 - **Undo**: `u` undoes the last `d` (restore from `.Trash`) **or** the last
   `m` (move the set back to their original paths), whichever happened more
   recently. One level of undo per engine to start. Reopening a folder gives
