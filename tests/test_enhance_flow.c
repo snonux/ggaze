@@ -8801,6 +8801,9 @@ drop_pending_preview(GgazeWindow *p_win, DropHow e_how) {
  * lands (x, an undo back to no edit, the gate's Discard) never lands to
  * start them, so dropping it starts them: the batch runs, every card gets
  * its picture and the window settles. Nothing pending is left behind. */
+/* How long the preview render of cards_after_a_dropped_preview is held. */
+#define CARDS_DROP_RENDER_DELAY_MS 2500
+
 static void
 cards_after_a_dropped_preview(DropHow e_how) {
    char        *c_dir  = NULL;
@@ -8808,7 +8811,12 @@ cards_after_a_dropped_preview(DropHow e_how) {
    GgazeWindow *p_win =
       open_presented(TRUE, "ggaze-cards-drop-XXXXXX", &c_dir, &c_path);
    GdkTexture *p_orig = ref_viewer_texture(p_win);
-   enhancer_test_set_render_delay(600);
+   /* The render must still be pending when the preview is dropped -- all
+    * of the drains and the dialog round trip below have to fit in before
+    * it lands. 600 ms was not enough on a loaded machine (the drains alone
+    * took that long): the render landed first, the window was "settled"
+    * before the Discard had been processed, and the dirty assert failed. */
+   enhancer_test_set_render_delay(CARDS_DROP_RENDER_DELAY_MS);
    fire(p_win, "win.enhance-2"); /* pending ... */
    fire(p_win, "win.enhance");   /* ... so the cards wait for it */
    ggtest_drain_main(200);
@@ -8823,7 +8831,8 @@ cards_after_a_dropped_preview(DropHow e_how) {
    wait_for_pictures_painted(p_pics);
    g_ptr_array_unref(p_pics);
    enhancer_test_set_render_delay(0);
-   ggtest_drain_main(700); /* the dropped render lands, stale */
+   /* the dropped render lands, stale */
+   ggtest_drain_main(CARDS_DROP_RENDER_DELAY_MS + 300);
    g_assert_true(viewer_texture(p_win) == p_orig);
    g_object_unref(p_orig);
    close_presented(p_win, c_dir, c_path);
