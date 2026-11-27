@@ -110,6 +110,96 @@ test_avif_cancelled(void) {
    g_free(c_path);
 }
 
+/* --- the size cap comes before the decode (task wn4) ---------------------- */
+
+/* How many bytes write_avif_declaring() cuts off the end of tiny.avif: part
+ * of its 26-byte AV1 payload, which is the last thing in the file. */
+#define AVIF_PAYLOAD_CUT 8
+
+/* A temp copy of tiny.avif whose ispe box declares u_w x u_h instead of
+ * 4x3 and whose AV1 payload is cut short (caller unlinks and frees the
+ * path). The container still parses -- the payload starts inside the file
+ * -- but the picture cannot be decoded, so a backend that gets as far as
+ * avifDecoderNextImage() fails there with libavif's "Truncated data": that
+ * is how the tests below tell "refused on the header" from "went on to
+ * decode". (An intact payload would not do: libavif 1.3 scales a 4x3
+ * picture up to whatever the ispe declares, and the load of a 144 M pixel
+ * claim ends in the cap's error either way -- after allocating it.) */
+static gchar *
+write_avif_declaring(guint32 u_w, guint32 u_h) {
+   const gchar *c_dir = g_getenv("GGAZE_FIXTURES_DIR");
+   g_assert_nonnull(c_dir);
+   gchar  *c_path = g_build_filename(c_dir, "tiny.avif", NULL);
+   guint8 *p_buf  = NULL;
+   gsize   u_len  = 0;
+   g_assert_true(g_file_get_contents(c_path, (gchar **)&p_buf, &u_len, NULL));
+   g_free(c_path);
+   /* ispe: size(4) "ispe" version+flags(4) width(4) height(4), big-endian.
+    * (A byte search: the file is full of NULs, which end a string one.) */
+   guint8 *p_ispe = NULL;
+   for (gsize u = 0; u + 16 <= u_len && p_ispe == NULL; u++) {
+      if (memcmp(p_buf + u, "ispe", 4) == 0) {
+         p_ispe = p_buf + u;
+      }
+   }
+   g_assert_nonnull(p_ispe);
+   guint32 u_be_w = GUINT32_TO_BE(u_w);
+   guint32 u_be_h = GUINT32_TO_BE(u_h);
+   memcpy(p_ispe + 8, &u_be_w, 4);
+   memcpy(p_ispe + 12, &u_be_h, 4);
+
+   gchar  *c_tmp = NULL;
+   GError *p_err = NULL;
+   gint    i_fd  = g_file_open_tmp("ggaze-avif-XXXXXX", &c_tmp, &p_err);
+   g_assert_no_error(p_err);
+   g_assert_cmpuint(u_len, >, AVIF_PAYLOAD_CUT);
+   u_len -= AVIF_PAYLOAD_CUT;
+   g_assert_cmpint((glong)write(i_fd, p_buf, u_len), ==, (glong)u_len);
+   close(i_fd);
+   g_free(p_buf);
+   return (c_tmp);
+}
+
+/* Load a tiny.avif copy declaring u_w x u_h; the load must fail, and the
+ * error is returned (caller frees). */
+static GError *
+load_avif_declaring(guint32 u_w, guint32 u_h) {
+   gchar      *c_tmp  = write_avif_declaring(u_w, u_h);
+   GFile      *p_file = g_file_new_for_path(c_tmp);
+   GError     *p_err  = NULL;
+   GdkTexture *p_tex  = loader_load(p_file, NULL, &p_err);
+   g_assert_null(p_tex);
+   g_assert_nonnull(p_err);
+   g_object_unref(p_file);
+   unlink(c_tmp);
+   g_free(c_tmp);
+   return (p_err);
+}
+
+/* A header declaring more than ggaze's 100 M pixel cap -- 12000x12000 is
+ * 144 M, inside libavif's own 268 M default -- must be refused on the
+ * header, with the cap's error. Pre-fix the cap was checked only after
+ * avifDecoderNextImage(), i.e. after the AV1 decode had allocated the whole
+ * picture; here that showed as the decoder's error (the payload is cut
+ * short) instead of the cap's. */
+static void
+test_avif_oversized_header(void) {
+   GError *p_err = load_avif_declaring(12000, 12000);
+   g_assert_error(p_err, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED);
+   g_assert_nonnull(strstr(p_err->message, "too large"));
+   g_error_free(p_err);
+}
+
+/* The cap is not over-eager: 10000x10000 is exactly 100 M pixels, which is
+ * allowed, so the same crafted file reaches the decoder and fails there
+ * (the payload is cut short) -- with a decode error, not the cap's. */
+static void
+test_avif_at_cap_reaches_decoder(void) {
+   GError *p_err = load_avif_declaring(10000, 10000);
+   g_assert_error(p_err, G_IO_ERROR, G_IO_ERROR_FAILED);
+   g_error_free(p_err);
+}
+
 /* --- irot / imir (task tn4) ------------------------------------------------
  *
  * libavif hands the caller the coded pixels and leaves the container's
@@ -277,6 +367,9 @@ main(int i_argc, char **c_argv) {
    g_test_add_func("/loader/avif/dims", test_avif_dims);
    g_test_add_func("/loader/avif/corrupt", test_avif_corrupt);
    g_test_add_func("/loader/avif/cancelled", test_avif_cancelled);
+   g_test_add_func("/loader/avif/oversized_header", test_avif_oversized_header);
+   g_test_add_func("/loader/avif/at_cap_reaches_decoder",
+                   test_avif_at_cap_reaches_decoder);
    for (guint i = 0; i < G_N_ELEMENTS(g_a_transform_cases); i++) {
       gchar *c_test = g_strdup_printf("/loader/avif/transform/%s",
                                       g_a_transform_cases[i].c_name);

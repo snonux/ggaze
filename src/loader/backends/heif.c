@@ -5,6 +5,12 @@
  * pixels, then wraps them in a GdkMemoryTexture. Compiled only when meson
  * feature `heif` is enabled.
  *
+ * Safety, size: the shared dimension cap is applied to what the container
+ * declares (the handle's size and its coded ispe size) BEFORE
+ * heif_decode_image(), so an over-cap file is refused on its header instead
+ * of after libheif decoded and allocated all of it; the decoded plane is
+ * checked again afterwards.
+ *
  * Safety: heif_image_get_plane_readonly() returns a pointer into a buffer
  * owned by the decoder's heif_image object. That buffer is only valid while
  * the heif_image is alive. The plane is copied into a buffer the GBytes
@@ -115,47 +121,98 @@ _heif_check_plane_data(const uint8_t *p_data, GError **p_err) {
    return (TRUE);
 }
 
-/* Open the file as a heif_context, fetch its primary image handle, and
- * decode it to interleaved RGB(A). On success pp_ctx, pp_handle, and pp_img
- * are all set and owned by the caller (release in that order: image,
- * handle, context). On failure sets a recoverable GError, releases whatever
- * it already opened, and returns FALSE. */
+/* Open the file as a heif_context and fetch its primary image handle: the
+ * container is read, no picture is decoded yet. On success both are set and
+ * owned by the caller (release the handle, then free the context). On
+ * failure sets a recoverable GError, frees the context, and returns FALSE. */
+static gboolean
+_heif_open_primary(const char *c_path, struct heif_context **pp_ctx,
+                   struct heif_image_handle **pp_handle, GError **p_err) {
+   struct heif_context *p_ctx = heif_context_alloc();
+   struct heif_error st_err = heif_context_read_from_file(p_ctx, c_path, NULL);
+   if (st_err.code == heif_error_Ok) {
+      st_err = heif_context_get_primary_image_handle(p_ctx, pp_handle);
+   }
+   if (st_err.code != heif_error_Ok) {
+      g_set_error(p_err, G_IO_ERROR, G_IO_ERROR_FAILED, "heif: %s",
+                  st_err.message);
+      heif_context_free(p_ctx);
+      return (FALSE);
+   }
+   *pp_ctx = p_ctx;
+   return (TRUE);
+}
+
+/* One declared size against the shared caps. A size the file does not
+ * declare (libheif reports 0, or a negative value) is not "too large": the
+ * decode and _heif_check_plane() judge that file. */
+static gboolean
+_heif_size_allowed(int i_w, int i_h, GError **p_err) {
+   if (i_w <= 0 || i_h <= 0) {
+      return (TRUE);
+   }
+   return (detect_dims_within_bounds("heif", (guint64)i_w, (guint64)i_h, NULL,
+                                     p_err));
+}
+
+/* The size cap on what the file DECLARES, before heif_decode_image() --
+ * which decodes and allocates the whole picture, up to libheif's own
+ * 32768x32768, and used to run before ggaze refused anything (the check in
+ * _heif_check_plane() sees only the decoded plane). Two sizes count: the
+ * handle's width/height, i.e. the picture the texture would hold, and its
+ * ispe size, i.e. the coded picture libheif decodes before a clap crop cuts
+ * it down -- a huge coded picture cropped to a few pixels costs the full
+ * decode too. FALSE with the cap's G_IO_ERROR_NOT_SUPPORTED when either is
+ * over. */
+static gboolean
+_heif_declared_within_bounds(const struct heif_image_handle *p_handle,
+                             GError                        **p_err) {
+   return (_heif_size_allowed(heif_image_handle_get_width(p_handle),
+                              heif_image_handle_get_height(p_handle), p_err) &&
+           _heif_size_allowed(heif_image_handle_get_ispe_width(p_handle),
+                              heif_image_handle_get_ispe_height(p_handle),
+                              p_err));
+}
+
+/* Decode p_handle's picture to interleaved RGBA into *pp_img (caller
+ * releases). FALSE with a recoverable GError when libheif cannot. */
+static gboolean
+_heif_decode_rgba(const struct heif_image_handle *p_handle,
+                  struct heif_image **pp_img, GError **p_err) {
+   struct heif_error st_err =
+      heif_decode_image(p_handle, pp_img, heif_colorspace_RGB,
+                        heif_chroma_interleaved_RGBA, NULL);
+   if (st_err.code != heif_error_Ok) {
+      g_set_error(p_err, G_IO_ERROR, G_IO_ERROR_FAILED, "heif: %s",
+                  st_err.message);
+      return (FALSE);
+   }
+   return (TRUE);
+}
+
+/* Open the file, refuse it when it declares an over-cap picture, and
+ * otherwise decode its primary image to interleaved RGB(A). On success
+ * pp_ctx, pp_handle, and pp_img are all set and owned by the caller
+ * (release in that order: image, handle, context). On failure sets a
+ * recoverable GError, releases whatever it already opened, and returns
+ * FALSE. */
 static gboolean
 _heif_open_and_decode(const char *c_path, struct heif_context **pp_ctx,
                       struct heif_image_handle **pp_handle,
                       struct heif_image **pp_img, GError **p_err) {
-   struct heif_context *p_ctx = heif_context_alloc();
-   struct heif_error st_err = heif_context_read_from_file(p_ctx, c_path, NULL);
-   if (st_err.code != heif_error_Ok) {
-      g_set_error(p_err, G_IO_ERROR, G_IO_ERROR_FAILED, "heif: %s",
-                  st_err.message);
-      heif_context_free(p_ctx);
-      return (FALSE);
-   }
-
+   struct heif_context      *p_ctx    = NULL;
    struct heif_image_handle *p_handle = NULL;
-   st_err = heif_context_get_primary_image_handle(p_ctx, &p_handle);
-   if (st_err.code != heif_error_Ok) {
-      g_set_error(p_err, G_IO_ERROR, G_IO_ERROR_FAILED, "heif: %s",
-                  st_err.message);
-      heif_context_free(p_ctx);
+   if (!_heif_open_primary(c_path, &p_ctx, &p_handle, p_err)) {
       return (FALSE);
    }
-
-   struct heif_image *p_img = NULL;
-   st_err = heif_decode_image(p_handle, &p_img, heif_colorspace_RGB,
-                              heif_chroma_interleaved_RGBA, NULL);
-   if (st_err.code != heif_error_Ok) {
-      g_set_error(p_err, G_IO_ERROR, G_IO_ERROR_FAILED, "heif: %s",
-                  st_err.message);
+   if (!_heif_declared_within_bounds(p_handle, p_err) ||
+       !_heif_decode_rgba(p_handle, pp_img, p_err)) {
       heif_image_handle_release(p_handle);
       heif_context_free(p_ctx);
       return (FALSE);
    }
-
    *pp_ctx    = p_ctx;
    *pp_handle = p_handle;
-   *pp_img    = p_img;
    return (TRUE);
 }
 

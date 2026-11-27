@@ -11,11 +11,13 @@
  * them itself, and a file must not turn depending on which backend claims
  * it. clap (clean aperture, a crop) and pasp are not applied.
  *
- * Safety: the decoded image's width/height are bounds-checked with
- * detect_dims_within_bounds() before the RGBA conversion allocates anything
- * -- libavif's own default limits admit ~268 M pixels, i.e. a ~1 GB copy,
- * which is exactly the "bad file must not abort the process" class the other
- * backends guard against.
+ * Safety: the width/height the container declares are bounds-checked with
+ * detect_dims_within_bounds() right after the parse, before anything is
+ * decoded, and libavif is given the same cap for the decode itself --
+ * its own default limits admit ~268 M pixels, i.e. a full AV1 decode plus a
+ * ~1 GB copy, which is exactly the "bad file must not abort the process"
+ * class the other backends guard against. The decoded image is checked
+ * once more before the RGBA conversion allocates anything.
  *
  * Copyright (c) 2026 ggaze contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -40,14 +42,43 @@ _avif_set_error(GError **p_err, avifResult e_r) {
                avifResultToString(e_r));
 }
 
-/* Open c_path, parse the container and decode the first image. Returns the
- * decoder (caller destroys) or NULL with a GError. */
+/* The size cap on what the container DECLARES (p_dec->image after
+ * avifDecoderParse(): header data only, nothing decoded), plus the same cap
+ * handed to libavif for the decode that follows. FALSE with the cap's
+ * G_IO_ERROR_NOT_SUPPORTED when the declared picture is over it.
+ *
+ * The limits are set here, after the parse, on purpose: set before it they
+ * make avifDecoderParse() itself fail on an over-cap header with a bare
+ * "BMFF parsing failed", and the user would be told the file is broken
+ * rather than too large. Set before avifDecoderNextImage() they still
+ * bound the AV1 decoder's frame size (a payload bigger than its header
+ * says) and libavif's scaling of a payload up to the declared size. */
+static gboolean
+_avif_cap_declared_size(avifDecoder *p_dec, GError **p_err) {
+   if (!detect_dims_within_bounds("avif", p_dec->image->width,
+                                  p_dec->image->height, NULL, p_err)) {
+      return (FALSE);
+   }
+   p_dec->imageSizeLimit      = (uint32_t)GGAZE_IMAGE_MAX_PIXELS;
+   p_dec->imageDimensionLimit = GGAZE_IMAGE_MAX_SIDE;
+   return (TRUE);
+}
+
+/* Open c_path, parse the container, refuse it when it declares an over-cap
+ * picture, and otherwise decode the first image. Returns the decoder
+ * (caller destroys) or NULL with a GError. Pre-fix the cap was applied only
+ * to the decoded image, i.e. after libavif had decoded and allocated up to
+ * its own 268 M pixels -- once per visible load, prefetch and thumbnail. */
 static avifDecoder *
 _avif_decode(const char *c_path, GError **p_err) {
    avifDecoder *p_dec = avifDecoderCreate();
    avifResult   e_r   = avifDecoderSetIOFile(p_dec, c_path);
    if (e_r == AVIF_RESULT_OK) {
       e_r = avifDecoderParse(p_dec);
+   }
+   if (e_r == AVIF_RESULT_OK && !_avif_cap_declared_size(p_dec, p_err)) {
+      avifDecoderDestroy(p_dec);
+      return (NULL);
    }
    if (e_r == AVIF_RESULT_OK) {
       e_r = avifDecoderNextImage(p_dec);
