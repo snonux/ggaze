@@ -560,13 +560,15 @@ test_viewload = executable(
 test('viewload', test_viewload, suite : 'unit', env : fixtures_env)
 
 # fileops: the trash / delete / move / undo policy over temp folders with a
-# fake report sink (no display).
+# fake report sink (no display). Links the helpers for wait_until.c (plain
+# GLib): the drain-tick case waits for the main loop to apply the worker's
+# results, as the running app does, instead of flushing.
 test_fileops = executable(
    'test_fileops',
    ['test_fileops.c', ggaze_conf_h],
-   include_directories : [inc, src_inc],
+   include_directories : [inc, src_inc, test_helpers_inc],
    dependencies : [glib_dep, gio_dep],
-   link_with : ggaze_lib,
+   link_with : [ggaze_lib, test_helpers_lib],
    install : false,
 )
 test('fileops', test_fileops, suite : 'unit', env : fixtures_env)

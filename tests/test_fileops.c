@@ -22,6 +22,7 @@
 #include "navigator.h"
 #include "trash.h"
 #include "undo.h"
+#include "wait_until.h"
 
 /* --- fixture ------------------------------------------------------------- */
 
@@ -191,6 +192,59 @@ test_async_trash_and_delete(void) {
    fx_teardown(&fx);
 }
 
+/* How many single-file jobs the drain-tick stress queues (kn4). */
+#define STRESS_JOBS 2000
+
+static gboolean
+nothing_remains(gpointer p_data) {
+   Fx *p_fx = (Fx *)p_data;
+   return (navigator_get_remaining(p_fx->p_nav) == 0);
+}
+
+/* kn4: what the running app does and no other case here did -- results
+ * applied by the 10 ms drain tick from the main loop, never by
+ * fileops_flush. The flush waits for the worker to leave its loop before it
+ * frees anything; the tick does not, so it is the only path on which a job
+ * is freed while the worker may still be inside _job_run. That used to be a
+ * use-after-free: after pushing a job's LAST result the worker stepped its
+ * loop with p_it->next, a node the main thread had by then freed. Every job
+ * here has one file, so every push is a last one.
+ *
+ * The window is a few instructions wide, so this is a probabilistic guard
+ * for the sanitizer lane rather than a deterministic one: what it pins on
+ * every lane is that 2000 jobs applied by the tick all land -- each file in
+ * the bin, each cell dimmed, nothing left running. */
+static void
+test_async_jobs_applied_by_the_drain_tick(void) {
+   Fx fx = {0};
+   fx_setup(&fx);
+   for (guint u = 0; u < STRESS_JOBS; u++) {
+      char *c_name = g_strdup_printf("s%04u.jpg", u);
+      touch(fx.c_dir, c_name);
+      g_free(c_name);
+   }
+   navigator_rescan(fx.p_nav);
+   guint u_n = navigator_get_count(fx.p_nav);
+   g_assert_cmpuint(u_n, ==, STRESS_JOBS + 3);
+
+   for (guint u = 0; u < u_n; u++) {
+      GList t_one = {nav_file(&fx, u), NULL, NULL};
+      fileops_trash_async(fx.p_fo, &t_one); /* one job per file */
+   }
+   gboolean b_done =
+      ggtest_wait_until(nothing_remains, &fx, 60 * G_USEC_PER_SEC);
+   g_assert_cmpuint(navigator_get_remaining(fx.p_nav), ==, 0);
+   g_assert_true(b_done);
+
+   g_assert_cmpuint(navigator_get_removed_count(fx.p_nav), ==, u_n);
+   g_assert_cmpuint(trash_count(fx.p_trash), ==, u_n);
+   g_assert_false(exists(fx.c_dir, "a.jpg"));
+   g_assert_false(exists(fx.c_dir, "s1999.jpg"));
+   g_assert_cmpint(navigator_get_current_index(fx.p_nav), ==, -1);
+   g_assert_cmpstr(fx.c_last, ==, "Trashed s1999.jpg — u to undo");
+   fx_teardown(&fx);
+}
+
 static void
 test_capture_targets(void) {
    Fx fx = {0};
@@ -298,6 +352,8 @@ main(int i_argc, char **c_argv) {
    g_test_add_func("/fileops/delete_reports", test_delete_reports);
    g_test_add_func("/fileops/async_trash_and_delete",
                    test_async_trash_and_delete);
+   g_test_add_func("/fileops/async_jobs_applied_by_the_drain_tick",
+                   test_async_jobs_applied_by_the_drain_tick);
    g_test_add_func("/fileops/move_and_undo", test_move_and_undo);
    g_test_add_func("/fileops/no_folder_is_noop", test_no_folder_is_noop);
    return (g_test_run());

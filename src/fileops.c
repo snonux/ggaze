@@ -264,32 +264,47 @@ _job_free(Job *p_job) {
    g_free(p_job);
 }
 
+/* Worker thread: remove one file of p_job -- unlink it, or move it into the
+ * job's Trash as part of the job's one undo batch. */
+static gboolean
+_job_remove_file(Job *p_job, GFile *p_f, GError **p_err) {
+   if (p_job->p_trash == NULL) {
+      return (trash_permanently_delete(p_f, p_err));
+   }
+   if (p_job->b_binned) {
+      return (trash_bin_more(p_job->p_trash, p_f, p_err));
+   }
+   /* The job's first file to reach the bin starts the undo batch. */
+   p_job->b_binned = trash_bin(p_job->p_trash, p_f, p_err);
+   return (p_job->b_binned);
+}
+
 /* Worker thread: remove the job's files one by one, handing each result to
  * the main thread as it happens. Touches nothing of the FileOps but the
- * queue and the running count. */
+ * queue and the running count.
+ *
+ * The job belongs to the main thread from the moment its LAST result is
+ * pushed: _job_apply frees it (list nodes included) as soon as the drain
+ * tick pops that result, which can be before this thread runs again. So the
+ * next node is read BEFORE the push, and nothing of the job is touched
+ * after it -- the loop used to step with p_it->next afterwards, a read of a
+ * freed node whenever the worker was descheduled right there. */
 static void
 _job_run(gpointer p_data, gpointer p_user) {
-   Job     *p_job = (Job *)p_data;
-   FileOps *p_fo  = (FileOps *)p_user;
-   for (GList *p_it = p_job->p_files; p_it != NULL; p_it = p_it->next) {
-      GFile   *p_f   = G_FILE(p_it->data);
+   Job     *p_job  = (Job *)p_data;
+   FileOps *p_fo   = (FileOps *)p_user;
+   GList   *p_next = NULL;
+   for (GList *p_it = p_job->p_files; p_it != NULL; p_it = p_next) {
       GError  *p_err = NULL;
       JobDone *p_d   = g_new0(JobDone, 1);
       p_d->p_job     = p_job;
-      p_d->p_file    = p_f;
-      if (p_job->p_trash == NULL) {
-         p_d->b_ok = trash_permanently_delete(p_f, &p_err);
-      } else if (p_job->b_binned) {
-         p_d->b_ok = trash_bin_more(p_job->p_trash, p_f, &p_err);
-      } else {
-         /* The job's first file to reach the bin starts the undo batch. */
-         p_d->b_ok       = trash_bin(p_job->p_trash, p_f, &p_err);
-         p_job->b_binned = p_d->b_ok;
-      }
-      p_d->c_error = (p_err != NULL) ? g_strdup(p_err->message) : NULL;
-      p_d->b_last  = (p_it->next == NULL);
+      p_d->p_file    = G_FILE(p_it->data);
+      p_d->b_ok      = _job_remove_file(p_job, p_d->p_file, &p_err);
+      p_d->c_error   = (p_err != NULL) ? g_strdup(p_err->message) : NULL;
       g_clear_error(&p_err);
-      g_async_queue_push(p_fo->p_done, p_d);
+      p_next      = p_it->next;
+      p_d->b_last = (p_next == NULL);
+      g_async_queue_push(p_fo->p_done, p_d); /* p_job may be gone now */
    }
    g_atomic_int_dec_and_test(&p_fo->i_running);
 }
