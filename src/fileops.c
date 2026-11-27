@@ -250,8 +250,7 @@ typedef struct {
    gboolean    b_binned; /* worker: a file of this job is in the Trash's
                           * undo batch already (the next one joins it) */
    gboolean b_kept_current; /* main thread, at the start: the image on
-                             * screen was none of the targets (they were
-                             * marks) */
+                             * screen was none of the targets */
    char *c_raw_note;        /* main thread, at the start: the RAW twins the
                              * targets leave behind, as report text (owned,
                              * NULL for none) */
@@ -323,6 +322,9 @@ _job_run(gpointer p_data, gpointer p_user) {
 }
 
 /* Main thread: the job's last file is done -- say how it went. */
+/* Appended to a report whose targets did not include the image on screen. */
+#define _NOT_ON_SCREEN " (not the image on screen)"
+
 static void
 _job_report(FileOps *p_fo, Job *p_job) {
    if (p_job->p_trash == NULL) {
@@ -334,18 +336,16 @@ _job_report(FileOps *p_fo, Job *p_job) {
       _reportf(p_fo, "Trash failed for %u of %u files: %s", p_job->u_failed,
                u_n, p_job->c_error != NULL ? p_job->c_error : "?");
    } else if (u_n > 1) {
-      /* `d` acts on the marks: when the image on screen is none of them,
-       * say so -- "Trashed 2 files" read as if it had gone too. */
-      _reportf_noted(p_fo, p_job->c_raw_note,
-                     "Trashed %u %sfiles%s — u to undo", u_n,
-                     p_job->b_kept_current ? "marked " : "",
-                     p_job->b_kept_current ? ", not the image on screen" : "");
+      /* The targets were captured at key-press time -- the marks, or the
+       * image that was current then. When the image on screen NOW is none
+       * of them, say so: "Trashed 2 files" read as if it had gone too. */
+      _reportf_noted(p_fo, p_job->c_raw_note, "Trashed %u files%s — u to undo",
+                     u_n, p_job->b_kept_current ? _NOT_ON_SCREEN : "");
    } else {
       char *c_name = g_file_get_basename(G_FILE(p_job->p_files->data));
       if (p_job->u_failed == 0) {
-         _reportf_noted(
-            p_fo, p_job->c_raw_note, "Trashed %s%s — u to undo", c_name,
-            p_job->b_kept_current ? " (marked), not the image on screen" : "");
+         _reportf_noted(p_fo, p_job->c_raw_note, "Trashed %s%s — u to undo",
+                        c_name, p_job->b_kept_current ? _NOT_ON_SCREEN : "");
       } else {
          _reportf(p_fo, "Trash failed for %s: %s", c_name,
                   p_job->c_error != NULL ? p_job->c_error : "?");

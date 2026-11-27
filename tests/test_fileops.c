@@ -252,8 +252,7 @@ test_async_jobs_applied_by_the_drain_tick(void) {
    /* Every job was queued before the first was applied, so when the last
     * one started the image on screen was another file: it says so. */
    g_assert_cmpstr(fx.c_last, ==,
-                   "Trashed s1999.jpg (marked), not the image on screen — u to "
-                   "undo");
+                   "Trashed s1999.jpg (not the image on screen) — u to undo");
    fx_teardown(&fx);
 }
 
@@ -390,8 +389,7 @@ test_trash_report_says_when_the_current_image_stays(void) {
    g_list_free_full(p_others, g_object_unref);
    fileops_flush(fx.p_fo);
    g_assert_cmpstr(fx.c_last, ==,
-                   "Trashed 2 marked files, not the image on screen — u to "
-                   "undo");
+                   "Trashed 2 files (not the image on screen) — u to undo");
    g_assert_cmpint(navigator_get_current_index(fx.p_nav), ==, 0);
    fileops_undo(fx.p_fo);
 
@@ -400,8 +398,7 @@ test_trash_report_says_when_the_current_image_stays(void) {
    fileops_trash_async(fx.p_fo, &t_b);
    fileops_flush(fx.p_fo);
    g_assert_cmpstr(fx.c_last, ==,
-                   "Trashed b.jpg (marked), not the image on screen — u to "
-                   "undo");
+                   "Trashed b.jpg (not the image on screen) — u to undo");
    fileops_undo(fx.p_fo);
 
    /* The image on screen among the targets: the plain wording. */
@@ -803,8 +800,7 @@ test_trash_batch_starts_after_a_first_failure(void) {
    trash_now(&fx, nav_file(&fx, 1)); /* an earlier `d`: b.jpg, with a.jpg
                                       * the image on screen */
    g_assert_cmpstr(fx.c_last, ==,
-                   "Trashed b.jpg (marked), not the image on screen — u to "
-                   "undo");
+                   "Trashed b.jpg (not the image on screen) — u to undo");
 
    trash_now(&fx, p_bad);
    g_assert_true(g_str_has_prefix(fx.c_last, "Trash failed for .Trash: "));

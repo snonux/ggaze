@@ -2321,10 +2321,13 @@ test_save_with_no_preview_left_reports_and_proceeds(void) {
    g_assert_false(g_file_test(fx.c_path, G_FILE_TEST_EXISTS)); /* still
                                                                 * trashed it */
    /* The gate said "Nothing to save" and proceeded; the trash then reported
-    * its own outcome, which is the status the user is left looking at. */
+    * its own outcome, which is the status the user is left looking at. The
+    * target was captured when `d` was pressed and the picture moved on
+    * behind the prompt, so the report says that it is not the one on
+    * screen (fo4). */
    g_assert_cmpstr(
       gtk_label_get_text(GTK_LABEL(ggaze_window_get_info_label(fx.p_win))), ==,
-      "Trashed plain.jpg \u2014 u to undo");
+      "Trashed plain.jpg (not the image on screen) \u2014 u to undo");
 
    fixture_teardown(&fx);
 }
