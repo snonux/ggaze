@@ -4400,13 +4400,24 @@ _sg_show_status(gpointer p_host, const char *c_msg) {
  * outcome. A real export failure completes with FALSE: it must not be
  * silently downgraded to Discard -- the mask and preview stay so the user
  * can retry, and the window stays alive so the error message is readable.
- * The export itself runs in a worker (enhance_ctrl_save_async). */
+ * The export itself runs in a worker (enhance_ctrl_save_async).
+ *
+ * Nor is there anything to save when the preview is no longer DIRTY: the
+ * prompt was raised for an edit whose export (`s`, pressed just before)
+ * had not landed yet; it landed while the prompt was up, and the state on
+ * screen is that saved copy. Asking only "can it be saved" then exported
+ * the very same state again, to X-enhanced-1.jpg (6o4). The status line
+ * already names the copy ("Saved ..."), so nothing is said over it. */
 static void
 _sg_do_save(gpointer p_host, SaveGateSaveDoneFn fn_done, gpointer p_done_data) {
    GgazeWindow *p_win = GGAZE_WINDOW(p_host);
    if (!enhance_ctrl_can_save(p_win->p_enhance_ctrl)) {
       _show_status(p_win, "Nothing to save \u2014 the preview is gone");
       fn_done(TRUE, p_done_data);
+      return;
+   }
+   if (!enhance_ctrl_is_dirty(p_win->p_enhance_ctrl)) {
+      fn_done(TRUE, p_done_data); /* saved meanwhile: proceed */
       return;
    }
    enhance_ctrl_save_async(p_win->p_enhance_ctrl, fn_done, p_done_data);

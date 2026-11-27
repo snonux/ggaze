@@ -29,6 +29,35 @@
 
 G_BEGIN_DECLS
 
+/* What a preset graph must be to run (4o4), checked while its chain is
+ * built -- before anything is processed -- so a graph that is refused
+ * touches neither the image nor the disk:
+ *
+ *  - every operation is installed (else G_IO_ERROR_NOT_SUPPORTED, "no GEGL
+ *    operation 'gegl:saturaton'") and is a FILTER, with an input and an
+ *    output: a source ("gegl:load path=..." replaced the photo with
+ *    another file) or a sink ("gegl:png-save path=...") is "not a filter";
+ *  - every "prop=value" names a property of its operation of a type the
+ *    graph text can carry (a number, a boolean, a string), and the value
+ *    is the WHOLE token in the C locale, finite and inside the property's
+ *    own range; a boolean is true or false in either case. "exposure=1,5"
+ *    used to run as 1.0, "exposure=abc" as 0 and an int out of range as
+ *    the op's default; they are "bad value '1,5' for property 'exposure'"
+ *    now;
+ *  - a strength placeholder, if any, is well formed (preset-strength.h).
+ *
+ * All but the first are G_IO_ERROR_INVALID_ARGUMENT. The chain puts the
+ * preset's name in front ("preset 'Punch': ..."); the messages carry no
+ * module prefix, since they are shown to the user (the status line, the
+ * Preferences hint). */
+
+/* TRUE iff c_graph would build (the rules above); else FALSE with p_err
+ * saying which rule and where, without the preset's name. Builds the
+ * chain on a 1x1 buffer and processes nothing, so it is cheap enough for
+ * the Preferences entry to run on every change. Needs gegl_init(), like
+ * every function here. */
+gboolean enhancer_graph_check(const char *c_graph, GError **p_err);
+
 /* Apply one preset (built-in or user graph) to a GeglBuffer. Returns a new
  * buffer, or NULL with p_err set. */
 GeglBuffer *enhancer_apply(GeglBuffer *p_in, const EnhancerPreset *p_preset,

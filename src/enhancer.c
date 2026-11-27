@@ -538,45 +538,119 @@ enhancer_export_reserve_dest(GFile *p_src) {
 
 /* --- graph building ------------------------------------------------------- */
 
-/* Set one "prop=value" pair on p_node, converting the text to the property's
- * type. Unknown properties are reported; a bad value falls back to the
- * property's default. */
+/* The messages of this section reach the user -- the status line of a
+ * failed render, the hint line of the Preferences entry -- so they carry
+ * no "enhancer: " prefix (enhancer-gegl.h, "What a preset graph must be to
+ * run"). */
+
+/* c_text, all of it, as a finite C-locale double within [d_min, d_max].
+ * An end pointer, not the bare g_ascii_strtod the parser used to call:
+ * that read "1,5" as 1 and "abc" as 0 without a word. */
+static gboolean
+_parse_double(const char *c_text, gdouble d_min, gdouble d_max,
+              gdouble *pd_out) {
+   char   *c_end = NULL;
+   gdouble d     = g_ascii_strtod(c_text, &c_end);
+   if (c_end == c_text || *c_end != '\0' || !isfinite(d) || d < d_min ||
+       d > d_max) {
+      return (FALSE);
+   }
+   *pd_out = d;
+   return (TRUE);
+}
+
+/* c_text, all of it, as a decimal integer within [i_min, i_max] -- judged
+ * as a gint64, so a number past gint's range is refused rather than
+ * truncated into it. */
+static gboolean
+_parse_int(const char *c_text, gint i_min, gint i_max, gint *pi_out) {
+   char *c_end = NULL;
+   errno       = 0;
+   gint64 i    = g_ascii_strtoll(c_text, &c_end, 10);
+   if (c_end == c_text || *c_end != '\0' || errno == ERANGE || i < i_min ||
+       i > i_max) {
+      return (FALSE);
+   }
+   *pi_out = (gint)i;
+   return (TRUE);
+}
+
+/* What became of a value's text (_value_from_text). */
+typedef enum {
+   _VALUE_OK = 0,
+   _VALUE_BAD,        /* not a value of the property's type and range */
+   _VALUE_UNSUPPORTED /* a property type the graph text cannot carry */
+} _ValueResult;
+
+/* c_text as a value of p_spec's type into *p_val (initialised to it): a
+ * double or an int inside the property's own range, a boolean spelled
+ * true or false (either case; anything else used to mean false), a string
+ * as it is. */
+static _ValueResult
+_value_from_text(GParamSpec *p_spec, const char *c_text, GValue *p_val) {
+   if (G_IS_PARAM_SPEC_DOUBLE(p_spec)) {
+      const GParamSpecDouble *p_d = G_PARAM_SPEC_DOUBLE(p_spec);
+      gdouble                 d   = 0.0;
+      if (!_parse_double(c_text, p_d->minimum, p_d->maximum, &d)) {
+         return (_VALUE_BAD);
+      }
+      g_value_set_double(p_val, d);
+   } else if (G_IS_PARAM_SPEC_INT(p_spec)) {
+      const GParamSpecInt *p_i = G_PARAM_SPEC_INT(p_spec);
+      gint                 i   = 0;
+      if (!_parse_int(c_text, p_i->minimum, p_i->maximum, &i)) {
+         return (_VALUE_BAD);
+      }
+      g_value_set_int(p_val, i);
+   } else if (G_IS_PARAM_SPEC_BOOLEAN(p_spec)) {
+      gboolean b_true = g_ascii_strcasecmp(c_text, "true") == 0;
+      if (!b_true && g_ascii_strcasecmp(c_text, "false") != 0) {
+         return (_VALUE_BAD);
+      }
+      g_value_set_boolean(p_val, b_true);
+   } else if (G_IS_PARAM_SPEC_STRING(p_spec)) {
+      g_value_set_string(p_val, c_text);
+   } else {
+      return (_VALUE_UNSUPPORTED);
+   }
+   return (_VALUE_OK);
+}
+
+/* Set one "prop=value" pair on p_node, converting the text to the
+ * property's type. A property the op does not have, one of a type the
+ * text cannot carry, and a value that is not wholly one of that type and
+ * range are each refused with a message naming them: nothing falls back
+ * to a default any more, since a preset that silently ran with another
+ * number looked like one that worked (4o4). */
 static gboolean
 _set_prop(GeglNode *p_node, const char *c_pair, GError **p_err) {
    const char *c_eq = strchr(c_pair, '=');
    if (c_eq == NULL) {
       g_set_error(p_err, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
-                  "enhancer: expected prop=value, got '%s'", c_pair);
+                  "expected prop=value, got '%s'", c_pair);
       return (FALSE);
    }
-   char       *c_prop = g_strndup(c_pair, (gsize)(c_eq - c_pair));
-   GParamSpec *p_spec = gegl_node_find_property(p_node, c_prop);
-   gboolean    b_ok   = (p_spec != NULL);
-   if (b_ok) {
+   char        *c_prop = g_strndup(c_pair, (gsize)(c_eq - c_pair));
+   GParamSpec  *p_spec = gegl_node_find_property(p_node, c_prop);
+   _ValueResult e_res  = _VALUE_UNSUPPORTED;
+   if (p_spec != NULL) {
       GValue t_val = G_VALUE_INIT;
       g_value_init(&t_val, p_spec->value_type);
-      if (G_IS_PARAM_SPEC_DOUBLE(p_spec)) {
-         g_value_set_double(&t_val, g_ascii_strtod(c_eq + 1, NULL));
-      } else if (G_IS_PARAM_SPEC_INT(p_spec)) {
-         g_value_set_int(&t_val, (gint)g_ascii_strtoll(c_eq + 1, NULL, 10));
-      } else if (G_IS_PARAM_SPEC_BOOLEAN(p_spec)) {
-         g_value_set_boolean(&t_val, g_ascii_strcasecmp(c_eq + 1, "true") == 0);
-      } else if (G_IS_PARAM_SPEC_STRING(p_spec)) {
-         g_value_set_string(&t_val, c_eq + 1);
-      } else {
-         b_ok = FALSE;
-      }
-      if (b_ok) {
+      e_res = _value_from_text(p_spec, c_eq + 1, &t_val);
+      if (e_res == _VALUE_OK) {
          gegl_node_set_property(p_node, c_prop, &t_val);
       }
       g_value_unset(&t_val);
    }
-   if (!b_ok) {
+   if (e_res == _VALUE_BAD) {
       g_set_error(p_err, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
-                  "enhancer: unknown or unsupported property '%s'", c_prop);
+                  "bad value '%s' for property '%s'", c_eq + 1, c_prop);
+   } else if (e_res == _VALUE_UNSUPPORTED) {
+      g_set_error(p_err, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+                  "unknown or unsupported property '%s'", c_prop);
    }
    g_free(c_prop);
-   return (b_ok);
+   return (e_res == _VALUE_OK);
 }
 
 /* p_spec's value on p_node as a length on an image scaled by d_scale
@@ -628,13 +702,47 @@ _scale_lengths(GeglNode *p_node, gdouble d_scale) {
    g_free(pp_spec);
 }
 
+/* A node of the operation c_op linked after p_prev, or NULL with p_err.
+ * The op must be installed and must be a FILTER -- an "input" and an
+ * "output" pad: a preset changes the image it is handed. A source has no
+ * input (gegl_node_link then warned and left it unlinked, so
+ * "gegl:load path=..." fed ITS file to the rest of the chain: the preview,
+ * the card and the saved copy were another picture), and a sink has no
+ * output ("gegl:png-save path=..." wrote a file from inside a preview
+ * render and broke the chain after it). With both pads there the link
+ * cannot fail -- p_prev is the buffer source or a node that passed this
+ * check -- which is as well: gegl_node_link returns nothing to test. */
+static GeglNode *
+_append_op(GeglNode *p_graph, GeglNode *p_prev, const char *c_op,
+           GError **p_err) {
+   if (!_has_op(c_op)) {
+      g_set_error(p_err, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
+                  "no GEGL operation '%s'", c_op);
+      return (NULL);
+   }
+   GeglNode *p_node = gegl_node_new_child(p_graph, "operation", c_op, NULL);
+   if (!gegl_node_has_pad(p_node, "input") ||
+       !gegl_node_has_pad(p_node, "output")) {
+      g_set_error(p_err, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+                  "'%s' is not a filter (it does not take the image and "
+                  "hand it on)",
+                  c_op);
+      return (NULL); /* the node goes with p_graph, which the caller drops */
+   }
+   gegl_node_link(p_prev, p_node);
+   return (p_node);
+}
+
 /* Parse a graph string ("gegl:op prop=v gegl:op2 ...") into nodes chained
- * after p_prev. A tunable number still in it (a preset list that was not
- * resolved, enhancer_presets_resolve) runs at its default; a malformed
- * placeholder fails with its message rather than reaching the property
- * parser, which would read "{s:..." as 0. Each node's pixel lengths are
- * scaled by d_px_scale once its properties are set (_scale_lengths; 1 for
- * a full-resolution chain). Returns the last node, or NULL with p_err. */
+ * after p_prev, checking it as it goes (enhancer-gegl.h, "What a preset
+ * graph must be to run"): every op a filter (_append_op), every value a
+ * whole one of its property's type and range (_set_prop). A tunable number
+ * still in it (a preset list that was not resolved,
+ * enhancer_presets_resolve) runs at its default; a malformed placeholder
+ * fails with its message rather than reaching the property parser. Each
+ * node's pixel lengths are scaled by d_px_scale once its properties are
+ * set (_scale_lengths; 1 for a full-resolution chain). Returns the last
+ * node, or NULL with p_err -- nothing has been processed then. */
 static GeglNode *
 _make_user_chain(GeglNode *p_graph, GeglNode *p_prev, const char *c_graph,
                  gdouble d_px_scale, GError **p_err) {
@@ -644,39 +752,32 @@ _make_user_chain(GeglNode *p_graph, GeglNode *p_prev, const char *c_graph,
    }
    char **pp_tok = g_strsplit_set(c_plain, " \t\n", -1);
    g_free(c_plain);
-   GeglNode *p_last = p_prev;
-   GeglNode *p_node = NULL;
-   gboolean  b_ok   = TRUE;
-   for (guint u = 0; b_ok && pp_tok[u] != NULL; u++) {
+   GeglNode *p_last = p_prev; /* NULL once a token was refused */
+   GeglNode *p_node = NULL;   /* the op whose properties are being set */
+   for (guint u = 0; p_last != NULL && pp_tok[u] != NULL; u++) {
       const char *c_tok = pp_tok[u];
       if (*c_tok == '\0') {
          continue;
       }
       if (strchr(c_tok, '=') != NULL && p_node != NULL) {
-         b_ok = _set_prop(p_node, c_tok, p_err);
+         p_last = _set_prop(p_node, c_tok, p_err) ? p_last : NULL;
          continue;
       }
-      if (!_has_op(c_tok)) {
-         g_set_error(p_err, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
-                     "enhancer: no GEGL operation '%s'", c_tok);
-         b_ok = FALSE;
-         break;
-      }
       _scale_lengths(p_node, d_px_scale); /* the previous op is complete */
-      p_node = gegl_node_new_child(p_graph, "operation", c_tok, NULL);
-      gegl_node_link(p_last, p_node);
+      p_node = _append_op(p_graph, p_last, c_tok, p_err);
       p_last = p_node;
    }
    g_strfreev(pp_tok);
-   if (b_ok) {
-      _scale_lengths(p_node, d_px_scale);
+   if (p_last == NULL) {
+      return (NULL);
    }
-   if (b_ok && p_last == p_prev) {
+   _scale_lengths(p_node, d_px_scale);
+   if (p_last == p_prev) {
       g_set_error(p_err, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
-                  "enhancer: empty graph");
-      b_ok = FALSE;
+                  "empty graph");
+      return (NULL);
    }
-   return (b_ok ? p_last : NULL);
+   return (p_last);
 }
 
 /* Append p_preset's node(s) after p_prev in p_graph; returns the new tail
@@ -688,6 +789,24 @@ _append_preset(GeglNode *p_graph, GeglNode *p_prev,
                GError **p_err) {
    return (
       _make_user_chain(p_graph, p_prev, p_preset->c_graph, d_px_scale, p_err));
+}
+
+/* The dry build: the chain builder itself on a pixel of nothing, so the
+ * check and the render cannot disagree about a graph. Nothing is
+ * processed -- the nodes are made, checked and dropped. */
+gboolean
+enhancer_graph_check(const char *c_graph, GError **p_err) {
+   g_return_val_if_fail(c_graph != NULL, FALSE);
+   GeglRectangle t_one   = {0, 0, 1, 1};
+   GeglBuffer   *p_buf   = gegl_buffer_new(&t_one, babl_format("R'G'B'A u8"));
+   GeglNode     *p_graph = gegl_node_new();
+   GeglNode     *p_src   = gegl_node_new_child(
+      p_graph, "operation", "gegl:buffer-source", "buffer", p_buf, NULL);
+   gboolean b_ok =
+      _make_user_chain(p_graph, p_src, c_graph, 1.0, p_err) != NULL;
+   g_object_unref(p_graph);
+   g_object_unref(p_buf);
+   return (b_ok);
 }
 
 /* --- geometric transform nodes (decision #35) ---------------------------
@@ -793,8 +912,11 @@ _append_transform(GeglNode *p_graph, GeglNode *p_prev, const Transform *p_xf) {
 }
 
 /* Append the presets enabled in u_mask after p_prev, their pixel lengths
- * scaled by d_px_scale; returns the new tail, or NULL with p_err. *p_any is
- * set when at least one was appended. */
+ * scaled by d_px_scale; returns the new tail, or NULL with p_err, whose
+ * message then starts with the preset that could not be built ("preset
+ * 'Punch': no GEGL operation ..."): with several presets on, the cause
+ * alone does not say which one to fix. *p_any is set when at least one
+ * was appended. */
 static GeglNode *
 _append_presets(GeglNode *p_graph, GeglNode *p_prev, const GPtrArray *p_presets,
                 guint32 u_mask, gdouble d_px_scale, gboolean *p_any,
@@ -803,10 +925,10 @@ _append_presets(GeglNode *p_graph, GeglNode *p_prev, const GPtrArray *p_presets,
       if ((u_mask & GGAZE_ENHANCE_BIT(u)) == 0) {
          continue;
       }
-      p_prev = _append_preset(p_graph, p_prev,
-                              g_ptr_array_index((GPtrArray *)p_presets, u),
-                              d_px_scale, p_err);
+      const EnhancerPreset *p_pr = g_ptr_array_index((GPtrArray *)p_presets, u);
+      p_prev = _append_preset(p_graph, p_prev, p_pr, d_px_scale, p_err);
       if (p_prev == NULL) {
+         g_prefix_error(p_err, "preset '%s': ", p_pr->c_name);
          return (NULL);
       }
       *p_any = TRUE;
@@ -814,12 +936,41 @@ _append_presets(GeglNode *p_graph, GeglNode *p_prev, const GPtrArray *p_presets,
    return (p_prev);
 }
 
+/* The presets' output cut back to p_in's extent (3o4). A colour op leaves
+ * the extent alone, but an area op in a user preset grows it -- measured:
+ * gegl:box-blur radius=4 turns 64x48 into (-4,-4) 72x56, a drop shadow
+ * adds its offset -- and everything after the presets reads the size of
+ * what it is handed: the export wrote the padded image, the quarter turn
+ * and the straighten took the padded box for the image, and the user's
+ * crop, offset by the box's origin, came out shifted by the radius, while
+ * the controller, the logical size and the crop overlay all work from the
+ * image's own size (transform_output_size). So the picture the presets
+ * make is the image's rectangle and nothing else. Only appended when the
+ * box really differs: a chain of colour presets is built exactly as
+ * before. Returns the new tail (p_prev itself when nothing grew). */
+static GeglNode *
+_append_extent_crop(GeglNode *p_graph, GeglNode *p_prev, GeglBuffer *p_in) {
+   const GeglRectangle *p_ext  = gegl_buffer_get_extent(p_in);
+   GeglRectangle        t_bbox = gegl_node_get_bounding_box(p_prev);
+   if (gegl_rectangle_equal(&t_bbox, p_ext)) {
+      return (p_prev);
+   }
+   GeglNode *p_crop = gegl_node_new_child(
+      p_graph, "operation", "gegl:crop", "x", (gdouble)p_ext->x, "y",
+      (gdouble)p_ext->y, "width", (gdouble)p_ext->width, "height",
+      (gdouble)p_ext->height, NULL);
+   gegl_node_link(p_prev, p_crop);
+   return (p_crop);
+}
+
 /* Run p_in through the presets enabled in u_mask (bit i: row i, in row
  * order) and then the transform p_xf (nullable), and return the sink buffer.
- * gegl:buffer-sink allocates the output itself: handing it a pre-created
- * buffer leaked one GeglBuffer per apply (the sink replaced the pointer).
- * d_px_scale is how p_in compares with the full-resolution image: the
- * presets' pixel lengths are scaled by it (1: the image itself -- the
+ * The presets' result is cut back to p_in's extent before the transform
+ * (_append_extent_crop), so the transform always works on an image of
+ * p_in's size. gegl:buffer-sink allocates the output itself: handing it a
+ * pre-created buffer leaked one GeglBuffer per apply (the sink replaced the
+ * pointer). d_px_scale is how p_in compares with the full-resolution image:
+ * the presets' pixel lengths are scaled by it (1: the image itself -- the
  * export, and every chain before 8l2). p_xf must already be in p_in's
  * pixels (transform_scale). */
 GeglBuffer *
@@ -835,6 +986,9 @@ enhancer_priv_run_chain(GeglBuffer *p_in, const GPtrArray *p_presets,
    if (p_prev == NULL) {
       g_object_unref(p_graph);
       return (NULL);
+   }
+   if (b_any) {
+      p_prev = _append_extent_crop(p_graph, p_prev, p_in);
    }
    if (p_xf != NULL && !transform_is_identity(p_xf)) {
       p_prev = _append_transform(p_graph, p_prev, p_xf);

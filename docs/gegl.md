@@ -73,7 +73,11 @@ editing remains a non-goal.
   works with or without the panel (the window binds it), and never touches
   the mask. A preview rendered from a scaled source compares against that
   source itself (the same resolution and the same decode), so only the
-  presets differ between the two.
+  presets differ between the two. The original stays up for as long as the
+  key is held, also when a render lands meanwhile (a preset toggled under
+  the hold): the release shows it (6o4 — on a small image, whose preview
+  source is full size, the landing render used to appear under the held
+  key).
 
 ### The live preview renders at display resolution (8l2, decision #53)
 
@@ -186,7 +190,10 @@ decodes the whole file through GEGL for its source — once per image.
   opening a different file/folder, or quitting (`q` **or** the window
   manager's close button / Alt+F4) with an **unsaved** preview prompts
   Save/Discard/Cancel; a Save whose export fails keeps the preview and does
-  not proceed (it is not silently downgraded to Discard). At most one prompt is
+  not proceed (it is not silently downgraded to Discard). A Save that finds
+  the preview saved meanwhile — `s` was pressed just before, its export
+  landed while the prompt was up — writes nothing and proceeds (6o4: it
+  used to export the same state again, to `X-enhanced-1.jpg`). At most one prompt is
   outstanding per window: a second request that the modal grab cannot swallow
   (Alt+F4, a single-instance D-Bus open, a drop) is queued in a single slot and
   retried through the same gate once the prompt is answered in favour of
@@ -285,6 +292,38 @@ decodes the whole file through GEGL for its source — once per image.
   many, and entries stored past it are listed as *Ignored* and never
   loaded. 32 is far more than a side panel is pleasant with (it scrolls
   past ~10 rows) and keeps the mask one machine word.
+- **A graph is checked while its chain is built (4o4)** — before anything
+  is processed, by the one builder the render, the export and the
+  Preferences entry share (`_make_user_chain`; `enhancer_graph_check` is
+  its dry run on a 1×1 buffer), so what is refused touches neither the
+  image nor the disk:
+  - every operation is installed (`no GEGL operation 'gegl:saturaton'`)
+    and is a **filter** — it has an `input` and an `output` pad. A source
+    (`gegl:load path=…` used to feed *its* file to the rest of the chain:
+    preview, card and saved copy were another picture) and a sink
+    (`gegl:png-save path=…` wrote a file from inside a preview render) are
+    `'gegl:load' is not a filter`;
+  - every `prop=value` names a property of its operation of a type the
+    text can carry (number, boolean, string), and the value is the whole
+    token in the C locale, finite and inside the property's own range; a
+    boolean is `true` or `false`. `exposure=1,5` ran as 1.0, `exposure=abc`
+    as 0 and an int out of range as the op's default, all without a word;
+    each is `bad value '1,5' for property 'exposure'` now.
+
+  Preferences shows the message on the entry's hint line and does not
+  store such a graph. A stored one (written by `gsettings`, or made wrong
+  by another GEGL version) fails when it is toggled, with the preset named
+  in front — and **a failed render steps the edit back** instead of
+  throwing it away: the status line says *Edit failed: preset 'Punch': no
+  GEGL operation 'gegl:saturaton' — fix the preset in Preferences (,)* and
+  the step that could not be rendered is undone (`enhance-ctrl.c`
+  `_render_failed`: the state before the newest step, or under a crop /
+  straighten tool the state the tool started from), so the crop, the
+  angle, the other presets and the undo history stay. A failed render of
+  a state the user has already left is not reported (the latest state is
+  rendered next and speaks for itself). Only when there is no step to go
+  back to — or no preview source at all, the file no longer decoding — is
+  the edit dropped, with the cause on the status line.
 - **Editing the list while presets are on (ai2).** Every Preferences write
   delivers a new list. The edit refers to presets by row, so a changed
   list is *carried*, not reset: `enhancer_presets_map` matches each old
@@ -417,6 +456,14 @@ straighten angle in 0.5° steps within ±45°, the auto-crop flag, and a
 which the enhancer appends to the chain after the colour presets in decision
 #35's order — the same chain for the async preview and the `s` export:
 
+- **The presets never change the image's size (3o4).** A colour op keeps
+  its input's extent, but an area op in a user preset grows it
+  (`gegl:box-blur radius=4` turns 64×48 into (−4,−4) 72×56; a drop shadow
+  adds its offset). The chain therefore cuts the presets' output back to
+  the source's extent (`_append_extent_crop`, only when it differs) before
+  the transform: otherwise the export was the padded image, a quarter turn
+  disagreed with `transform_output_size`, and a crop came out shifted by
+  the radius.
 - **`[` / `]` — rotate 90°**: `gegl:rotate` with origin (0, 0) and the
   *nearest* sampler, which makes a quarter turn an exact pixel permutation
   (`gegl:rotate-on-center` about a non-integer centre would resample). One-
@@ -460,7 +507,10 @@ which the enhancer appends to the chain after the colour presets in decision
   `transform_straighten_size` floors at 1×1 inside the blend margin
   (documented, not refused: a 3×2 image has nothing to straighten).
 - **`c` — crop**: `gegl:crop` of the rectangle, intersected with the base
-  image and snapped to whole pixels (`transform_effective_crop`). Interactive
+  image and snapped to whole pixels (`transform_effective_crop`; never a
+  pixel past the base — half a pixel left at the far edge by a straighten's
+  rebase is the base's last column, where rounding used to give one
+  transparent column beyond it, 5o4). Interactive
   overlay (`tool-ctrl.c` draws it on the viewer's overlay hook); mouse drag or
   keyboard; `Enter` applies. The overlay is drawn, drags are measured and
   `Enter` is accepted only while the texture on screen IS the render of

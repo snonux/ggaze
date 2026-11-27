@@ -21,7 +21,8 @@
 #include <glib.h>
 #include <gtk/gtk.h>
 
-#include "enhancer.h" /* GGAZE_ENHANCE_MAX_USER_PRESETS (GEGL-agnostic) */
+#include "enhancer.h"      /* GGAZE_ENHANCE_MAX_USER_PRESETS (GEGL-agnostic) */
+#include "enhancer-gegl.h" /* enhancer_graph_check; empty without GEGL */
 #include "ggaze-config.h"
 #include "preset-strength.h"
 
@@ -378,13 +379,21 @@ typedef struct {
 } EditCtx;
 
 #if GGAZE_HAVE_GEGL
-/* The enhance presets' extra check: a strength placeholder, if the graph
- * has one, must be well formed -- the message says what is wrong. (GEGL
- * builds only, like the preset list itself.) */
+/* The enhance presets' extra check: the graph must be one the edit panel
+ * can run. A strength placeholder, if it has one, must be well formed --
+ * and then the graph is dry-built by the enhancer's own chain builder
+ * (enhancer_graph_check: nothing is processed), so an operation that is
+ * not installed or is not a filter, an unknown property and a value that
+ * is not one ("1,5") are refused HERE, in the words the render would use.
+ * Only the placeholder was checked before (4o4): "gegl:saturaton
+ * scale=1.3" was stored, and the first toggle of it failed with a bare
+ * "Enhance failed" that took the whole edit along. (GEGL builds only, like
+ * the preset list itself: a build without GEGL has no list to check.) */
 static gboolean
 _check_preset_graph(const char *c_value, char **c_why_out) {
    GError *p_err = NULL;
-   if (preset_strength_parse(c_value, NULL, NULL, &p_err)) {
+   if (preset_strength_parse(c_value, NULL, NULL, &p_err) &&
+       enhancer_graph_check(c_value, &p_err)) {
       return (TRUE);
    }
    *c_why_out = g_strdup(p_err->message);

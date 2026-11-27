@@ -5769,14 +5769,16 @@ test_slideshow_discard_ends_the_tool(void) {
    tool_fx_close(&fx);
 }
 
-/* A render that fails discards the preview from _apply_done_cb, and that
- * discard ends the tool too: after "Enhance failed" no straighten session
- * is left to re-apply its angle. The failure is the enhancer's test seam:
+/* A render that fails under a tool ends the tool from _apply_done_cb and
+ * drops its unapplied change (4o4: the step back; here nothing was applied
+ * before the tool, so that is the original): after "Edit failed" no
+ * straighten session is left to re-apply its angle. The failure is the
+ * enhancer's test seam:
  * since 8l2 the render runs on the preview source built from the decode
  * on screen, so making the file unreadable under the tool -- this test's
  * trigger before -- no longer fails it (the file is read again only for a
- * new source; a source that cannot be built fails the render the same
- * way, /enhance_flow/failed_source_discards_the_preview). */
+ * new source; a source that cannot be built throws the edit away,
+ * /enhance_flow/failed_source_discards_the_preview). */
 static void
 test_failed_render_ends_the_tool(void) {
    ToolFx fx;
@@ -5787,9 +5789,9 @@ test_failed_render_ends_the_tool(void) {
    tool_key(fx.p_win, GDK_KEY_l); /* this render fails */
    /* The seam is off again BEFORE the first assertion: a failing assertion
     * aborts the process (the poll asserts nothing). */
-   const char *c_status = poll_for_status_prefix(fx.p_win, "Enhance failed");
+   const char *c_status = poll_for_status_prefix(fx.p_win, "Edit failed");
    enhancer_test_set_render_fail(FALSE);
-   g_assert_true(g_str_has_prefix(c_status, "Enhance failed"));
+   g_assert_cmpstr(c_status, ==, "Edit failed: render failed (test seam)");
    g_assert_cmpint(ggaze_window_get_tool(fx.p_win), ==, GGAZE_TOOL_NONE);
    g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win));
    g_assert_null(g_strstr_len(window_title(fx.p_win), -1, "straighten"));
@@ -8742,8 +8744,10 @@ test_slow_render_shows_the_pending_indicator(void) {
 /* A render that waits for a source which cannot be built -- the file
  * rewritten into bytes no decoder takes, under a live preview, so the
  * rescan forgets the decode and the re-render builds from the file --
- * fails like a render: the preview is thrown away, nothing is left
- * pending and no indicator stays up. */
+ * has no state to step back to (nothing of this file renders): the
+ * preview is thrown away with the cause on the status line (4o4: it said
+ * "Enhance failed" and no more), nothing is left pending and no indicator
+ * stays up. */
 static void
 test_failed_source_discards_the_preview(void) {
    ScaledFx fx;
@@ -8752,6 +8756,12 @@ test_failed_source_discards_the_preview(void) {
    g_assert_true(ggaze_window_enhance_is_dirty(fx.p_win));
    g_assert_true(
       g_file_set_contents(fx.c_path, "not an image at all", -1, NULL));
+   char *c_status = g_strdup(poll_for_status_prefix(fx.p_win, "Edit failed: "));
+   g_assert_true(g_str_has_prefix(c_status, "Edit failed: "));
+   g_assert_cmpuint(strlen(c_status), >, strlen("Edit failed: ")); /* a cause */
+   g_assert_null(strstr(c_status, "enhancer: "));
+   g_assert_null(strstr(c_status, "Preferences")); /* not a preset's fault */
+   g_free(c_status);
    for (guint u = 0; u < 5000 && (ggaze_window_enhance_is_dirty(fx.p_win) ||
                                   !ggaze_window_enhance_is_settled(fx.p_win));
         u++) {
@@ -8945,6 +8955,276 @@ add_scaled_preview_tests(void) {
                    test_failed_source_discards_the_preview);
 }
 
+/* --- 4o4: a render that fails steps the edit back --------------------------
+ *
+ * A failed render used to throw the whole edit away -- every preset, the
+ * crop, the straighten, the undo history -- under a bare "Enhance failed".
+ * It undoes the step that could not be rendered instead and says why. */
+
+#define _TYPO "Typo", "gegl:saturaton scale=1.3"
+
+/* Select row 8 (the first user preset) in the open panel and toggle it. */
+static void
+toggle_first_user_preset(GgazeWindow *p_win) {
+   for (guint u = 0; u < 8; u++) {
+      edit_key(p_win, GDK_KEY_j, 0);
+   }
+   edit_key(p_win, GDK_KEY_Return, 0);
+}
+
+/* Wait for the "Edit failed" status line and return a copy of it (the
+ * render that follows the step back may put nothing over it, but a copy
+ * does not depend on that), then for the step back's render to settle. */
+static char *
+wait_for_edit_failed(GgazeWindow *p_win) {
+   char *c_status = g_strdup(poll_for_status_prefix(p_win, "Edit failed: "));
+   g_assert_true(g_str_has_prefix(c_status, "Edit failed: "));
+   wait_for_settled(p_win);
+   return (c_status);
+}
+
+/* A quarter turn and a built-in preset, then a user preset naming an
+ * operation that does not exist: the failing toggle is undone, the turn
+ * and the other preset stay (rendered: the texture is the turned one), the
+ * status line names the preset, the operation and where to fix it, and
+ * the history still undoes the step before. */
+static void
+test_failed_preset_steps_back_and_says_why(void) {
+   static const char *const PAIRS[] = {_TYPO};
+   set_user_presets(PAIRS, 1);
+   ToolFx fx;
+   tool_fx_open(&fx, FALSE);
+   fire(fx.p_win, "win.enhance");
+   fire_and_wait(fx.p_win, "win.rotate-cw");
+   fire_and_wait(fx.p_win, "win.enhance-2");
+   GdkTexture *p_good = ref_viewer_texture(fx.p_win);
+   toggle_first_user_preset(fx.p_win);
+   char *c_status = wait_for_edit_failed(fx.p_win);
+   g_assert_nonnull(strstr(c_status, "preset 'Typo'"));
+   g_assert_nonnull(strstr(c_status, "no GEGL operation 'gegl:saturaton'"));
+   g_assert_nonnull(strstr(c_status, "Preferences (,)"));
+   g_free(c_status);
+   g_assert_true(ggaze_window_enhance_is_dirty(fx.p_win));
+   g_assert_nonnull(strstr(window_title(fx.p_win), "90° CW"));
+   g_assert_nonnull(strstr(window_title(fx.p_win), "Brightness"));
+   g_assert_null(strstr(window_title(fx.p_win), "Typo"));
+   g_assert_false(card_on(fx.p_win, 8));
+   g_assert_true(card_on(fx.p_win, 1));
+   g_assert_true(viewer_texture(fx.p_win) != fx.p_orig);
+   assert_texture_size(fx.p_win, TOOL_H, TOOL_W); /* still turned */
+   g_object_unref(p_good);
+   /* The step before the failed one is the next to undo. */
+   fire_and_wait(fx.p_win, "win.edit-undo");
+   g_assert_cmpstr(status_text(fx.p_win), ==, "Undid: Brightness on");
+   g_assert_nonnull(strstr(window_title(fx.p_win), "90° CW"));
+   g_assert_null(strstr(window_title(fx.p_win), "Brightness"));
+   tool_fx_close(&fx);
+   reset_user_presets();
+}
+
+/* The very first step fails: there is nothing before it but the original,
+ * which is what is left -- not dirty, the cause on the status line. */
+static void
+test_first_failed_step_leaves_the_original(void) {
+   static const char *const PAIRS[] = {_TYPO};
+   set_user_presets(PAIRS, 1);
+   ToolFx fx;
+   tool_fx_open(&fx, FALSE);
+   fire(fx.p_win, "win.enhance");
+   toggle_first_user_preset(fx.p_win);
+   char *c_status = wait_for_edit_failed(fx.p_win);
+   g_assert_nonnull(strstr(c_status, "no GEGL operation 'gegl:saturaton'"));
+   g_free(c_status);
+   g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win));
+   g_assert_false(card_on(fx.p_win, 8));
+   g_assert_true(viewer_texture(fx.p_win) == fx.p_orig);
+   tool_fx_close(&fx);
+   reset_user_presets();
+}
+
+/* When every render fails (the enhancer's seam: not a preset's fault, so
+ * no pointer to Preferences) the steps are walked back one failed render
+ * at a time and the walk ends at the original, which needs no render. The
+ * steps are still there to redo once rendering works again. */
+static void
+test_render_failing_every_time_ends_at_the_original(void) {
+   ToolFx fx;
+   tool_fx_open(&fx, FALSE);
+   fire(fx.p_win, "win.enhance");
+   fire_and_wait(fx.p_win, "win.rotate-cw");
+   enhancer_test_set_render_fail(TRUE);
+   fire(fx.p_win, "win.enhance-2");
+   for (guint u = 0; u < 10000 && (ggaze_window_enhance_is_dirty(fx.p_win) ||
+                                   !ggaze_window_enhance_is_settled(fx.p_win));
+        u++) {
+      g_main_context_iteration(NULL, FALSE);
+      g_usleep(1000);
+   }
+   enhancer_test_set_render_fail(FALSE); /* before the first assertion */
+   g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win));
+   g_assert_true(ggaze_window_enhance_is_settled(fx.p_win));
+   g_assert_cmpstr(status_text(fx.p_win), ==,
+                   "Edit failed: render failed (test seam)");
+   g_assert_true(viewer_texture(fx.p_win) == fx.p_orig);
+   fire_and_wait(fx.p_win, "win.edit-redo");
+   g_assert_nonnull(strstr(window_title(fx.p_win), "90° CW"));
+   fire_and_wait(fx.p_win, "win.edit-redo");
+   g_assert_nonnull(strstr(window_title(fx.p_win), "Brightness"));
+   tool_fx_close(&fx);
+}
+
+/* A failed render of a state the user has already left is nobody's news:
+ * the broken preset toggled on and, while that render is pending, off
+ * again. The latest state is rendered as after any superseded render; no
+ * step is undone on the failed one's account and no failure is reported. */
+static void
+test_superseded_failed_render_is_not_reported(void) {
+   static const char *const PAIRS[] = {_TYPO};
+   set_user_presets(PAIRS, 1);
+   ToolFx fx;
+   tool_fx_open(&fx, FALSE);
+   fire(fx.p_win, "win.enhance");
+   fire_and_wait(fx.p_win, "win.rotate-cw");
+   enhancer_test_set_render_delay(400);
+   toggle_first_user_preset(fx.p_win);    /* pending; it will fail */
+   edit_key(fx.p_win, GDK_KEY_Return, 0); /* ... and off again */
+   wait_for_settled(fx.p_win); /* the failure, then the latest state */
+   enhancer_test_set_render_delay(0);
+   g_assert_false(g_str_has_prefix(status_text(fx.p_win), "Edit failed"));
+   g_assert_nonnull(strstr(window_title(fx.p_win), "90° CW"));
+   g_assert_true(ggaze_window_enhance_is_dirty(fx.p_win));
+   assert_texture_size(fx.p_win, TOOL_H, TOOL_W);
+   /* Both toggles are still steps: the newest undoes to "Typo on". */
+   fire(fx.p_win, "win.edit-undo");
+   g_assert_cmpstr(status_text(fx.p_win), ==, "Undid: Typo off");
+   char *c_failed = wait_for_edit_failed(fx.p_win); /* that state fails */
+   g_free(c_failed);
+   g_assert_nonnull(strstr(window_title(fx.p_win), "90° CW"));
+   g_assert_null(strstr(window_title(fx.p_win), "Typo"));
+   tool_fx_close(&fx);
+   reset_user_presets();
+}
+
+/* Under a tool the step that failed is the tool's own unapplied change, not
+ * the newest recorded step: a preset applied before the straighten tool
+ * was opened stays on when a nudge's render fails -- the tool ends, its
+ * angle goes, and the preset alone is rendered again. (The delay holds
+ * that second render back until the seam is off: the worker reads the
+ * seam after its sleep.) */
+static void
+test_failed_render_under_a_tool_keeps_the_applied_edit(void) {
+   ToolFx fx;
+   tool_fx_open(&fx, FALSE);
+   fire_and_wait(fx.p_win, "win.enhance-2");
+   fire(fx.p_win, "win.straighten");
+   tool_key_and_wait(fx.p_win, GDK_KEY_l);
+   g_assert_nonnull(strstr(window_title(fx.p_win), "straighten"));
+   enhancer_test_set_render_delay(500);
+   enhancer_test_set_render_fail(TRUE);
+   tool_key(fx.p_win, GDK_KEY_l); /* this render fails */
+   const char *c_status = poll_for_status_prefix(fx.p_win, "Edit failed");
+   enhancer_test_set_render_fail(FALSE); /* before the first assertion */
+   enhancer_test_set_render_delay(0);
+   g_assert_cmpstr(c_status, ==, "Edit failed: render failed (test seam)");
+   wait_for_settled(fx.p_win);
+   g_assert_cmpint(ggaze_window_get_tool(fx.p_win), ==, GGAZE_TOOL_NONE);
+   g_assert_true(ggaze_window_enhance_is_dirty(fx.p_win));
+   g_assert_nonnull(strstr(window_title(fx.p_win), "Brightness"));
+   g_assert_null(strstr(window_title(fx.p_win), "straighten"));
+   g_assert_true(viewer_texture(fx.p_win) != fx.p_orig);
+   assert_texture_size(fx.p_win, TOOL_W, TOOL_H); /* no auto-crop left */
+   g_assert_false(ggaze_window_tool_key(fx.p_win, GDK_KEY_l, 0)); /* no tool */
+   tool_fx_close(&fx);
+}
+
+/* --- 6o4: the gate's Save and a held Space ------------------------------- */
+
+/* `s`, then leaving the image before the export has landed: nothing is
+ * saved yet, so the gate asks. The export lands under the prompt and the
+ * preview IS saved; Save then has nothing left to write and the request
+ * goes ahead. It used to export again -- a second, identical copy,
+ * plain-enhanced-1.jpg. The load hook holds the first export until the
+ * prompt is up, so the order is the failing one every time; the gate only
+ * proceeds once its Save is done, so "rot6.jpg is showing" is "whatever
+ * Save wrote is on disk". */
+static void
+test_gate_save_after_the_export_landed_writes_no_copy(void) {
+   DirtyFixture fx = {0};
+   fixture_open(&fx, "ggaze-enhance-gatesaved-XXXXXX");
+   HoldFirst t_hold = {0, 0};
+   enhancer_test_set_load_hook(hold_first_load, &t_hold);
+   fire(fx.p_win, "win.enhance-save"); /* held in its decode */
+   activate_other_cell(&fx);           /* not saved yet: the prompt */
+   GGTEST_ASSERT_DIALOG_UP(GTK_WINDOW(fx.p_win), "Save");
+   g_atomic_int_set(&t_hold.i_release, 1); /* the export lands under it */
+   wait_for_status_prefix(fx.p_win, "Saved plain-enhanced.jpg");
+   enhancer_test_set_load_hook(NULL, NULL);
+   g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win));
+   answer_prompt(&fx, "Save");
+   for (guint u = 0;
+        u < 10000 && strstr(window_title(fx.p_win), "rot6.jpg") == NULL; u++) {
+      g_main_context_iteration(NULL, FALSE);
+      g_usleep(1000);
+   }
+   assert_showing(fx.p_win, "rot6.jpg"); /* the request went ahead */
+   g_assert_true(file_exists_in(fx.c_dir, "plain-enhanced.jpg"));
+   g_assert_false(file_exists_in(fx.c_dir, "plain-enhanced-1.jpg"));
+   fixture_teardown(&fx);
+}
+
+/* Space held while a render lands: the original stays on screen until the
+ * key is released, and the release shows the render that landed meanwhile.
+ * On an image small enough for a full-size preview source there is no
+ * compare original of the source's own, and the hold branch of the texture
+ * override handed back whatever it was given -- the just-rendered preview
+ * -- so the edit appeared under a held Space, with the hold still on. */
+static void
+test_held_space_keeps_the_original_when_a_render_lands(void) {
+   DirtyFixture fx = {0};
+   fixture_open(&fx, "ggaze-enhance-holdland-XXXXXX");
+   ggaze_window_set_hold_original(fx.p_win, TRUE);
+   g_assert_true(viewer_texture(fx.p_win) == fx.p_orig);
+   guint u_renders = ggaze_window_enhance_render_count(fx.p_win);
+   fire(fx.p_win, "win.enhance-2"); /* a render starts under the held Space */
+   wait_for_settled(fx.p_win);
+   ggtest_drain_main(100);
+   g_assert_cmpuint(ggaze_window_enhance_render_count(fx.p_win), ==,
+                    u_renders + 1);
+   g_assert_true(viewer_texture(fx.p_win) == fx.p_orig); /* still held */
+   ggaze_window_set_hold_original(fx.p_win, FALSE);
+   GdkTexture *p_now = viewer_texture(fx.p_win);
+   g_assert_true(p_now != fx.p_orig); /* the render that landed meanwhile */
+   g_assert_true(p_now != fx.p_mod);
+   g_assert_nonnull(strstr(window_title(fx.p_win), "Brightness"));
+   revert_edits(fx.p_win);
+   ggtest_drain_main(300);
+   fixture_teardown(&fx);
+}
+
+static void
+add_gate_and_hold_tests(void) {
+   g_test_add_func("/enhance_flow/gate_save_after_the_export_landed",
+                   test_gate_save_after_the_export_landed_writes_no_copy);
+   g_test_add_func("/enhance_flow/held_space_keeps_the_original",
+                   test_held_space_keeps_the_original_when_a_render_lands);
+}
+
+static void
+add_failed_edit_tests(void) {
+   g_test_add_func(
+      "/enhance_flow/failed_render_under_a_tool_keeps_the_applied_edit",
+      test_failed_render_under_a_tool_keeps_the_applied_edit);
+   g_test_add_func("/enhance_flow/failed_preset_steps_back_and_says_why",
+                   test_failed_preset_steps_back_and_says_why);
+   g_test_add_func("/enhance_flow/first_failed_step_leaves_the_original",
+                   test_first_failed_step_leaves_the_original);
+   g_test_add_func(
+      "/enhance_flow/render_failing_every_time_ends_at_the_original",
+      test_render_failing_every_time_ends_at_the_original);
+   g_test_add_func("/enhance_flow/superseded_failed_render_is_not_reported",
+                   test_superseded_failed_render_is_not_reported);
+}
+
 int
 main(int i_argc, char **c_argv) {
    /* Production always calls gegl_init() at GApplication startup (app.c)
@@ -8989,5 +9269,7 @@ main(int i_argc, char **c_argv) {
    add_open_many_tests();
    add_icc_tests();
    add_scaled_preview_tests();
+   add_failed_edit_tests();
+   add_gate_and_hold_tests();
    return (g_test_run());
 }

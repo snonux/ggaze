@@ -263,6 +263,71 @@ test_effective_crop_outside_is_false(void) {
    g_assert_cmpfloat(h, ==, 300);
 }
 
+/* 5o4: the effective crop never leaves the base. A crop whose part inside
+ * the base is half a pixel wide at the FAR edge rounded to l = r = 381 on a
+ * 381 px base and was then given its one pixel past the edge -- {381,..,1}:
+ * a fully transparent strip in the preview, black in a JPEG export, under a
+ * title that said "crop". It is the base's last column / row instead, as
+ * the same half pixel at the near edge always was. */
+static void
+test_effective_crop_stays_inside_the_base(void) {
+   Transform t;
+   transform_init(&t);
+   t.b_crop = TRUE;
+   t.t_crop = (CropRect){380.5, 10, 10, 10};
+   CropRect c;
+   g_assert_true(transform_effective_crop(&t, 381, 281, &c));
+   g_assert_cmpfloat(c.d_x, ==, 380);
+   g_assert_cmpfloat(c.d_w, ==, 1);
+   g_assert_cmpfloat(c.d_y, ==, 10);
+   g_assert_cmpfloat(c.d_h, ==, 10);
+   t.t_crop = (CropRect){10, 280.5, 10, 10}; /* the same at the bottom */
+   g_assert_true(transform_effective_crop(&t, 381, 281, &c));
+   g_assert_cmpfloat(c.d_y, ==, 280);
+   g_assert_cmpfloat(c.d_h, ==, 1);
+   g_assert_cmpfloat(c.d_x, ==, 10);
+   t.t_crop = (CropRect){-9.5, 10, 10, 10}; /* the near edge: as before */
+   g_assert_true(transform_effective_crop(&t, 381, 281, &c));
+   g_assert_cmpfloat(c.d_x, ==, 0);
+   g_assert_cmpfloat(c.d_w, ==, 1);
+   /* Nothing inside is still nothing: no pixel is invented for it. */
+   t.t_crop = (CropRect){381, 10, 10, 10};
+   g_assert_false(transform_effective_crop(&t, 381, 281, &c));
+   t.t_crop = (CropRect){380.6, 10, 10, 10}; /* under half a pixel */
+   g_assert_false(transform_effective_crop(&t, 381, 281, &c));
+   /* A base under a pixel has no column to give. */
+   t.t_crop = (CropRect){0, 0, 10, 10};
+   g_assert_false(transform_effective_crop(&t, 0.6, 281, &c));
+}
+
+/* 5o4, the way a user gets there: a crop at the right border of 400x300,
+ * then a 3.5-degree straighten. The rebase shifts the rectangle half a
+ * pixel short of the new base's edge; what the chain crops is inside the
+ * base, so the title's "crop" is true. */
+static void
+test_rebased_edge_crop_stays_inside_the_base(void) {
+   Transform t_old, t;
+   transform_init(&t_old);
+   t_old.b_crop = TRUE;
+   t_old.t_crop = (CropRect){390, 100, 10, 10};
+   t            = t_old;
+   t.d_degrees  = 3.5;
+   gdouble bw, bh;
+   transform_base_size(&t, 400, 300, &bw, &bh);
+   g_assert_true(transform_rebase_crop(&t, &t_old, 400, 300));
+   g_assert_cmpfloat(t.t_crop.d_x, ==, bw - 0.5); /* the case, not a guess */
+   CropRect eff;
+   g_assert_true(transform_effective_crop(&t, bw, bh, &eff));
+   g_assert_cmpfloat(eff.d_x, >=, 0);
+   g_assert_cmpfloat(eff.d_w, >=, 1);
+   g_assert_cmpfloat(eff.d_x + eff.d_w, <=, bw);
+   g_assert_cmpfloat(eff.d_y + eff.d_h, <=, bh);
+   gdouble ow, oh;
+   transform_output_size(&t, 400, 300, &ow, &oh);
+   g_assert_cmpfloat(ow, ==, eff.d_w);
+   g_assert_false(transform_crop_is_outside(&t, 400, 300));
+}
+
 /* A quarter turn with a crop but no base to turn it on (0x0: nothing has
  * been decoded) drops the crop instead of producing negative coordinates;
  * the turn itself still counts. */
@@ -586,6 +651,10 @@ main(int i_argc, char **c_argv) {
                    test_nan_angles_and_coordinates_are_rejected);
    g_test_add_func("/transform/effective_crop_outside_is_false",
                    test_effective_crop_outside_is_false);
+   g_test_add_func("/transform/effective_crop_stays_inside_the_base",
+                   test_effective_crop_stays_inside_the_base);
+   g_test_add_func("/transform/rebased_edge_crop_stays_inside_the_base",
+                   test_rebased_edge_crop_stays_inside_the_base);
    g_test_add_func("/transform/rotate_quarter_on_empty_base_drops_the_crop",
                    test_rotate_quarter_on_empty_base_drops_the_crop);
    g_test_add_func("/transform/straighten_size_insets_the_autocrop",

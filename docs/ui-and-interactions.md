@@ -706,8 +706,14 @@ image's histogram.
   what could have been redone; the history keeps the last **64** steps,
   forgetting the oldest. It belongs to **the image**: another image (a
   navigation, an open, the folder running on), the Save/Discard gate's
-  *Discard*, the slideshow's silent discard and a failed render all
-  clear it — only `x` is itself a step. Undo and redo put the whole edit
+  *Discard* and the slideshow's silent discard all
+  clear it — only `x` is itself a step. A render that **fails** (a user
+  preset naming an operation that is not installed, say) undoes the step
+  that could not be rendered and keeps the rest — *Edit failed: preset
+  'Punch': no GEGL operation 'gegl:saturaton' — fix the preset in
+  Preferences (,)* — where it used to drop the whole edit and its history
+  under a bare "Enhance failed"; only with no step to go back to is the
+  edit dropped. Undo and redo put the whole edit
   state back through the same live-preview path a toggle takes, so the
   saved / dirty rule holds exactly: stepping back to the combination `s`
   wrote is *saved* again (no prompt on moving on), stepping off it is
@@ -739,7 +745,12 @@ image's histogram.
   `{s:DEFAULT:MIN..MAX}` or `{s:DEFAULT:MIN..MAX:STEP}` (C-locale
   numbers; the step defaults to a twentieth of the range), which gives the
   preset its card value, slider and `h` / `l` — a graph without one is on /
-  off only, exactly as before. The preset editor explains the syntax and
+  off only, exactly as before. The preset editor checks the whole graph
+  as the edit panel would run it and says what is wrong on its hint line
+  (an operation that is not installed or is not a filter, an unknown
+  property, a value that is not one — `1,5` — or lies outside the
+  property's range; [gegl.md](gegl.md) "A graph is checked while its chain
+  is built"). It explains the placeholder syntax and
   refuses a malformed placeholder with the reason (a second one, a missing
   field, an empty range, a default outside it, a step that is not
   positive). Each of your presets is a **row of the edit panel** after
@@ -928,9 +939,10 @@ While a tool is up the key-hint bar under the image lists its keys.
   tool's rectangle is dropped and the crop already applied stays. So does
   discarding the preview
   under it — `x` / *Revert*, the gate's Discard, the slideshow's
-  auto-advance, or a render that failed — the tool is gone before the
-  transform is reset, so nothing it was editing can come back on a later
-  nudge or `Enter`. `?` lists the tool keys under *Crop tool (c)* and
+  auto-advance — and a render that failed under it, which drops what the
+  tool had not applied and keeps the edits made before it: the tool is
+  gone before the transform is reset, so nothing it was editing can come
+  back on a later nudge or `Enter`. `?` lists the tool keys under *Crop tool (c)* and
   *Straighten tool (r)*; the key-hint bar lists them while the tool is up.
 - The crop rectangle is drawn over, and its drags measured on, only the
   exact picture rendered for the current state (not merely one of the same
