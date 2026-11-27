@@ -979,6 +979,36 @@ test_straighten_autocrop_is_opaque(void) {
    enhancer_delete(p_e);
 }
 
+/* 5o4: a crop at the right border, then a straighten whose rebase leaves
+ * half a pixel of it inside the new base, renders a column of the IMAGE:
+ * every pixel opaque. The effective crop used to be one column past the
+ * base -- a 1x10 fully transparent strip (black in a JPEG export). */
+static void
+test_edge_crop_after_straighten_is_opaque(void) {
+   Enhancer        *p_e = enhancer_new();
+   const GPtrArray *p   = enhancer_get_presets(p_e);
+   Transform        t_old, t;
+   transform_init(&t_old);
+   t_old.b_crop = TRUE;
+   t_old.t_crop = (CropRect){390, 100, 10, 10};
+   t            = t_old;
+   t.d_degrees  = 3.5;
+   g_assert_true(transform_rebase_crop(&t, &t_old, 400, 300));
+   GeglBuffer *p_in  = _opaque_halves(400, 300);
+   GError     *p_err = NULL;
+   GeglBuffer *p_out = enhancer_apply_chain(p_in, p, 0, &t, &p_err);
+   g_assert_no_error(p_err);
+   gdouble d_w, d_h;
+   transform_output_size(&t, 400, 300, &d_w, &d_h);
+   g_assert_cmpint(gegl_buffer_get_width(p_out), ==, (gint)d_w);
+   g_assert_cmpint(gegl_buffer_get_height(p_out), ==, (gint)d_h);
+   g_assert_cmpint(gegl_buffer_get_width(p_out), <, 10); /* cut at the edge */
+   g_assert_cmpuint(_count_non_opaque(p_out), ==, 0);
+   g_object_unref(p_out);
+   g_object_unref(p_in);
+   enhancer_delete(p_e);
+}
+
 /* The RGBA8 pixels of p_rect in p_buf, row-major, caller frees. */
 static guint8 *
 _rect_pixels(GeglBuffer *p_buf, const GeglRectangle *p_rect) {
@@ -2046,6 +2076,8 @@ main(int argc, char **argv) {
    g_test_add_func("/enhancer/transform_export", test_transform_export);
    g_test_add_func("/enhancer/straighten_autocrop_is_opaque",
                    test_straighten_autocrop_is_opaque);
+   g_test_add_func("/enhancer/edge_crop_after_straighten_is_opaque",
+                   test_edge_crop_after_straighten_is_opaque);
    g_test_add_func("/enhancer/extent_growing_preset",
                    test_extent_growing_preset);
    g_test_add_func("/enhancer/export_matches_preview",

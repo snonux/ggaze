@@ -139,8 +139,11 @@ void transform_output_size(const Transform *p_t, gdouble d_w, gdouble d_h,
                            gdouble *p_w, gdouble *p_h);
 
 /* The crop as the enhancer applies it: p_t->t_crop clamped into the base
- * size and snapped to whole pixels. FALSE when there is no crop or it is
- * empty (entirely outside the base). */
+ * size and snapped to whole pixels, at least one of them and every one
+ * inside the base (0 <= x, x + w <= floor(d_base_w), likewise y: a sliver
+ * of half a pixel or more at an edge is that edge's pixel, never one past
+ * it). FALSE when there is no crop or it is empty (entirely outside the
+ * base, or less than half a pixel of it inside). */
 gboolean transform_effective_crop(const Transform *p_t, gdouble d_base_w,
                                   gdouble d_base_h, CropRect *p_out);
 

@@ -468,7 +468,10 @@ which the enhancer appends to the chain after the colour presets in decision
   `transform_straighten_size` floors at 1×1 inside the blend margin
   (documented, not refused: a 3×2 image has nothing to straighten).
 - **`c` — crop**: `gegl:crop` of the rectangle, intersected with the base
-  image and snapped to whole pixels (`transform_effective_crop`). Interactive
+  image and snapped to whole pixels (`transform_effective_crop`; never a
+  pixel past the base — half a pixel left at the far edge by a straighten's
+  rebase is the base's last column, where rounding used to give one
+  transparent column beyond it, 5o4). Interactive
   overlay (`tool-ctrl.c` draws it on the viewer's overlay hook); mouse drag or
   keyboard; `Enter` applies. The overlay is drawn, drags are measured and
   `Enter` is accepted only while the texture on screen IS the render of

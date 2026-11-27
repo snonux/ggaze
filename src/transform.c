@@ -195,6 +195,21 @@ transform_base_size(const Transform *p_t, gdouble d_w, gdouble d_h,
                              p_h);
 }
 
+/* One axis of a rounded rectangle, kept on the base's whole pixels: what
+ * pokes past the last one is cut, and a rectangle that starts on or after
+ * it becomes that last pixel. FALSE when the base has no whole pixel to
+ * give. */
+static gboolean
+_fit_axis(gdouble *pd_pos, gdouble *pd_len, gdouble d_base) {
+   gdouble d_end = floor(d_base);
+   *pd_len       = MIN(*pd_len, d_end - *pd_pos);
+   if (*pd_len < 1.0) {
+      *pd_len = 1.0;
+      *pd_pos = d_end - 1.0;
+   }
+   return (*pd_pos >= 0.0);
+}
+
 gboolean
 transform_effective_crop(const Transform *p_t, gdouble d_base_w,
                          gdouble d_base_h, CropRect *p_out) {
@@ -211,8 +226,17 @@ transform_effective_crop(const Transform *p_t, gdouble d_base_w,
    if (p_out->d_w < 0.5 || p_out->d_h < 0.5) {
       return (FALSE);
    }
+   /* croprect_round keeps a pixel of a rectangle whose edges round onto one
+    * line, and it puts that pixel AFTER the line. Half a pixel at the far
+    * edge of the base (a straighten's rebase lands there: {390,100,10,10}
+    * on 400x300 at 3.5 degrees is x = 380.5 on a 381 px base) so rounded to
+    * {381,..,1}, one column past the image: a transparent strip in the
+    * preview and a black one in a JPEG export, with the title saying
+    * "crop" (5o4). The pixel it keeps is the base's last one instead --
+    * what the same half pixel at the near edge always gave. */
    croprect_round(p_out);
-   return (p_out->d_w >= 1.0 && p_out->d_h >= 1.0);
+   return (_fit_axis(&p_out->d_x, &p_out->d_w, d_base_w) &&
+           _fit_axis(&p_out->d_y, &p_out->d_h, d_base_h));
 }
 
 gboolean
