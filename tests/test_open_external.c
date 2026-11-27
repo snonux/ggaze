@@ -23,6 +23,7 @@
 #include <gdk/gdk.h>
 #include <gio/gio.h>
 #include <glib.h>
+#include <glib/gstdio.h>
 #include <gtk/gtk.h>
 
 /* --- helpers ------------------------------------------------------------ */
@@ -417,9 +418,14 @@ test_open_external_popup_empty_message(void) {
    drain_main(200);
    fire(p_win, "win.open-external");
    drain_main(200);
-   GtkPopover *p_pop = find_open_external_popover(p_win);
-   g_assert_nonnull(p_pop);
-   g_assert_cmpint(popover_button_count(p_pop), ==, 0); /* message, no rows */
+   /* Nothing to choose from: no chooser. It used to come up with only the
+    * text "Press , to open Preferences" and then swallow that very key
+    * (jo4); the hint is a status line now and every key keeps working. */
+   g_assert_null(find_open_external_popover(p_win));
+   const char *c_status =
+      gtk_label_get_text(GTK_LABEL(ggaze_window_get_info_label(p_win)));
+   g_assert_nonnull(g_strstr_len(c_status, -1, "No external programs"));
+   g_assert_nonnull(g_strstr_len(c_status, -1, "Preferences"));
 
    g_object_unref(p_file);
    gtk_window_destroy(GTK_WINDOW(p_win));
@@ -735,6 +741,77 @@ test_open_external_close_paths_restore_focus(void) {
    mapped_fixture_close(&s_fx);
 }
 
+/* Configure three editors that each write their own row number to
+ * c_capture, so a test can tell WHICH row a key picked. */
+static void
+set_row_capture_editors(const char *c_capture) {
+   GPtrArray *p_pairs = g_ptr_array_new_with_free_func(settings_pair_free);
+   for (guint u = 0; u < 3; u++) {
+      SettingsPair *p_pr = g_new(SettingsPair, 1);
+      p_pr->c_name       = g_strdup_printf("Row %u", u);
+      p_pr->c_value =
+         g_strdup_printf("sh -c 'echo row%u > %s' sh %%f", u, c_capture);
+      g_ptr_array_add(p_pairs, p_pr);
+   }
+   Settings *p_s = settings_new();
+   g_assert_cmpint(settings_set_editors(p_s, p_pairs), ==, 3);
+   settings_delete(p_s);
+   g_ptr_array_unref(p_pairs);
+}
+
+/* jo4: the chooser is a list one can walk. The first row shows the focus
+ * ring, and Enter, Space and the arrows did nothing: every key that was not
+ * a row's digit was swallowed. Now the arrows (and j / k, Tab) move the
+ * focus and wrap, Enter / Space pick the focused row, and the key that
+ * opened the chooser closes it again. Any other key is still swallowed. */
+static void
+test_open_external_popup_keyboard(void) {
+   MappedFixture s_fx;
+   mapped_fixture_open(&s_fx, 3);
+   char *c_capture = g_build_filename(s_fx.c_dir, "picked.txt", NULL);
+   set_row_capture_editors(c_capture);
+   drain_main(50);
+   GtkRoot    *p_root = GTK_ROOT(s_fx.p_win);
+   GtkPopover *p_pop  = NULL;
+
+   open_mapped_popover(s_fx.p_win, &p_pop);
+   static const struct {
+      guint u_key;
+      guint u_row;
+   } MOVES[] = {{GDK_KEY_Down, 1},        {GDK_KEY_j, 2}, {GDK_KEY_Down, 0},
+                {GDK_KEY_Up, 2},          {GDK_KEY_k, 1}, {GDK_KEY_Tab, 2},
+                {GDK_KEY_ISO_Left_Tab, 1}};
+   for (gsize u = 0; u < G_N_ELEMENTS(MOVES); u++) {
+      press_key(p_pop, MOVES[u].u_key);
+      g_assert_cmphex((guintptr)gtk_root_get_focus(p_root), ==,
+                      (guintptr)popover_button(p_pop, MOVES[u].u_row));
+   }
+   press_key(p_pop, GDK_KEY_Return); /* row 1 has the focus */
+   assert_closed_to_viewer(s_fx.p_win, &p_pop);
+   char *c_picked = read_capture(c_capture, 3000);
+   g_assert_cmpstr(c_picked, ==, "row1\n");
+   g_free(c_picked);
+   g_assert_cmpint(g_remove(c_capture), ==, 0);
+
+   open_mapped_popover(s_fx.p_win, &p_pop);
+   press_key(p_pop, GDK_KEY_space); /* row 0, where a fresh list starts */
+   assert_closed_to_viewer(s_fx.p_win, &p_pop);
+   c_picked = read_capture(c_capture, 3000);
+   g_assert_cmpstr(c_picked, ==, "row0\n");
+   g_free(c_picked);
+   g_assert_cmpint(g_remove(c_capture), ==, 0);
+
+   open_mapped_popover(s_fx.p_win, &p_pop);
+   press_key(p_pop, GDK_KEY_d); /* not the chooser's: swallowed, no effect */
+   g_assert_nonnull(find_open_external_popover(s_fx.p_win));
+   press_key(p_pop, GDK_KEY_e); /* the key that opened it */
+   assert_closed_to_viewer(s_fx.p_win, &p_pop);
+   g_assert_false(g_file_test(c_capture, G_FILE_TEST_EXISTS));
+
+   g_free(c_capture);
+   mapped_fixture_close(&s_fx);
+}
+
 /* The first GtkButton in p_w's subtree (depth first) that takes the focus
  * -- which it then has --, or NULL. */
 static GtkWidget *
@@ -907,6 +984,8 @@ main(int i_argc, char **c_argv) {
                    test_open_external_popup_really_maps);
    g_test_add_func("/open_external/close_paths_restore_focus",
                    test_open_external_close_paths_restore_focus);
+   g_test_add_func("/open_external/popup_keyboard",
+                   test_open_external_popup_keyboard);
    g_test_add_func("/open_external/close_restores_prior_focus",
                    test_open_external_close_restores_prior_focus);
    g_test_add_func("/open_external/gtk_popdown_frees_safely",

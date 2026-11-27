@@ -1372,6 +1372,23 @@ _action_shortcuts(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    gtk_window_present(GTK_WINDOW(p_w));
 }
 
+/* TRUE iff p_items has something to choose from. Otherwise say so on the
+ * status line -- c_what is "external programs", "scripts", "destinations"
+ * -- and where to add some. No chooser comes up for an empty list: it used
+ * to show just this hint and then swallowed `,`, the key the hint names. */
+static gboolean
+_have_choices(GgazeWindow *p_win, const GPtrArray *p_items,
+              const char *c_what) {
+   if (p_items != NULL && p_items->len > 0) {
+      return (TRUE);
+   }
+   char *c_msg = g_strdup_printf(
+      "No %s configured \u2014 press , to add some in Preferences", c_what);
+   _show_status(p_win, c_msg);
+   g_free(c_msg);
+   return (FALSE);
+}
+
 /* Tell the grid what a removed image's placeholder says: the key comes
  * from the key table, like every other key the UI prints (the grid knows
  * no binding). */
@@ -2716,8 +2733,8 @@ _open_ext_activate(gpointer p_data, guint u_idx) {
 }
 
 /* Build and pop up the open-external popover listing the configured editors
- * (`e`). Toggles closed on a second press. If none are configured, the popup
- * shows a single message row pointing at Preferences (`,`) instead. */
+ * (`e`). Toggles closed on a second press. If none are configured, a
+ * status line points at Preferences (`,`) instead (_have_choices). */
 static void
 _action_open_external(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    (void)p_a;
@@ -2733,6 +2750,9 @@ _action_open_external(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    }
    const GPtrArray *p_progs =
       p_win->p_opener != NULL ? opener_get_progs(p_win->p_opener) : NULL;
+   if (!_have_choices(p_win, p_progs, "external programs")) {
+      return;
+   }
    char *c_title = NULL;
    {
       GFile *p_cur = navigator_get_current(p_win->p_nav);
@@ -2743,10 +2763,9 @@ _action_open_external(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
       }
    }
    popup_list_new(p_win->p_stack, &p_win->p_open_ext_pop,
-                  c_title != NULL ? c_title : "Open in:",
-                  "No editors configured. Press , to open Preferences.",
-                  p_progs, popup_list_settings_pair_name, _open_ext_activate,
-                  p_win);
+                  c_title != NULL ? c_title : "Open in:", p_progs,
+                  popup_list_settings_pair_name, _open_ext_activate, p_win);
+   popup_list_set_toggle_key(p_win->p_open_ext_pop, GDK_KEY_e);
    g_free(c_title);
    /* Focuses the first editor row itself -- see "POPOVER KEYBOARD FOCUS"
     * near the top of this file. */
@@ -2887,8 +2906,8 @@ _run_script_activate(gpointer p_data, guint u_idx) {
 }
 
 /* Build and pop up the run-script popover listing the configured scripts
- * (`!`). Toggles closed on a second press. If none are configured, the popup
- * shows a single message row pointing at Preferences (`,`) instead. */
+ * (`!`). Toggles closed on a second press. If none are configured, a
+ * status line points at Preferences (`,`) instead (_have_choices). */
 static void
 _action_run_script(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    (void)p_a;
@@ -2904,10 +2923,13 @@ _action_run_script(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    }
    const GPtrArray *p_scripts =
       p_win->p_runner != NULL ? runner_get_scripts(p_win->p_runner) : NULL;
-   popup_list_new(
-      p_win->p_stack, &p_win->p_run_script_pop,
-      "Run script:", "No scripts configured. Press , to open Preferences.",
-      p_scripts, popup_list_settings_pair_name, _run_script_activate, p_win);
+   if (!_have_choices(p_win, p_scripts, "scripts")) {
+      return;
+   }
+   popup_list_new(p_win->p_stack, &p_win->p_run_script_pop,
+                  "Run script:", p_scripts, popup_list_settings_pair_name,
+                  _run_script_activate, p_win);
+   popup_list_set_toggle_key(p_win->p_run_script_pop, GDK_KEY_exclam);
    /* Focuses the first script row itself -- see "POPOVER KEYBOARD FOCUS"
     * near the top of this file. */
    popup_list_popup(p_win->p_run_script_pop);
@@ -3075,12 +3097,14 @@ _action_move(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
       return;
    }
    const GPtrArray *p_dests = mover_get_dests(p_win->p_mover);
-   char            *c_title =
+   if (!_have_choices(p_win, p_dests, "destinations")) {
+      return;
+   }
+   char *c_title =
       g_strdup_printf("Move %u image%s to:", u_count, u_count == 1 ? "" : "s");
-   popup_list_new(p_win->p_stack, &p_win->p_move_pop, c_title,
-                  "No destinations configured. Press , to open Preferences.",
-                  p_dests, popup_list_settings_pair_name, _move_activate,
-                  p_win);
+   popup_list_new(p_win->p_stack, &p_win->p_move_pop, c_title, p_dests,
+                  popup_list_settings_pair_name, _move_activate, p_win);
+   popup_list_set_toggle_key(p_win->p_move_pop, GDK_KEY_m);
    g_free(c_title);
    /* Focuses the first destination row itself -- see "POPOVER KEYBOARD
     * FOCUS" near the top of this file. */

@@ -43,21 +43,30 @@ const char *popup_list_settings_pair_name(const GPtrArray *p_items,
 typedef void (*PopupListActivateFn)(gpointer p_user_data, guint u_idx);
 
 /* Build a list popover parented to p_parent (the window's stack): a GtkPopover
- * (position TOP, pointing-to a 1x1 rect) with a capture-phase key controller
- * that answers Esc and the row hotkeys and swallows every other unmodified
- * key (so the window's global shortcuts cannot fire under the chooser),
- * containing either c_empty_msg (when p_items is empty) or c_title followed
- * by one GtkButton row per item (capped at 36, the 1-9,0,a-z hotkey range),
- * labelled "<hotkey>  <name>" via p_name_fn. Esc and the popover "closed"
- * signal tear it down through pp_storage (the address of the caller's
- * PopupList* field), so a second activation can toggle it closed and dispose
- * can free it. Row click / hotkey call p_activate with p_user_data and the
- * index. Returns the new PopupList (also stored at *pp_storage); NULL on a
- * bad argument. The caller pops it with popup_list_popup(). */
+ * (position TOP, pointing-to a 1x1 rect) holding c_title and one GtkButton
+ * row per item of p_items (not empty; capped at 36, the 1-9,0,a-z hotkey
+ * range), labelled "<hotkey>  <name>" via p_name_fn. Its capture-phase key
+ * controller answers Esc (close), the row hotkeys, Enter / Space (the
+ * focused row), the arrows, j / k and Tab (walk the rows, wrapping) and the
+ * toggle key (popup_list_set_toggle_key), and swallows every other
+ * unmodified key, so the window's global shortcuts cannot fire under the
+ * chooser. Esc and the popover "closed" signal tear it down through
+ * pp_storage (the address of the caller's PopupList* field), so a second
+ * activation can toggle it closed and dispose can free it. A row click,
+ * hotkey or Enter calls p_activate with p_user_data and the index. Returns
+ * the new PopupList (also stored at *pp_storage); NULL on a bad argument,
+ * an empty p_items included: with nothing to choose from the caller shows
+ * a hint instead (an empty chooser used to swallow the very key its text
+ * told the user to press). The caller pops it with popup_list_popup(). */
 PopupList *popup_list_new(GtkWidget *p_parent, PopupList **pp_storage,
-                          const char *c_title, const char *c_empty_msg,
-                          const GPtrArray *p_items, PopupListNameFn p_name_fn,
+                          const char *c_title, const GPtrArray *p_items,
+                          PopupListNameFn     p_name_fn,
                           PopupListActivateFn p_activate, gpointer p_user_data);
+
+/* The key that opened the list (`m`, `e`, `!`): pressed again inside it, it
+ * closes the list -- unless the list is long enough for that letter to be a
+ * row's hotkey, which wins. */
+void popup_list_set_toggle_key(PopupList *p_list, guint u_keyval);
 
 /* Pop the popover up (gtk_popover_popup). */
 void popup_list_popup(PopupList *p_list);

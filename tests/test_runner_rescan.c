@@ -388,9 +388,13 @@ test_runner_popup_empty_message(void) {
    wait_for_load(p_win);
    fire(p_win, "win.run-script");
    drain_main(200);
-   GtkPopover *p_pop = find_run_script_popover(p_win);
-   g_assert_nonnull(p_pop);
-   g_assert_cmpint(popover_button_count(p_pop), ==, 0); /* message, no rows */
+   /* No chooser for an empty list (jo4): the hint is a status line, so the
+    * key it names is not swallowed by a popover. */
+   g_assert_null(find_run_script_popover(p_win));
+   const char *c_status =
+      gtk_label_get_text(GTK_LABEL(ggaze_window_get_info_label(p_win)));
+   g_assert_nonnull(g_strstr_len(c_status, -1, "No scripts configured"));
+   g_assert_nonnull(g_strstr_len(c_status, -1, "Preferences"));
 
    g_object_unref(p_file);
    gtk_window_destroy(GTK_WINDOW(p_win));

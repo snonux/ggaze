@@ -661,8 +661,9 @@ test_move_popup_structure(void) {
    reset_destinations();
 }
 
-/* With no destinations configured, the helper is a safe no-op and the popup
- * shows a message pointing at Preferences instead of an empty list. */
+/* With no destinations configured, the helper is a safe no-op and a status
+ * line points at Preferences; no chooser comes up (an empty one used to
+ * swallow the `,` its own text told the user to press, jo4). */
 static void
 test_move_empty_no_destinations(void) {
    reset_destinations();
@@ -677,9 +678,11 @@ test_move_empty_no_destinations(void) {
 
    fire(p_win, "win.move");
    drain_main(200);
-   GtkPopover *p_pop = find_move_popover(p_win);
-   g_assert_nonnull(p_pop);
-   g_assert_cmpint(popover_button_count(p_pop), ==, 0); /* message, no rows */
+   g_assert_null(find_move_popover(p_win));
+   const char *c_status =
+      gtk_label_get_text(GTK_LABEL(ggaze_window_get_info_label(p_win)));
+   g_assert_nonnull(g_strstr_len(c_status, -1, "No destinations configured"));
+   g_assert_nonnull(g_strstr_len(c_status, -1, "Preferences"));
 
    g_object_unref(p_plain);
    gtk_window_destroy(GTK_WINDOW(p_win));

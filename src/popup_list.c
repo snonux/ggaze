@@ -21,7 +21,10 @@ struct PopupList {
    PopupListActivateFn fn_activate;
    gpointer            p_user_data;
    guint               u_count;      /* number of rows actually shown (<= 36) */
-   GtkWidget          *p_prev_focus; /* weak: the window's focus widget when
+   GPtrArray          *p_rows;       /* the row buttons, in order (borrowed) */
+   guint               u_toggle_key; /* the key that opened the list and
+                                      * closes it again, or 0 */
+   GtkWidget *p_prev_focus;          /* weak: the window's focus widget when
                                       * the list opened, restored on close */
 };
 
@@ -81,14 +84,78 @@ _on_closed(GtkPopover *p_pop, gpointer p_data) {
    popup_list_delete(p_list->pp_storage);
 }
 
-/* Esc cancels; a bare digit/letter hotkey fires the matching row. Every other
- * unmodified key is swallowed: the popover is parented into the window's
- * stack, so a key it propagates bubbles up to the window's GLOBAL-scope
- * shortcuts -- with the chooser open, `d` used to trash the current image,
- * `q` quit and `h`/`l` moved the target the popover's title still named.
- * A modal chooser must answer only its own keys. Chords (Ctrl+..., Alt+...)
- * still propagate; lock modifiers (Caps Lock, Num Lock) are ignored so the
- * hotkeys keep working with Caps Lock on. */
+/* The index of the row that holds the keyboard focus, or -1. */
+static gint
+_focused_row(PopupList *p_list) {
+   GtkRoot   *p_root  = gtk_widget_get_root(p_list->p_pop);
+   GtkWidget *p_focus = (p_root != NULL) ? gtk_root_get_focus(p_root) : NULL;
+   for (guint u = 0; u < p_list->p_rows->len; u++) {
+      if (g_ptr_array_index(p_list->p_rows, u) == p_focus) {
+         return ((gint)u);
+      }
+   }
+   return (-1);
+}
+
+/* Move the focus one row down (i_step = +1) or up (-1), wrapping at the
+ * ends; with the focus on no row, to the first or the last one. */
+static void
+_move_focus(PopupList *p_list, gint i_step) {
+   gint i_n = (gint)p_list->p_rows->len;
+   if (i_n == 0) {
+      return;
+   }
+   gint i_at = _focused_row(p_list);
+   gint i_to =
+      (i_at < 0) ? ((i_step > 0) ? 0 : i_n - 1) : (i_at + i_step + i_n) % i_n;
+   gtk_widget_grab_focus(g_ptr_array_index(p_list->p_rows, (guint)i_to));
+}
+
+/* A key that is no row's hotkey: Enter / Space pick the row that shows the
+ * focus ring, the arrows (j / k, Tab) walk the rows, and the key that
+ * opened the list closes it. These used to be swallowed like any other
+ * key: the first row had the focus ring and Enter did nothing. p_list may
+ * be gone when this returns (a pick or the toggle key closes the list). */
+static void
+_list_key(PopupList *p_list, guint u_keyval) {
+   switch (u_keyval) {
+   case GDK_KEY_Return:
+   case GDK_KEY_KP_Enter:
+   case GDK_KEY_space: {
+      gint i_row = _focused_row(p_list);
+      if (i_row >= 0) {
+         p_list->fn_activate(p_list->p_user_data, (guint)i_row);
+      }
+      return;
+   }
+   case GDK_KEY_Down:
+   case GDK_KEY_j:
+   case GDK_KEY_Tab:
+      _move_focus(p_list, 1);
+      return;
+   case GDK_KEY_Up:
+   case GDK_KEY_k:
+   case GDK_KEY_ISO_Left_Tab:
+      _move_focus(p_list, -1);
+      return;
+   default:
+      if (u_keyval == p_list->u_toggle_key) {
+         popup_list_delete(p_list->pp_storage);
+      }
+      return;
+   }
+}
+
+/* Esc cancels; a bare digit/letter hotkey fires the matching row; the list
+ * keys (_list_key) walk and pick. Every other unmodified key is swallowed:
+ * the popover is parented into the window's stack, so a key it propagates
+ * bubbles up to the window's GLOBAL-scope shortcuts -- with the chooser
+ * open, `d` used to trash the current image, `q` quit and `h`/`l` moved the
+ * target the popover's title still named. A modal chooser must answer only
+ * its own keys. Chords (Ctrl+..., Alt+...) still propagate; lock modifiers
+ * (Caps Lock, Num Lock) are ignored so the hotkeys keep working with Caps
+ * Lock on. A row's hotkey wins over a list key of the same letter (j, k
+ * and the toggle key are rows only in lists of twenty and more). */
 static gboolean
 _on_key_pressed(GtkEventControllerKey *p_c, guint u_keyval, guint u_kc,
                 GdkModifierType e_state, gpointer p_data) {
@@ -103,9 +170,12 @@ _on_key_pressed(GtkEventControllerKey *p_c, guint u_keyval, guint u_kc,
        0) {
       return (GDK_EVENT_PROPAGATE); /* a chord: not ours */
    }
-   gint i_idx = popup_list_key_to_index(gdk_keyval_to_lower(u_keyval));
+   guint u_key = gdk_keyval_to_lower(u_keyval);
+   gint  i_idx = popup_list_key_to_index(u_key);
    if (i_idx >= 0 && (guint)i_idx < p_list->u_count) {
       p_list->fn_activate(p_list->p_user_data, (guint)i_idx);
+   } else {
+      _list_key(p_list, u_key);
    }
    return (GDK_EVENT_STOP); /* bound or not, the key stops here */
 }
@@ -134,6 +204,7 @@ _build_rows(PopupList *p_list, GtkWidget *p_box, const char *c_title,
       g_object_set_data(G_OBJECT(p_btn), "idx", GUINT_TO_POINTER(u));
       g_signal_connect(p_btn, "clicked", G_CALLBACK(_on_row_clicked), p_list);
       gtk_box_append(GTK_BOX(p_box), p_btn);
+      g_ptr_array_add(p_list->p_rows, p_btn);
       g_free(c_lbl);
    }
 }
@@ -152,21 +223,21 @@ _remember_focus(PopupList *p_list, GtkWidget *p_parent) {
 
 PopupList *
 popup_list_new(GtkWidget *p_parent, PopupList **pp_storage, const char *c_title,
-               const char *c_empty_msg, const GPtrArray *p_items,
-               PopupListNameFn p_name_fn, PopupListActivateFn p_activate,
-               gpointer p_user_data) {
+               const GPtrArray *p_items, PopupListNameFn p_name_fn,
+               PopupListActivateFn p_activate, gpointer p_user_data) {
    g_return_val_if_fail(GTK_IS_WIDGET(p_parent), NULL);
    g_return_val_if_fail(pp_storage != NULL, NULL);
    g_return_val_if_fail(p_name_fn != NULL, NULL);
    g_return_val_if_fail(p_activate != NULL, NULL);
+   g_return_val_if_fail(p_items != NULL && p_items->len > 0, NULL);
 
    PopupList *p_list   = g_new0(PopupList, 1);
    p_list->p_pop       = gtk_popover_new();
    p_list->pp_storage  = pp_storage;
    p_list->fn_activate = p_activate;
    p_list->p_user_data = p_user_data;
-   guint u_len         = p_items != NULL ? p_items->len : 0;
-   p_list->u_count     = MIN(u_len, 36);
+   p_list->u_count     = MIN(p_items->len, 36);
+   p_list->p_rows      = g_ptr_array_new();
 
    gtk_popover_set_position(GTK_POPOVER(p_list->p_pop), GTK_POS_TOP);
    gtk_popover_set_pointing_to(GTK_POPOVER(p_list->p_pop),
@@ -190,18 +261,18 @@ popup_list_new(GtkWidget *p_parent, PopupList **pp_storage, const char *c_title,
    gtk_widget_set_margin_bottom(p_box, 8);
    gtk_popover_set_child(GTK_POPOVER(p_list->p_pop), p_box);
 
-   if (u_len == 0) {
-      GtkWidget *p_lbl = gtk_label_new(c_empty_msg);
-      gtk_widget_set_halign(p_lbl, GTK_ALIGN_START);
-      gtk_box_append(GTK_BOX(p_box), p_lbl);
-   } else {
-      _build_rows(p_list, p_box, c_title, p_items, p_name_fn);
-   }
+   _build_rows(p_list, p_box, c_title, p_items, p_name_fn);
 
    gtk_widget_set_parent(p_list->p_pop, p_parent);
    _remember_focus(p_list, p_parent);
    *pp_storage = p_list;
    return (p_list);
+}
+
+void
+popup_list_set_toggle_key(PopupList *p_list, guint u_keyval) {
+   g_return_if_fail(p_list != NULL);
+   p_list->u_toggle_key = gdk_keyval_to_lower(u_keyval);
 }
 
 void
@@ -323,5 +394,6 @@ popup_list_delete(PopupList **pp_storage) {
       g_object_remove_weak_pointer(G_OBJECT(p_list->p_prev_focus),
                                    (gpointer *)&p_list->p_prev_focus);
    }
+   g_ptr_array_unref(p_list->p_rows);
    g_free(p_list);
 }
