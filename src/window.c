@@ -1204,6 +1204,24 @@ _action_toggle_view(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
  * (large view). Marks are ggaze's multi-selection: D / Ctrl+c / m act on the
  * marked set. Toggle does not emit navigator "changed", so the grid cell's
  * badge is updated in place (no reflow/re-decode). */
+/* Say what `v` just did, where the grid's badge is not there to show it:
+ * in the large view the only sign was a count in the title, and in
+ * fullscreen (no header) there was none at all. */
+static void
+_say_mark_toggled(GgazeWindow *p_win, GFile *p_file) {
+   if (_get_view(p_win) != GGAZE_VIEW_LARGE) {
+      return;
+   }
+   char *c_name = g_file_get_basename(p_file);
+   char *c_msg  = g_strdup_printf(
+      "%s %s \u2014 %u marked",
+      navigator_is_marked(p_win->p_nav, p_file) ? "Marked" : "Unmarked", c_name,
+      navigator_get_mark_count(p_win->p_nav));
+   _show_status(p_win, c_msg);
+   g_free(c_msg);
+   g_free(c_name);
+}
+
 static void
 _action_mark(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    (void)p_a;
@@ -1230,6 +1248,7 @@ _action_mark(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
       ggaze_grid_update_mark_badge(p_win->p_grid, p_target);
    }
    _update_header(p_win);
+   _say_mark_toggled(p_win, p_target);
 }
 
 static void
@@ -1593,7 +1612,14 @@ _action_back(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
       return;
    }
    if (p_win->p_nav != NULL && navigator_get_mark_count(p_win->p_nav) > 0) {
+      /* Not silently: a whole selection is gone with one key. Backspace is
+       * the way back that keeps it, so say that too. */
+      char *c_msg = g_strdup_printf(
+         "Cleared %u marks (Backspace goes back and keeps them)",
+         navigator_get_mark_count(p_win->p_nav));
       navigator_clear_marks(p_win->p_nav); /* "changed" (marks) -> badges */
+      _show_status(p_win, c_msg);
+      g_free(c_msg);
       return;
    }
    if (_get_view(p_win) == GGAZE_VIEW_LARGE) {
@@ -3675,11 +3701,15 @@ _title_for_nav(Navigator *p_nav) {
          c_title = g_strdup_printf("%s  \u00b7  0/%u", c_folder, u_total);
          g_free(c_folder);
       }
-      /* Append the marked count so multi-selection is visible in the title. */
+      /* Append the marked count so multi-selection is visible in the
+       * title, with a check mark when the image on screen is one of them
+       * (in the large view nothing else tells). */
       guint u_marks = navigator_get_mark_count(p_nav);
       if (u_marks > 0 && c_title != NULL) {
-         char *c_tmp =
-            g_strdup_printf("%s  \u00b7  %u marked", c_title, u_marks);
+         GFile   *p_at  = navigator_get_current(p_nav);
+         gboolean b_cur = (p_at != NULL && navigator_is_marked(p_nav, p_at));
+         char    *c_tmp = g_strdup_printf("%s  \u00b7  %s%u marked", c_title,
+                                          b_cur ? "\u2713 " : "", u_marks);
          g_free(c_title);
          c_title = c_tmp;
       }

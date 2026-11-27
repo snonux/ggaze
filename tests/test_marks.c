@@ -20,6 +20,7 @@
 #include <gio/gio.h>
 #include <glib.h>
 #include <gtk/gtk.h>
+#include <string.h>
 
 /* --- helpers ------------------------------------------------------------ */
 
@@ -238,7 +239,9 @@ test_mark_toggle(void) {
 }
 
 /* `Ctrl+a` marks every image; `Esc` (win.back) clears all marks contextually
- * (no fullscreen / no large->grid back-step happens while marks exist). */
+ * (no large->grid back-step happens while marks exist; Backspace is the
+ * back key that keeps them) and says that it did -- see
+ * test_mark_feedback_in_large_view. */
 static void
 test_mark_all_and_clear(void) {
    GFile *p_plain = NULL;
@@ -259,6 +262,58 @@ test_mark_all_and_clear(void) {
    assert_marks(p_win, 0);
    /* Still in large view: Esc only cleared marks, did not back out. */
    g_assert_cmpstr(gtk_stack_get_visible_child_name(p_stack), ==, "large");
+
+   g_object_unref(p_plain);
+   gtk_window_destroy(GTK_WINDOW(p_win));
+   drain_main(300);
+   cleanup_temp_dir(c_dir);
+}
+
+/* ko4: marking gives feedback where the grid's badge is not on screen. In
+ * the large view `v` changed only a count in the title -- and in
+ * fullscreen, where the header is hidden, nothing at all -- and coming
+ * back to an image there was no telling whether it was marked. Esc wiping
+ * a whole selection said nothing either. */
+static const char *
+status_text(GgazeWindow *p_win) {
+   return (gtk_label_get_text(GTK_LABEL(ggaze_window_get_info_label(p_win))));
+}
+
+static void
+test_mark_feedback_in_large_view(void) {
+   GFile *p_plain = NULL;
+   char  *c_dir   = setup_dir_with_three(&p_plain);
+
+   GgazeWindow *p_win = new_window();
+   ggaze_window_open(p_win, p_plain);
+   wait_for_load(p_win);
+   const char *c_title = gtk_window_get_title(GTK_WINDOW(p_win));
+   g_assert_null(strstr(c_title, "✓"));
+
+   fire(p_win, "win.mark");
+   g_assert_nonnull(strstr(status_text(p_win), "Marked plain.jpg"));
+   g_assert_nonnull(strstr(status_text(p_win), "1 marked"));
+   c_title = gtk_window_get_title(GTK_WINDOW(p_win));
+   g_assert_nonnull(strstr(c_title, "✓ 1 marked"));
+
+   /* On an image that is not marked the title says so by omission. */
+   fire(p_win, "win.next");
+   drain_main(100);
+   c_title = gtk_window_get_title(GTK_WINDOW(p_win));
+   g_assert_null(strstr(c_title, "✓"));
+   g_assert_nonnull(strstr(c_title, "1 marked"));
+
+   fire(p_win, "win.mark");
+   g_assert_nonnull(strstr(status_text(p_win), "2 marked"));
+   fire(p_win, "win.mark");
+   g_assert_nonnull(strstr(status_text(p_win), "Unmarked"));
+   g_assert_nonnull(strstr(status_text(p_win), "1 marked"));
+
+   /* Esc clears the marks (first, as designed) and says so. */
+   fire(p_win, "win.mark-all");
+   fire(p_win, "win.back");
+   assert_marks(p_win, 0);
+   g_assert_nonnull(strstr(status_text(p_win), "Cleared 3 marks"));
 
    g_object_unref(p_plain);
    gtk_window_destroy(GTK_WINDOW(p_win));
@@ -432,6 +487,8 @@ main(int i_argc, char **c_argv) {
    g_test_add_func("/marks/toggle", test_mark_toggle);
    g_test_add_func("/marks/all_and_clear", test_mark_all_and_clear);
    g_test_add_func("/marks/range", test_mark_range);
+   g_test_add_func("/marks/feedback_in_large_view",
+                   test_mark_feedback_in_large_view);
    g_test_add_func("/marks/persist_across_view_switch",
                    test_marks_persist_across_view_switch);
    g_test_add_func("/marks/clear_on_trash", test_marks_clear_on_trash);
