@@ -463,7 +463,13 @@ image's histogram.
   `m` (move the set back to their original paths), whichever happened more
   recently. One level of undo per engine to start. Reopening a folder gives
   both trash and move a fresh undo state for that folder, so `u` never reaches
-  back into a folder you've since navigated away from.
+  back into a folder you've since navigated away from. An undo puts back
+  **every file that will go back**: one that will not (its name is taken
+  again, its copy is gone) does not stop the others, is named in the status
+  line ("Restored 2, 1 failed: c.jpg: …", "Undo failed: c.jpg: …") and stays
+  undoable — and after such a failure the next `u` goes to the other engine
+  first, so a stuck trash undo never hides a move undo behind it (or the
+  other way round).
 
 ## Copy to clipboard
 

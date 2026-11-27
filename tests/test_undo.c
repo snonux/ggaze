@@ -50,6 +50,42 @@ test_undo_move_then_trash_sequence(void) {
    undo_delete(u);
 }
 
+/* nn4: an engine whose undo failed still "can" undo (it keeps the file that
+ * would not go back), and used to be chosen again on every press, hiding
+ * the other engine behind it. It steps aside once -- only for an engine
+ * that can undo -- and a new action or a successful undo forgets the
+ * failure. */
+static void
+test_undo_failed_engine_steps_aside(void) {
+   Undo *u = undo_new();
+   undo_record_move(u);
+   undo_record_trash(u);
+   g_assert_cmpint(undo_choose(u, TRUE, TRUE), ==, GGAZE_UNDO_TRASH);
+   undo_note_done(u, GGAZE_UNDO_TRASH, FALSE); /* stuck */
+   g_assert_cmpint(undo_choose(u, TRUE, TRUE), ==, GGAZE_UNDO_MOVE);
+   /* Nothing else to undo: the stuck engine is retried, not skipped. */
+   g_assert_cmpint(undo_choose(u, TRUE, FALSE), ==, GGAZE_UNDO_TRASH);
+
+   /* Both stuck: they take turns. */
+   undo_note_done(u, GGAZE_UNDO_MOVE, FALSE);
+   g_assert_cmpint(undo_choose(u, TRUE, TRUE), ==, GGAZE_UNDO_TRASH);
+   undo_note_done(u, GGAZE_UNDO_TRASH, FALSE);
+   g_assert_cmpint(undo_choose(u, TRUE, TRUE), ==, GGAZE_UNDO_MOVE);
+
+   /* A successful undo spends the record, like undo_reset. */
+   undo_note_done(u, GGAZE_UNDO_MOVE, TRUE);
+   g_assert_cmpint(undo_choose(u, TRUE, FALSE), ==, GGAZE_UNDO_TRASH);
+
+   /* A new action is the newest thing to undo, whatever failed before. */
+   undo_note_done(u, GGAZE_UNDO_TRASH, FALSE);
+   undo_record_trash(u);
+   g_assert_cmpint(undo_choose(u, TRUE, TRUE), ==, GGAZE_UNDO_TRASH);
+   undo_note_done(u, GGAZE_UNDO_MOVE, FALSE);
+   undo_reset(u);
+   g_assert_cmpint(undo_choose(u, TRUE, TRUE), ==, GGAZE_UNDO_MOVE);
+   undo_delete(u);
+}
+
 int
 main(int i_argc, char **c_argv) {
    g_test_init(&i_argc, &c_argv, NULL);
@@ -58,5 +94,7 @@ main(int i_argc, char **c_argv) {
    g_test_add_func("/undo/reset", test_undo_reset);
    g_test_add_func("/undo/move_then_trash_sequence",
                    test_undo_move_then_trash_sequence);
+   g_test_add_func("/undo/failed_engine_steps_aside",
+                   test_undo_failed_engine_steps_aside);
    return (g_test_run());
 }

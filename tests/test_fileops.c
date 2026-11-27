@@ -715,6 +715,70 @@ test_undo_failure_is_reported_and_retried(void) {
    fx_teardown(&fx);
 }
 
+/* nn4: a three-file batch whose newest file cannot go back (its name is
+ * taken again). `u` used to stop at that file: "Undo failed: ..." with a.jpg
+ * and b.jpg left in .Trash behind it, on every press. The two that can go
+ * back do, their cells come back, and the status counts both outcomes and
+ * names the file that failed. */
+static void
+test_undo_restores_what_it_can(void) {
+   Fx fx = {0};
+   fx_setup(&fx);
+   GList *p_t = NULL;
+   for (guint u = 0; u < 3; u++) {
+      p_t = g_list_append(p_t, g_object_ref(nav_file(&fx, u)));
+   }
+   fileops_trash_async(fx.p_fo, p_t);
+   fileops_flush(fx.p_fo);
+   g_assert_cmpstr(fx.c_last, ==, "Trashed 3 files — u to undo");
+   touch(fx.c_dir, "c.jpg"); /* something else took the name */
+
+   fileops_undo(fx.p_fo);
+   g_assert_true(exists(fx.c_dir, "a.jpg"));
+   g_assert_true(exists(fx.c_dir, "b.jpg"));
+   g_assert_nonnull(fx.c_last);
+   g_assert_true(g_str_has_prefix(fx.c_last, "Restored 2, 1 failed: c.jpg: "));
+   g_assert_false(navigator_is_removed(fx.p_nav, G_FILE(p_t->data)));
+   g_assert_cmpuint(navigator_get_remaining(fx.p_nav), ==, 3);
+   g_assert_cmpuint(trash_count(fx.p_trash), ==, 1); /* c's binned copy */
+
+   unlink_in(fx.c_dir, "c.jpg");
+   fileops_undo(fx.p_fo); /* the one left over, now that its name is free */
+   g_assert_cmpstr(fx.c_last, ==, "Restored from Trash");
+   g_assert_cmpuint(trash_count(fx.p_trash), ==, 0);
+   g_list_free_full(p_t, g_object_unref);
+   fx_teardown(&fx);
+}
+
+/* nn4: a trash undo that cannot succeed must not pin `u` on itself. The
+ * move made before it is still undoable; the press after the failure used
+ * to try the same stuck file again, for ever. It goes to the other engine,
+ * and comes back to the stuck one after that. */
+static void
+test_failed_undo_does_not_hide_the_other_engine(void) {
+   Fx fx = {0};
+   fx_setup(&fx);
+   GList t_c = {nav_file(&fx, 2), NULL, NULL};
+   g_assert_true(fileops_move(fx.p_fo, 0, &t_c)); /* c.jpg -> keep */
+   trash_now(&fx, nav_file(&fx, 0));              /* then `d` on a.jpg */
+   touch(fx.c_dir, "a.jpg");                      /* its name is taken */
+
+   fileops_undo(fx.p_fo);
+   g_assert_nonnull(fx.c_last);
+   g_assert_true(g_str_has_prefix(fx.c_last, "Undo failed: a.jpg: "));
+   fileops_undo(fx.p_fo);
+   g_assert_cmpstr(fx.c_last, ==, "Move undone");
+   g_assert_true(exists(fx.c_dir, "c.jpg"));
+   fileops_undo(fx.p_fo); /* nothing else left: the stuck file again */
+   g_assert_true(g_str_has_prefix(fx.c_last, "Undo failed: a.jpg: "));
+
+   unlink_in(fx.c_dir, "a.jpg");
+   fileops_undo(fx.p_fo);
+   g_assert_cmpstr(fx.c_last, ==, "Restored from Trash");
+   g_assert_cmpuint(trash_count(fx.p_trash), ==, 0);
+   fx_teardown(&fx);
+}
+
 /* Leaving the folder with a `d` still in flight: fileops_set_folder waits
  * for it and applies it to the folder being LEFT, before it switches -- the
  * file is binned, its cell dimmed, the status given. */
@@ -770,6 +834,10 @@ add_failure_branch_tests(void) {
                    test_delete_partial_failure);
    g_test_add_func("/fileops/undo_failure_is_reported_and_retried",
                    test_undo_failure_is_reported_and_retried);
+   g_test_add_func("/fileops/undo_restores_what_it_can",
+                   test_undo_restores_what_it_can);
+   g_test_add_func("/fileops/failed_undo_does_not_hide_the_other_engine",
+                   test_failed_undo_does_not_hide_the_other_engine);
    g_test_add_func("/fileops/folder_change_applies_the_job_first",
                    test_folder_change_applies_the_job_first);
    g_test_add_func("/fileops/delete_mid_job_drops_the_results",

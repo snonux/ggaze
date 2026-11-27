@@ -36,10 +36,18 @@ void undo_record_trash(Undo *p);
 void undo_record_move(Undo *p);
 void undo_reset(Undo *p);
 
+/* Tell the coordinator how the undo it chose went: e_kind's engine put
+ * everything back (b_ok) or kept something it could not (!b_ok; the engine
+ * can still undo, for a retry). A failure makes undo_choose() try the OTHER
+ * engine first on the next press, so one unrestorable file never hides the
+ * other engine's undo behind it. */
+void undo_note_done(Undo *p, UndoKind e_kind, gboolean b_ok);
+
 /* Decide which engine a `u` should undo: honour the most-recent destructive
  * kind when its engine can still undo, else fall back to whichever engine
- * can. Returns GGAZE_UNDO_NONE when neither can. b_trash_can / b_move_can are
- * the engines' own can_undo() results. */
+ * can -- except that an engine whose last undo failed steps aside once for
+ * the other one, when that can undo. Returns GGAZE_UNDO_NONE when neither
+ * can. b_trash_can / b_move_can are the engines' own can_undo() results. */
 UndoKind undo_choose(const Undo *p, gboolean b_trash_can, gboolean b_move_can);
 
 G_END_DECLS

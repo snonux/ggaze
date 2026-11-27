@@ -82,7 +82,10 @@ void fileops_flush(FileOps *p_fo);
 gboolean fileops_move(FileOps *p_fo, guint u_dest_idx, GList *p_files);
 
 /* `u`: undo the most recent of trash / move (unified), reporting the
- * outcome, including "Nothing to undo". */
+ * outcome, including "Nothing to undo". Every file that will go back goes
+ * back; when some will not, the status counts both and names the first
+ * ("Restored 2, 1 failed: c.jpg: ...", "Undo failed: c.jpg: ..."), they stay
+ * undoable, and the next `u` tries the other engine first. */
 void fileops_undo(FileOps *p_fo);
 
 G_END_DECLS

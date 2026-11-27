@@ -596,36 +596,69 @@ fileops_move(FileOps *p_fo, guint u_dest_idx, GList *p_files) {
 /* --- undo -------------------------------------------------------------------
  */
 
+/* An undo that could not put every file back: u_back files are back (c_verb
+ * says what happened to them: "Restored", "Moved back"), u_failed are not,
+ * and p_err is the first failure, which names its file. Both numbers are
+ * said: "Undo failed: ..." alone, for a batch of which all but one file had
+ * come back, hid the files that were restored. */
+static void
+_report_undo_failure(FileOps *p_fo, const char *c_verb, guint u_back,
+                     guint u_failed, const GError *p_err) {
+   const char *c_why = p_err != NULL ? p_err->message : "?";
+   g_message("ggaze: undo failed for %u file(s): %s", u_failed, c_why);
+   if (u_back > 0) {
+      _reportf(p_fo, "%s %u, %u failed: %s", c_verb, u_back, u_failed, c_why);
+   } else if (u_failed > 1) {
+      _reportf(p_fo, "Undo failed for %u files: %s", u_failed, c_why);
+   } else {
+      _reportf(p_fo, "Undo failed: %s", c_why);
+   }
+}
+
+/* Restore the Trash's undo batch. The folder is re-read whenever a file is
+ * back -- after a partial failure too, or the restored files would stay
+ * dimmed placeholders next to a status line saying they are back. */
 static void
 _undo_trash(FileOps *p_fo) {
-   GError *p_err = NULL;
-   if (trash_restore_last(p_fo->p_trash, &p_err)) {
-      navigator_rescan(p_fo->p_nav); /* re-list; restored file un-removed */
-      _report(p_fo, "Restored from Trash");
-      undo_reset(p_fo->p_undo);
-      return;
+   Trash  *p_trash  = p_fo->p_trash;
+   GError *p_err    = NULL;
+   GList  *p_back   = NULL;
+   guint   u_failed = 0;
+
+   gboolean b_ok   = trash_restore_last(p_trash, &p_back, &u_failed, &p_err);
+   guint    u_back = g_list_length(p_back);
+   if (u_back > 0) {
+      navigator_rescan(p_fo->p_nav); /* re-list; restored files un-removed */
    }
-   g_message("ggaze: trash undo failed: %s",
-             p_err != NULL ? p_err->message : "?");
-   _reportf(p_fo, "Undo failed: %s", p_err != NULL ? p_err->message : "?");
+   undo_note_done(p_fo->p_undo, GGAZE_UNDO_TRASH, b_ok);
+   if (b_ok) {
+      _report(p_fo, "Restored from Trash");
+   } else {
+      _report_undo_failure(p_fo, "Restored", u_back, u_failed, p_err);
+   }
    g_clear_error(&p_err);
+   g_list_free_full(p_back, (GDestroyNotify)g_object_unref);
 }
 
 /* The files reappear at their original path in the folder they came from,
  * so a rescan of the CURRENT folder only visibly restores them if that is
- * where they were moved from; the move itself is undone on disk either way. */
+ * where they were moved from; the move itself is undone on disk either way
+ * -- for every file that will go back, like the trash undo above. */
 static void
 _undo_move(FileOps *p_fo) {
-   GError *p_err = NULL;
-   if (mover_undo_last(p_fo->p_mover, &p_err)) {
+   GError  *p_err    = NULL;
+   guint    u_back   = 0;
+   guint    u_failed = 0;
+   gboolean b_ok = mover_undo_last(p_fo->p_mover, &u_back, &u_failed, &p_err);
+   if (u_back > 0) {
       navigator_rescan(p_fo->p_nav);
-      _report(p_fo, "Move undone");
-      undo_reset(p_fo->p_undo);
-      return;
    }
-   g_message("ggaze: move undo failed: %s",
-             p_err != NULL ? p_err->message : "?");
-   _reportf(p_fo, "Undo failed: %s", p_err != NULL ? p_err->message : "?");
+   undo_note_done(p_fo->p_undo, GGAZE_UNDO_MOVE, b_ok);
+   if (b_ok) {
+      _report(p_fo, "Move undone");
+   } else {
+      _report_undo_failure(p_fo, "Moved back", u_back, u_failed, p_err);
+   }
    g_clear_error(&p_err);
 }
 

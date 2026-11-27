@@ -38,10 +38,18 @@ gboolean trash_bin_more(Trash *p_t, GFile *p_file, GError **p_err);
 gboolean trash_permanently_delete(GFile *p_file, GError **p_err);
 
 /* Move the last binned batch (one file, or everything trash_bin_more added
- * to it) back to its original paths. Returns FALSE if there is nothing to
- * undo, or when a file would not go back (p_err set; it and the ones not
- * tried yet stay restorable). */
-gboolean trash_restore_last(Trash *p_t, GError **p_err);
+ * to it) back to its original paths. Every file of the batch is tried: one
+ * that will not go back (its name is taken again, its binned copy is gone)
+ * does not stop the others, and stays restorable for a later call.
+ *
+ * TRUE iff there was a batch and all of it is back. FALSE without an error
+ * when there is nothing to undo; FALSE with p_err set to the FIRST failure,
+ * prefixed with that file's name, when some file would not go back.
+ * *p_restored (optional) gets the original paths of the files that are back,
+ * in bin order (transfer full: g_list_free_full with g_object_unref), and
+ * *p_failed (optional) how many are not -- both on every return. */
+gboolean trash_restore_last(Trash *p_t, GList **p_restored, guint *p_failed,
+                            GError **p_err);
 
 gboolean trash_can_undo(Trash *p_t);
 

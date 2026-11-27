@@ -37,7 +37,18 @@ gboolean mover_move(Mover *p_m, GList *p_files, const SettingsPair *p_dest,
  * at its path proves nothing (it may have been gone before the call). */
 guint mover_get_moved_count(Mover *p_m);
 
-gboolean mover_undo_last(Mover *p_m, GError **p_err);
+/* Move the files of the recorded move back to their original paths. Every
+ * file is tried: one that will not go back (its name is taken again, it is
+ * gone from the destination) does not stop the others, and stays recorded
+ * for a later call.
+ *
+ * TRUE iff there was a recorded move and all of it is back. FALSE without
+ * an error when there is nothing to undo; FALSE with p_err set to the FIRST
+ * failure, prefixed with that file's name, when some file would not go
+ * back. *p_undone / *p_failed (both optional) count the files that are back
+ * and the ones that are not, on every return. */
+gboolean mover_undo_last(Mover *p_m, guint *p_undone, guint *p_failed,
+                         GError **p_err);
 gboolean mover_can_undo(Mover *p_m);
 
 /* Drop the recorded last-move undo state (so mover_can_undo() becomes FALSE)

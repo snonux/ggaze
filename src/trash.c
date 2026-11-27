@@ -101,25 +101,52 @@ trash_permanently_delete(GFile *p_file, GError **p_err) {
    return (g_file_delete(p_file, NULL, p_err));
 }
 
+/* Move the binned copy p_binned back to its original path p_orig. A failure
+ * names the file ("c.jpg: Target file exists"): GIO's own text for a taken
+ * name does not, and the caller reports one error for a whole batch. */
+static gboolean
+_move_back(GFile *p_binned, GFile *p_orig, GError **p_err) {
+   if (g_file_move(p_binned, p_orig, G_FILE_COPY_NOFOLLOW_SYMLINKS, NULL, NULL,
+                   NULL, p_err)) {
+      return (TRUE);
+   }
+   char *c_name = g_file_get_basename(p_orig);
+   g_prefix_error(p_err, "%s: ", c_name);
+   g_free(c_name);
+   return (FALSE);
+}
+
 gboolean
-trash_restore_last(Trash *p_t, GError **p_err) {
+trash_restore_last(Trash *p_t, GList **p_restored, guint *p_failed,
+                   GError **p_err) {
    g_return_val_if_fail(p_t != NULL, FALSE);
-   if (p_t->p_last->len == 0) {
-      return (FALSE);
-   }
-   /* Newest first; a file that will not go back stays in the batch with
-    * the ones before it, so a second undo can try again. */
-   while (p_t->p_last->len >= 2) {
-      guint  u_i   = p_t->p_last->len - 2;
-      GFile *p_src = (GFile *)g_ptr_array_index(p_t->p_last, u_i);
-      GFile *p_dst = (GFile *)g_ptr_array_index(p_t->p_last, u_i + 1);
-      if (!g_file_move(p_dst, p_src, G_FILE_COPY_NOFOLLOW_SYMLINKS, NULL, NULL,
-                       NULL, p_err)) {
-         return (FALSE);
+   GList *p_back = NULL;
+   guint  u_fail = 0;
+   /* Newest first, and EVERY pair is tried: returning at the first file
+    * that would not go back left the ones binned before it in .Trash
+    * behind it, on every press of `u`, until an Empty Trash deleted them.
+    * A pair that is back leaves the batch; the others stay in it, in bin
+    * order, so a later undo retries exactly those. */
+   for (guint u_i = p_t->p_last->len; u_i >= 2; u_i -= 2) {
+      GFile *p_orig   = (GFile *)g_ptr_array_index(p_t->p_last, u_i - 2);
+      GFile *p_binned = (GFile *)g_ptr_array_index(p_t->p_last, u_i - 1);
+      if (_move_back(p_binned, p_orig, (u_fail == 0) ? p_err : NULL)) {
+         p_back = g_list_prepend(p_back, g_object_ref(p_orig));
+         g_ptr_array_remove_range(p_t->p_last, u_i - 2, 2);
+      } else {
+         u_fail++;
       }
-      g_ptr_array_set_size(p_t->p_last, (gint)u_i);
    }
-   return (TRUE);
+   gboolean b_ok = (p_back != NULL && u_fail == 0);
+   if (p_failed != NULL) {
+      *p_failed = u_fail;
+   }
+   if (p_restored != NULL) {
+      *p_restored = p_back;
+   } else {
+      g_list_free_full(p_back, (GDestroyNotify)g_object_unref);
+   }
+   return (b_ok);
 }
 
 /* The children of the .Trash directory p_td, for trash_count and

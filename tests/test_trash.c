@@ -93,7 +93,7 @@ test_bin_and_restore(void) {
    g_assert_true(trash_can_undo(p_t));
 
    /* Restore → a.jpg back at original. */
-   g_assert_true(trash_restore_last(p_t, &p_err));
+   g_assert_true(trash_restore_last(p_t, NULL, NULL, &p_err));
    g_assert_no_error(p_err);
    g_assert_true(g_file_query_exists(p_a, NULL));
    g_assert_false(trash_can_undo(p_t));
@@ -302,7 +302,7 @@ test_bin_accepts_preexisting_real_dir(void) {
    g_assert_false(g_file_query_exists(p_a, NULL));
    g_assert_true(trash_can_undo(p_t));
 
-   g_assert_true(trash_restore_last(p_t, &p_err));
+   g_assert_true(trash_restore_last(p_t, NULL, NULL, &p_err));
    g_assert_no_error(p_err);
    g_assert_true(g_file_query_exists(p_a, NULL));
    g_assert_false(trash_can_undo(p_t));
@@ -362,7 +362,7 @@ test_empty_deletes_only_trash_children(void) {
 
    /* The batch that was restorable is gone with its files. */
    g_assert_false(trash_can_undo(p_t));
-   g_assert_false(trash_restore_last(p_t, &p_err));
+   g_assert_false(trash_restore_last(p_t, NULL, NULL, &p_err));
    g_assert_no_error(p_err);
 
    trash_delete(p_t);
@@ -461,6 +461,85 @@ test_empty_refuses_regular_file_trash(void) {
    ggtest_cleanup_temp_dir(c_dir);
 }
 
+/* --- a restore that cannot put every file back (nn4) ------------------------
+ */
+
+/* nn4: one batch a, b, c; c's original path is taken again before the undo.
+ * The restore used to return at the first file that would not go back --
+ * the newest, c -- so a and b were never tried and stayed in .Trash behind
+ * it, for a later Empty Trash to delete. Every file that will go back goes
+ * back; the one that will not is still restorable, and is once its name is
+ * free. */
+static void
+test_restore_skips_a_blocked_file(void) {
+   char   *c_dir  = make_temp_dir();
+   GFile  *p_a    = write_file(c_dir, "a.jpg");
+   GFile  *p_b    = write_file(c_dir, "b.jpg");
+   GFile  *p_c    = write_file(c_dir, "c.jpg");
+   GFile  *p_dirf = g_file_new_for_path(c_dir);
+   Trash  *p_t    = trash_new(p_dirf);
+   GError *p_err  = NULL;
+   g_assert_true(trash_bin(p_t, p_a, &p_err));
+   g_assert_true(trash_bin_more(p_t, p_b, &p_err));
+   g_assert_true(trash_bin_more(p_t, p_c, &p_err));
+   g_assert_no_error(p_err);
+   g_object_unref(write_file(c_dir, "c.jpg")); /* the name is taken again */
+
+   GList *p_back   = NULL;
+   guint  u_failed = 99;
+   g_assert_false(trash_restore_last(p_t, &p_back, &u_failed, &p_err));
+   g_assert_error(p_err, G_IO_ERROR, G_IO_ERROR_EXISTS);
+   g_assert_true(g_str_has_prefix(p_err->message, "c.jpg: ")); /* names it */
+   g_clear_error(&p_err);
+   g_assert_true(g_file_query_exists(p_a, NULL));
+   g_assert_true(g_file_query_exists(p_b, NULL));
+   g_assert_cmpuint(u_failed, ==, 1);
+   g_assert_cmpuint(g_list_length(p_back), ==, 2); /* in bin order */
+   g_assert_true(g_file_equal(G_FILE(p_back->data), p_a));
+   g_assert_true(g_file_equal(G_FILE(p_back->next->data), p_b));
+   g_list_free_full(p_back, g_object_unref);
+   g_assert_cmpuint(trash_count(p_t), ==, 1); /* c's binned copy */
+   g_assert_true(trash_can_undo(p_t));
+
+   /* Still blocked: nothing comes back, nothing is forgotten. */
+   p_back = NULL;
+   g_assert_false(trash_restore_last(p_t, &p_back, &u_failed, NULL));
+   g_assert_null(p_back);
+   g_assert_cmpuint(u_failed, ==, 1);
+   g_assert_true(trash_can_undo(p_t));
+
+   g_assert_true(g_file_delete(p_c, NULL, NULL)); /* the blocker goes */
+   g_assert_true(trash_restore_last(p_t, &p_back, &u_failed, &p_err));
+   g_assert_no_error(p_err);
+   g_assert_cmpuint(u_failed, ==, 0);
+   g_assert_cmpuint(g_list_length(p_back), ==, 1);
+   g_list_free_full(p_back, g_object_unref);
+   g_assert_true(g_file_query_exists(p_c, NULL));
+   g_assert_cmpuint(trash_count(p_t), ==, 0);
+   g_assert_false(trash_can_undo(p_t));
+
+   /* Nothing to undo is FALSE without an error, and says so in numbers. */
+   p_back   = NULL;
+   u_failed = 99;
+   g_assert_false(trash_restore_last(p_t, &p_back, &u_failed, &p_err));
+   g_assert_no_error(p_err);
+   g_assert_null(p_back);
+   g_assert_cmpuint(u_failed, ==, 0);
+
+   trash_delete(p_t);
+   g_object_unref(p_a);
+   g_object_unref(p_b);
+   g_object_unref(p_c);
+   g_object_unref(p_dirf);
+   ggtest_cleanup_temp_dir(c_dir);
+}
+
+static void
+add_restore_tests(void) {
+   g_test_add_func("/trash/restore_skips_a_blocked_file",
+                   test_restore_skips_a_blocked_file);
+}
+
 static void
 add_empty_tests(void) {
    g_test_add_func("/trash/empty_deletes_only_trash_children",
@@ -487,6 +566,7 @@ main(int i_argc, char **c_argv) {
                    test_bin_rejects_regular_file_trash);
    g_test_add_func("/trash/bin_accepts_preexisting_real_dir",
                    test_bin_accepts_preexisting_real_dir);
+   add_restore_tests();
    add_empty_tests();
    return (g_test_run());
 }

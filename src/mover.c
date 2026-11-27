@@ -117,28 +117,49 @@ mover_get_moved_count(Mover *p_m) {
    return (p_m->u_moved);
 }
 
+/* Move p_dst back to its original path p_src. A failure names the file
+ * ("c.jpg: Target file exists"): GIO's own text for a taken name does not,
+ * and the caller reports one error for the whole set. */
+static gboolean
+_move_back(GFile *p_dst, GFile *p_src, GError **p_err) {
+   if (g_file_move(p_dst, p_src, G_FILE_COPY_NOFOLLOW_SYMLINKS, NULL, NULL,
+                   NULL, p_err)) {
+      return (TRUE);
+   }
+   char *c_name = g_file_get_basename(p_src);
+   g_prefix_error(p_err, "%s: ", c_name);
+   g_free(c_name);
+   return (FALSE);
+}
+
 gboolean
-mover_undo_last(Mover *p_m, GError **p_err) {
+mover_undo_last(Mover *p_m, guint *p_undone, guint *p_failed, GError **p_err) {
    g_return_val_if_fail(p_m != NULL, FALSE);
-   if (p_m->p_last_dst->len == 0) {
-      return (FALSE);
-   }
-   /* Restore from the end and drop each pair as soon as it is back, so a
-    * failure part-way leaves only the still-moved files recorded: the next
-    * undo then retries exactly those instead of failing forever on a file
-    * that was already restored. */
-   while (p_m->p_last_dst->len > 0) {
-      guint  u_i   = p_m->p_last_dst->len - 1;
-      GFile *p_dst = g_ptr_array_index(p_m->p_last_dst, u_i);
-      GFile *p_src = g_ptr_array_index(p_m->p_last_src, u_i);
-      if (!g_file_move(p_dst, p_src, G_FILE_COPY_NOFOLLOW_SYMLINKS, NULL, NULL,
-                       NULL, p_err)) {
-         return (FALSE);
+   guint u_back = 0;
+   guint u_fail = 0;
+   /* From the end, and EVERY pair is tried: returning at the first file
+    * that would not go back left the ones moved before it in the
+    * destination on every press of `u`. A pair is dropped as soon as it is
+    * back, so only the still-moved files stay recorded and the next undo
+    * retries exactly those, never a file that was already restored. */
+   for (guint u_i = p_m->p_last_dst->len; u_i >= 1; u_i--) {
+      GFile *p_dst = g_ptr_array_index(p_m->p_last_dst, u_i - 1);
+      GFile *p_src = g_ptr_array_index(p_m->p_last_src, u_i - 1);
+      if (_move_back(p_dst, p_src, (u_fail == 0) ? p_err : NULL)) {
+         g_ptr_array_remove_index(p_m->p_last_dst, u_i - 1);
+         g_ptr_array_remove_index(p_m->p_last_src, u_i - 1);
+         u_back++;
+      } else {
+         u_fail++;
       }
-      g_ptr_array_remove_index(p_m->p_last_dst, u_i);
-      g_ptr_array_remove_index(p_m->p_last_src, u_i);
    }
-   return (TRUE);
+   if (p_undone != NULL) {
+      *p_undone = u_back;
+   }
+   if (p_failed != NULL) {
+      *p_failed = u_fail;
+   }
+   return (u_back > 0 && u_fail == 0);
 }
 
 gboolean

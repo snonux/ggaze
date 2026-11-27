@@ -54,7 +54,7 @@ test_move_and_undo(void) {
    g_assert_false(g_file_query_exists(a, NULL));
    g_assert_false(g_file_query_exists(b, NULL));
    g_assert_true(mover_can_undo(m));
-   g_assert_true(mover_undo_last(m, &e));
+   g_assert_true(mover_undo_last(m, NULL, NULL, &e));
    g_assert_true(g_file_query_exists(a, NULL));
    g_assert_true(g_file_query_exists(b, NULL));
    g_assert_false(mover_can_undo(m));
@@ -186,7 +186,7 @@ test_move_accepts_preexisting_real_dir(void) {
    g_assert_false(g_file_query_exists(a, NULL));
    g_assert_true(mover_can_undo(m));
 
-   g_assert_true(mover_undo_last(m, &e));
+   g_assert_true(mover_undo_last(m, NULL, NULL, &e));
    g_assert_no_error(e);
    g_assert_true(g_file_query_exists(a, NULL));
    g_assert_false(mover_can_undo(m));
@@ -221,7 +221,7 @@ test_undo_partial_failure_retries(void) {
    g_assert_true(g_file_delete(p_da, NULL, NULL));
 
    /* First undo: b.jpg (restored last-to-first) comes back, a.jpg fails. */
-   g_assert_false(mover_undo_last(m, &e));
+   g_assert_false(mover_undo_last(m, NULL, NULL, &e));
    g_assert_nonnull(e);
    g_clear_error(&e);
    g_assert_true(g_file_query_exists(b, NULL));
@@ -230,7 +230,7 @@ test_undo_partial_failure_retries(void) {
    /* Put a.jpg back in the destination; the retry must now succeed. */
    g_file_replace_contents(p_da, "x", 1, NULL, FALSE,
                            G_FILE_CREATE_REPLACE_DESTINATION, NULL, NULL, NULL);
-   g_assert_true(mover_undo_last(m, &e));
+   g_assert_true(mover_undo_last(m, NULL, NULL, &e));
    g_assert_no_error(e);
    g_assert_true(g_file_query_exists(a, NULL));
    g_assert_false(mover_can_undo(m));
@@ -241,6 +241,63 @@ test_undo_partial_failure_retries(void) {
    mover_delete(m);
    g_object_unref(a);
    g_object_unref(b);
+   cleanup_dir(src_dir);
+   cleanup_dir(dst_dir);
+}
+
+/* nn4: a, b, c moved as one set; c's original path is taken again before
+ * the undo. The undo used to return at the first file that would not go
+ * back -- the last one moved, c -- so a and b were never tried. Every file
+ * that will go back goes back; the blocked one stays recorded and goes back
+ * once its name is free. */
+static void
+test_undo_skips_a_blocked_file(void) {
+   char        *src_dir = make_tmp_dir();
+   char        *dst_dir = make_tmp_dir();
+   GFile       *a       = write_file(src_dir, "a.jpg");
+   GFile       *b       = write_file(src_dir, "b.jpg");
+   GFile       *c       = write_file(src_dir, "c.jpg");
+   Mover       *m       = mover_new();
+   SettingsPair dest    = {"dst", dst_dir};
+   GError      *e       = NULL;
+   GList       *files   = g_list_append(NULL, a);
+   files                = g_list_append(g_list_append(files, b), c);
+   g_assert_true(mover_move(m, files, &dest, &e));
+   g_assert_no_error(e);
+   g_object_unref(write_file(src_dir, "c.jpg")); /* the name is taken again */
+
+   guint u_undone = 99;
+   guint u_failed = 99;
+   g_assert_false(mover_undo_last(m, &u_undone, &u_failed, &e));
+   g_assert_error(e, G_IO_ERROR, G_IO_ERROR_EXISTS);
+   g_assert_true(g_str_has_prefix(e->message, "c.jpg: ")); /* names it */
+   g_clear_error(&e);
+   g_assert_true(g_file_query_exists(a, NULL));
+   g_assert_true(g_file_query_exists(b, NULL));
+   g_assert_cmpuint(u_undone, ==, 2);
+   g_assert_cmpuint(u_failed, ==, 1);
+   g_assert_true(mover_can_undo(m)); /* c is still in the destination */
+
+   g_assert_true(g_file_delete(c, NULL, NULL)); /* the blocker goes */
+   g_assert_true(mover_undo_last(m, &u_undone, &u_failed, &e));
+   g_assert_no_error(e);
+   g_assert_cmpuint(u_undone, ==, 1);
+   g_assert_cmpuint(u_failed, ==, 0);
+   g_assert_true(g_file_query_exists(c, NULL));
+   g_assert_false(mover_can_undo(m));
+
+   /* Nothing to undo is FALSE without an error, and says so in numbers. */
+   u_undone = 99;
+   g_assert_false(mover_undo_last(m, &u_undone, &u_failed, &e));
+   g_assert_no_error(e);
+   g_assert_cmpuint(u_undone, ==, 0);
+   g_assert_cmpuint(u_failed, ==, 0);
+
+   g_list_free(files);
+   mover_delete(m);
+   g_object_unref(a);
+   g_object_unref(b);
+   g_object_unref(c);
    cleanup_dir(src_dir);
    cleanup_dir(dst_dir);
 }
@@ -279,7 +336,7 @@ test_moved_count_is_per_call(void) {
    g_clear_error(&e);
    g_assert_cmpuint(mover_get_moved_count(m), ==, 0);
    g_assert_true(mover_can_undo(m));
-   g_assert_true(mover_undo_last(m, &e));
+   g_assert_true(mover_undo_last(m, NULL, NULL, &e));
    g_assert_no_error(e);
    g_assert_true(g_file_query_exists(a, NULL));
    g_list_free(files);
@@ -303,6 +360,8 @@ main(int argc, char **argv) {
    g_test_add_func("/mover/collision", test_collision);
    g_test_add_func("/mover/undo_partial_failure_retries",
                    test_undo_partial_failure_retries);
+   g_test_add_func("/mover/undo_skips_a_blocked_file",
+                   test_undo_skips_a_blocked_file);
    g_test_add_func("/mover/rejects_symlink_dest",
                    test_move_rejects_symlink_dest);
    g_test_add_func("/mover/rejects_regular_file_dest",
