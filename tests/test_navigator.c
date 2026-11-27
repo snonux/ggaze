@@ -762,6 +762,56 @@ test_nav_skips_removed(void) {
    cleanup_temp_dir(c_dir);
 }
 
+static void
+count_changed_cb(Navigator *p_nav, guint u_flags, gpointer p_data) {
+   (void)p_nav;
+   (void)u_flags;
+   (*(guint *)p_data)++;
+}
+
+/* 9p4: removing a whole selection is ONE change. A move of N marked files
+ * dimmed them one navigator_mark_removed at a time: N "changed" emissions,
+ * each of which makes the grid walk all of its cells -- N x N work on the
+ * main thread for a selection the size of the folder. Files that are not
+ * listed are ignored (the listing must never gain a removed entry it does
+ * not list). */
+static void
+test_mark_removed_list_is_one_change(void) {
+   char *c_dir = make_temp_dir();
+   write_file(c_dir, "a.jpg", "x", 1);
+   write_file(c_dir, "b.jpg", "x", 1);
+   write_file(c_dir, "c.jpg", "x", 1);
+   GFile *p_a     = file_ref(c_dir, "a.jpg");
+   GFile *p_b     = file_ref(c_dir, "b.jpg");
+   GFile *p_other = file_ref(c_dir, "not-listed.jpg");
+
+   GFile     *p_dirf = g_file_new_for_path(c_dir);
+   Navigator *p_nav  = navigator_new(p_dirf, GGAZE_SORT_NAME, TRUE, TRUE);
+   navigator_toggle_mark(p_nav, p_a);
+   guint u_changes = 0;
+   g_signal_connect(p_nav, "changed", G_CALLBACK(count_changed_cb), &u_changes);
+   GList *p_list = g_list_prepend(NULL, p_other);
+   p_list        = g_list_prepend(p_list, p_b);
+   p_list        = g_list_prepend(p_list, p_a);
+   navigator_mark_removed_list(p_nav, p_list);
+   g_assert_cmpuint(u_changes, ==, 1);
+   g_assert_true(navigator_is_removed(p_nav, p_a));
+   g_assert_true(navigator_is_removed(p_nav, p_b));
+   g_assert_false(navigator_is_removed(p_nav, p_other));
+   g_assert_false(navigator_is_marked(p_nav, p_a)); /* marks go with it */
+   g_assert_cmpuint(navigator_get_remaining(p_nav), ==, 1);
+
+   navigator_mark_removed_list(p_nav, p_list); /* nothing new: no change */
+   g_assert_cmpuint(u_changes, ==, 1);
+   g_list_free(p_list);
+   navigator_delete(p_nav);
+   g_object_unref(p_a);
+   g_object_unref(p_b);
+   g_object_unref(p_other);
+   g_object_unref(p_dirf);
+   cleanup_temp_dir(c_dir);
+}
+
 /* oo4: the navigator knows which RAW it hides behind a JPEG, so that an
  * action on the JPEG can say that its twin stays behind. */
 static void
@@ -1207,6 +1257,8 @@ static void
 add_removed_tests(void) {
    g_test_add_func("/navigator/nav_skips_removed", test_nav_skips_removed);
    g_test_add_func("/navigator/hidden_raw_twin", test_hidden_raw_twin);
+   g_test_add_func("/navigator/mark_removed_list_is_one_change",
+                   test_mark_removed_list_is_one_change);
    g_test_add_func("/navigator/removed_is_never_current_or_marked",
                    test_removed_is_never_current_or_marked);
    g_test_add_func("/navigator/nav_wrap_skips_removed",

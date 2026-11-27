@@ -859,12 +859,6 @@ navigator_get_file(Navigator *p_nav, guint u_index) {
    return ((GFile *)g_ptr_array_index(p_nav->p_files, u_index));
 }
 
-gboolean
-navigator_is_listed(Navigator *p_nav, GFile *p_file) {
-   g_return_val_if_fail(GGAZE_IS_NAVIGATOR(p_nav), FALSE);
-   return (_find_index_by_file(p_nav, p_file) >= 0);
-}
-
 gint
 navigator_get_current_index(Navigator *p_nav) {
    g_return_val_if_fail(GGAZE_IS_NAVIGATOR(p_nav), -1);
@@ -933,13 +927,13 @@ navigator_is_removed(Navigator *p_nav, GFile *p_file) {
    return (g_hash_table_contains(p_nav->p_removed, p_file));
 }
 
-void
-navigator_mark_removed(Navigator *p_nav, GFile *p_file) {
-   g_return_if_fail(GGAZE_IS_NAVIGATOR(p_nav));
-   g_return_if_fail(G_IS_FILE(p_file));
-   /* Decision Q: marks clear on trash/delete. Drop this file's mark (and
-    * the range anchor if it was the anchor) without touching unrelated
-    * marks, so mark-based ops never target paths that no longer exist. */
+/* Put p_file into the removed set and take its mark away (decision Q:
+ * marks clear on trash/delete, the range anchor with them, so mark-based
+ * ops never target paths that no longer exist). Returns the GGAZE_NAV_*
+ * flags of what changed -- 0 when it was removed and unmarked already --
+ * for the caller to emit. */
+static guint
+_mark_removed_quietly(Navigator *p_nav, GFile *p_file) {
    gboolean b_mark_changed = g_hash_table_remove(p_nav->p_marks, p_file);
    if (p_nav->p_last_mark != NULL && g_file_equal(p_nav->p_last_mark, p_file)) {
       g_clear_object(&p_nav->p_last_mark);
@@ -949,13 +943,42 @@ navigator_mark_removed(Navigator *p_nav, GFile *p_file) {
    if (b_removed_added) {
       g_hash_table_add(p_nav->p_removed, g_object_ref(p_file));
    }
+   return ((b_removed_added ? GGAZE_NAV_REMOVED : 0) |
+           (b_mark_changed ? GGAZE_NAV_MARKS : 0));
+}
+
+void
+navigator_mark_removed(Navigator *p_nav, GFile *p_file) {
+   g_return_if_fail(GGAZE_IS_NAVIGATOR(p_nav));
+   g_return_if_fail(G_IS_FILE(p_file));
    /* Emit when the removed set or the marks actually changed, so grid badges
     * and the header never go stale (e.g. re-marking a file already in
     * p_removed, then removing it again). */
-   guint u_flags = (b_removed_added ? GGAZE_NAV_REMOVED : 0) |
-                   (b_mark_changed ? GGAZE_NAV_MARKS : 0);
+   guint u_flags = _mark_removed_quietly(p_nav, p_file);
    if (u_flags != 0) {
       _emit_changed(p_nav, u_flags);
+   }
+}
+
+void
+navigator_mark_removed_list(Navigator *p_nav, GList *p_files) {
+   g_return_if_fail(GGAZE_IS_NAVIGATOR(p_nav));
+   /* The listing as a set, built once: asking "is it listed" per file is
+    * a scan of the listing each time. */
+   GHashTable *p_listed =
+      g_hash_table_new((GHashFunc)g_file_hash, (GEqualFunc)g_file_equal);
+   for (guint u = 0; u < p_nav->p_files->len; u++) {
+      g_hash_table_add(p_listed, g_ptr_array_index(p_nav->p_files, u));
+   }
+   guint u_flags = 0;
+   for (GList *p_it = p_files; p_it != NULL; p_it = p_it->next) {
+      if (g_hash_table_contains(p_listed, p_it->data)) {
+         u_flags |= _mark_removed_quietly(p_nav, G_FILE(p_it->data));
+      }
+   }
+   g_hash_table_unref(p_listed);
+   if (u_flags != 0) {
+      _emit_changed(p_nav, u_flags); /* once, for the whole selection */
    }
 }
 

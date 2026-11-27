@@ -68,10 +68,8 @@ GFile *navigator_get_dir(Navigator *p_nav); /* (transfer none) */
 guint  navigator_get_count(Navigator *p_nav);
 /* navigator_get_file: (transfer none) */
 GFile *navigator_get_file(Navigator *p_nav, guint u_index);
-/* TRUE iff p_file is an entry of the listing, live or removed (NULL: no). */
-gboolean navigator_is_listed(Navigator *p_nav, GFile *p_file);
-gint     navigator_get_current_index(Navigator *p_nav); /* -1 if empty */
-GFile   *navigator_get_current(Navigator *p_nav);       /* (transfer none) */
+gint   navigator_get_current_index(Navigator *p_nav); /* -1 if empty */
+GFile *navigator_get_current(Navigator *p_nav);       /* (transfer none) */
 /* How many listed entries are live (not removed); never more than the count.
  */
 guint    navigator_get_remaining(Navigator *p_nav);
@@ -176,7 +174,11 @@ void navigator_set_debounce_ms(Navigator *p_nav, guint u_ms);
  */
 gboolean navigator_is_removed(Navigator *p_nav, GFile *p_file);
 void     navigator_mark_removed(Navigator *p_nav, GFile *p_file);
-guint    navigator_get_removed_count(Navigator *p_nav);
+/* navigator_mark_removed for every LISTED file of p_files (GFile*,
+ * borrowed), with ONE "changed" emission for the lot; files that are not
+ * listed are ignored. For a whole selection that went away at once. */
+void  navigator_mark_removed_list(Navigator *p_nav, GList *p_files);
+guint navigator_get_removed_count(Navigator *p_nav);
 
 /* Announce (TRUE) that p_file is being removed right now -- handed to a
  * worker that will rename or unlink it -- and take that back (FALSE) once

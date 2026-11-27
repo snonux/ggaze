@@ -605,13 +605,18 @@ fileops_delete_files_async(FileOps *p_fo, GList *p_files) {
  * a file that is not listed into the removed set. */
 static void
 _dim_gone_targets(FileOps *p_fo, GList *p_files) {
+   /* All of them in one go: dimmed one by one, each file was a "changed"
+    * emission that made the grid walk every cell -- N x N for a selection
+    * the size of the folder. (Unlisted targets are the navigator's to
+    * ignore.) */
+   GList *p_gone = NULL;
    for (GList *p_it = p_files; p_it != NULL; p_it = p_it->next) {
-      GFile *p_f = G_FILE(p_it->data);
-      if (navigator_is_listed(p_fo->p_nav, p_f) &&
-          !g_file_query_exists(p_f, NULL)) {
-         navigator_mark_removed(p_fo->p_nav, p_f);
+      if (!g_file_query_exists(G_FILE(p_it->data), NULL)) {
+         p_gone = g_list_prepend(p_gone, p_it->data);
       }
    }
+   navigator_mark_removed_list(p_fo->p_nav, p_gone);
+   g_list_free(p_gone);
 }
 
 /* The file that was current when a move began (p_was, NULL if none of the
