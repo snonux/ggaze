@@ -8,10 +8,15 @@
  * double-click emits "activate". Cursor follows navigator.current.
  *
  * Ahead of the images come the folder cells: ".." when the owner names a
- * parent to go back to, then the navigator's sub-folders. They carry no
- * image -- never navigator.current, never marked -- so the highlight can
- * rest on one while current stays where it was; Enter or a double-click on
- * one emits "open-folder" instead of "activate".
+ * parent to go back to, then the navigator's sub-folders. A sub-folder
+ * shows a preview of an image inside it (one in the folder itself, or else
+ * the first a depth-first walk of its sub-folders finds) once that
+ * thumbnail is ready, and the folder icon until then; ".." stays an up
+ * icon. A folder is never navigator.current and never marked, so the
+ * highlight can rest on one while current stays where it was. Enter or a
+ * double-click on one emits "open-folder" instead of "activate". The
+ * preview paints on its own: it does not hold up the image cells, which
+ * still fill strictly from the top.
  *
  * Copyright (c) 2026 ggaze contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -20,6 +25,8 @@
 #include "gridview.h"
 
 #include <glib.h>
+
+#include "folderpreview.h"
 
 /* Per-cell data, attached to the GtkPicture via qdata. */
 typedef struct {
@@ -32,7 +39,9 @@ typedef struct {
                          * one has its first thumbnail (owned, or NULL) */
 } CellData;
 
-static const char *CELL_DATA_KEY = "ggaze-cell-data";
+static const char *CELL_DATA_KEY    = "ggaze-cell-data";
+static const char *FOLDER_PIC_KEY   = "ggaze-folder-pic";
+static const char *FOLDER_THUMB_KEY = "ggaze-folder-thumb";
 
 /* Upper bound on the cells of one row (GtkFlowBox wants one): more than
  * fit a very wide monitor at the smallest thumbnail size (64 px). */
@@ -115,13 +124,60 @@ _selected_cell(GgazeGrid *p_grid) {
    return (p_child);
 }
 
-/* Highlight p_child and, only while the grid is on screen (see
- * _select_current), move keyboard focus onto it. */
+/* TRUE when p_widget or a descendant holds the keyboard. */
+static gboolean
+_focus_inside(GtkWidget *p_widget) {
+   GtkRoot *p_root = gtk_widget_get_root(p_widget);
+   if (p_root == NULL) {
+      return (FALSE);
+   }
+   GtkWidget *p_focus = gtk_root_get_focus(p_root);
+   if (p_focus == NULL) {
+      return (FALSE);
+   }
+   return (p_focus == p_widget || gtk_widget_is_ancestor(p_focus, p_widget));
+}
+
+/* The grid may move the keyboard onto a cell when it is on screen and
+ * either already has it, or nothing does (the cell that had it is about
+ * to go). Grabbing on every refresh of a mapped grid pulled focus out of
+ * the name-filter prompt, and focusing a cell the refresh had just
+ * removed crashed in GTK's focus-change walk. */
+static gboolean
+_may_focus_cell(GgazeGrid *p_grid) {
+   if (!gtk_widget_get_mapped(GTK_WIDGET(p_grid))) {
+      return (FALSE);
+   }
+   GtkRoot *p_root = gtk_widget_get_root(GTK_WIDGET(p_grid));
+   if (p_root == NULL) {
+      return (FALSE);
+   }
+   if (gtk_root_get_focus(p_root) == NULL) {
+      return (TRUE);
+   }
+   return (_focus_inside(GTK_WIDGET(p_grid)));
+}
+
+/* Drop keyboard focus before p_widget is destroyed, while it is still a
+ * widget GTK can walk. */
+static void
+_release_focus(GtkWidget *p_widget) {
+   if (!_focus_inside(p_widget)) {
+      return;
+   }
+   GtkRoot *p_root = gtk_widget_get_root(p_widget);
+   if (p_root != NULL) {
+      gtk_root_set_focus(p_root, NULL);
+   }
+}
+
+/* Highlight p_child and, when the grid may take the keyboard (see
+ * _may_focus_cell), move focus onto it. */
 static void
 _select_cell(GgazeGrid *p_grid, GtkWidget *p_child) {
    gtk_flow_box_select_child(GTK_FLOW_BOX(p_grid->p_flow),
                              GTK_FLOW_BOX_CHILD(p_child));
-   if (gtk_widget_get_mapped(GTK_WIDGET(p_grid))) {
+   if (_may_focus_cell(p_grid)) {
       gtk_widget_grab_focus(p_child);
    }
 }
@@ -187,9 +243,16 @@ _box_slot(GtkWidget *p_box) {
 }
 
 /* The picture of an image cell's box (the slot's first overlay child), or
- * NULL for a folder cell's. */
+ * NULL for a folder cell. A folder's slot is an overlay too, but its
+ * preview is filled by the folder-preview path and must not join the
+ * front-to-back paint: a slow directory walk would hold every image
+ * thumbnail below that cell. */
 static GtkWidget *
 _box_picture(GtkWidget *p_box) {
+   GtkWidget *p_parent = gtk_widget_get_parent(p_box);
+   if (p_parent != NULL && _cell_folder(p_parent) != NULL) {
+      return (NULL);
+   }
    GtkWidget *p_slot = _box_slot(p_box);
    return (GTK_IS_OVERLAY(p_slot) ? gtk_widget_get_first_child(p_slot) : NULL);
 }
@@ -281,6 +344,7 @@ _grid_select(GgazeGrid *p_grid, GFile *p_file) {
 /* --- thumbnail request --------------------------------------------------- */
 
 static void _request_thumbnail(GtkWidget *p_pic);
+static void _request_folder_preview(GgazeGrid *p_grid, GtkWidget *p_child);
 
 /* The cell's picture, or NULL (a folder cell has none). */
 static GtkWidget *
@@ -440,6 +504,7 @@ _request_visible_idle_cb(gpointer p_data) {
       if (p_pic != NULL && _picture_is_visible(p_grid, p_pic)) {
          _request_thumbnail(p_pic);
       }
+      _request_folder_preview(p_grid, p_child);
       p_child = gtk_widget_get_next_sibling(p_child);
    }
    return (G_SOURCE_REMOVE);
@@ -526,30 +591,343 @@ _make_cell(GgazeGrid *p_grid, GFile *p_file) {
    return (p_child);
 }
 
-/* A folder cell: the same box as an image cell, with a folder icon where
- * the thumbnail goes, so both kinds line up in the flow. The ".." cell is
- * the one for p_grid->p_parent. */
-static GtkWidget *
-_make_folder_cell(GgazeGrid *p_grid, GFile *p_folder) {
-   GtkWidget *p_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
-   gtk_widget_set_size_request(p_box, p_grid->i_size + 4, p_grid->i_size + 18);
-   gtk_widget_add_css_class(p_box, "ggaze-cell");
-   gboolean b_up =
-      (p_grid->p_parent != NULL && g_file_equal(p_folder, p_grid->p_parent));
-   GtkWidget *p_icon =
-      gtk_image_new_from_icon_name(b_up ? "go-up-symbolic" : "folder-symbolic");
-   gtk_image_set_pixel_size(GTK_IMAGE(p_icon), p_grid->i_size / 2);
-   gtk_widget_set_size_request(p_icon, p_grid->i_size, p_grid->i_size);
-   gtk_box_append(GTK_BOX(p_box), p_icon);
-   char *c_name = b_up ? g_strdup("..") : g_file_get_basename(p_folder);
-   gtk_box_append(GTK_BOX(p_box), _make_caption(c_name));
-   g_free(c_name);
+/* --- folder preview ------------------------------------------------------
+ *
+ * A sub-folder cell keeps the folder icon until a worker has found an
+ * image (folderpreview_find) and the thumbnail pool has decoded it. ".."
+ * is not previewed: it is the way up, and an arrow says that better than
+ * a picture of the parent. The preview's picture is not an image cell's
+ * picture (_box_picture), so it never blocks the grid filling from the top.
+ */
 
+typedef struct {
+   GFile *p_image; /* owned; the file to thumbnail, once the search
+                    * has found one */
+   gboolean b_searching;
+   gboolean b_searched; /* finished, whether or not it found one */
+   gboolean b_thumb_inflight;
+   gboolean b_done;  /* asked for a thumbnail at the current size */
+   gboolean b_again; /* the size changed while that request ran */
+} FolderThumb;
+
+typedef struct {
+   GgazeSort e_sort;
+   gboolean  b_hide_raw;
+} FolderFind;
+
+static void
+_folder_thumb_free(gpointer p_void) {
+   FolderThumb *p_f = (FolderThumb *)p_void;
+   g_clear_object(&p_f->p_image);
+   g_free(p_f);
+}
+
+static FolderThumb *
+_folder_thumb(GtkWidget *p_pic) {
+   return ((FolderThumb *)g_object_get_data(G_OBJECT(p_pic), FOLDER_THUMB_KEY));
+}
+
+static GtkWidget *
+_folder_pic(GtkWidget *p_child) {
+   return ((GtkWidget *)g_object_get_data(G_OBJECT(p_child), FOLDER_PIC_KEY));
+}
+
+static GtkWidget *
+_overlay_by_class(GtkWidget *p_pic, const char *c_class) {
+   GtkWidget *p_slot = gtk_widget_get_parent(p_pic);
+   if (p_slot == NULL) {
+      return (NULL);
+   }
+   GtkWidget *p_child = gtk_widget_get_first_child(p_slot);
+   while (p_child != NULL) {
+      if (gtk_widget_has_css_class(p_child, c_class)) {
+         return (p_child);
+      }
+      p_child = gtk_widget_get_next_sibling(p_child);
+   }
+   return (NULL);
+}
+
+/* The icon goes once a preview covers the slot; the badge stays so the
+ * cell still reads as a folder next to the image cells. */
+static void
+_show_folder_preview(GtkWidget *p_pic, GdkTexture *p_tex) {
+   gtk_picture_set_paintable(GTK_PICTURE(p_pic), (GdkPaintable *)p_tex);
+   GtkWidget *p_icon = _overlay_by_class(p_pic, "ggaze-folder-icon");
+   if (p_icon != NULL) {
+      gtk_widget_set_visible(p_icon, FALSE);
+   }
+   GtkWidget *p_badge = _overlay_by_class(p_pic, "ggaze-folder-badge");
+   if (p_badge != NULL) {
+      gtk_widget_set_visible(p_badge, TRUE);
+   }
+}
+
+static void _request_folder_thumb(GgazeGrid *p_grid, GtkWidget *p_pic,
+                                  FolderThumb *p_f);
+
+/* TRUE when the picture is no longer in a live grid, or the request was
+ * cancelled. *pp_grid is the grid when one is still there. */
+static gboolean
+_folder_dropped(GtkWidget *p_pic, GCancellable *p_cancel, GgazeGrid **pp_grid) {
+   *pp_grid = (GgazeGrid *)gtk_widget_get_ancestor(p_pic, GGAZE_TYPE_GRID);
+   if (*pp_grid == NULL || (*pp_grid)->p_thumb == NULL) {
+      return (TRUE);
+   }
+   return (p_cancel != NULL && g_cancellable_is_cancelled(p_cancel));
+}
+
+static void
+_folder_thumb_cb(GObject *p_src, GAsyncResult *p_res, gpointer p_data) {
+   (void)p_src;
+   GtkWidget    *p_pic    = (GtkWidget *)p_data;
+   FolderThumb  *p_f      = _folder_thumb(p_pic);
+   GCancellable *p_cancel = g_task_get_cancellable(G_TASK(p_res));
+   GgazeGrid    *p_grid   = NULL;
+   gboolean      b_drop   = _folder_dropped(p_pic, p_cancel, &p_grid);
+   GError       *p_err    = NULL;
+   GdkTexture   *p_tex    = thumbnail_get_finish(p_res, &p_err);
+   g_clear_error(&p_err);
+   if (p_f != NULL) {
+      p_f->b_thumb_inflight = FALSE;
+   }
+   if (b_drop || p_f == NULL) {
+      g_clear_object(&p_tex);
+      g_object_unref(p_pic);
+      return;
+   }
+   /* A failed decode keeps the folder icon. A resize asks again. */
+   if (p_tex != NULL) {
+      _show_folder_preview(p_pic, p_tex);
+   }
+   p_f->b_done = TRUE;
+   g_clear_object(&p_tex);
+   if (p_f->b_again) {
+      p_f->b_again = FALSE;
+      p_f->b_done  = FALSE;
+      _request_folder_thumb(p_grid, p_pic, p_f);
+   }
+   g_object_unref(p_pic);
+}
+
+static void
+_request_folder_thumb(GgazeGrid *p_grid, GtkWidget *p_pic, FolderThumb *p_f) {
+   if (p_f->p_image == NULL || p_f->b_done || p_f->b_thumb_inflight) {
+      return;
+   }
+   if (p_grid->p_thumb == NULL || p_grid->p_cancel == NULL) {
+      return;
+   }
+   p_f->b_thumb_inflight = TRUE;
+   thumbnail_get_async(p_grid->p_thumb, p_f->p_image, p_grid->i_size,
+                       p_grid->p_cancel, _folder_thumb_cb, g_object_ref(p_pic));
+}
+
+static void
+_folder_find_thread(GTask *p_task, gpointer p_src, gpointer p_data,
+                    GCancellable *p_cancel) {
+   FolderFind *p_find = (FolderFind *)p_data;
+
+   /* Kept out of the declaration above: clang-format 18 and 22 wrap a
+    * multi-line initializer inside an alignment run differently. */
+   GFile *p_image = folderpreview_find(G_FILE(p_src), p_find->e_sort,
+                                       p_find->b_hide_raw, p_cancel);
+   g_task_return_pointer(p_task, p_image, (GDestroyNotify)g_object_unref);
+}
+
+static void
+_folder_found_cb(GObject *p_src, GAsyncResult *p_res, gpointer p_data) {
+   (void)p_src;
+   GtkWidget    *p_pic    = (GtkWidget *)p_data;
+   FolderThumb  *p_f      = _folder_thumb(p_pic);
+   GCancellable *p_cancel = g_task_get_cancellable(G_TASK(p_res));
+   GgazeGrid    *p_grid   = NULL;
+   gboolean      b_drop   = _folder_dropped(p_pic, p_cancel, &p_grid);
+   GError       *p_err    = NULL;
+   GFile        *p_image  = g_task_propagate_pointer(G_TASK(p_res), &p_err);
+   g_clear_error(&p_err);
+   if (p_f != NULL) {
+      p_f->b_searching = FALSE;
+      /* A cancelled search may be asked again; a finished one may not. */
+      p_f->b_searched = !b_drop;
+   }
+   if (b_drop || p_f == NULL || p_image == NULL) {
+      g_clear_object(&p_image);
+      g_object_unref(p_pic);
+      return;
+   }
+   p_f->p_image = p_image;
+   _request_folder_thumb(p_grid, p_pic, p_f);
+   g_object_unref(p_pic);
+}
+
+static void
+_start_folder_search(GgazeGrid *p_grid, GtkWidget *p_pic, FolderThumb *p_f,
+                     GFile *p_folder) {
+   if (p_grid->p_nav == NULL || p_grid->p_cancel == NULL) {
+      return;
+   }
+   FolderFind *p_find = g_new(FolderFind, 1);
+   p_find->e_sort     = navigator_get_sort(p_grid->p_nav);
+   p_find->b_hide_raw = navigator_get_hide_raw(p_grid->p_nav);
+   p_f->b_searching   = TRUE;
+
+   GTask *p_task = g_task_new(p_folder, p_grid->p_cancel, _folder_found_cb,
+                              g_object_ref(p_pic));
+   g_task_set_task_data(p_task, p_find, g_free);
+   g_task_run_in_thread(p_task, _folder_find_thread);
+   g_object_unref(p_task);
+}
+
+static void
+_request_folder_preview(GgazeGrid *p_grid, GtkWidget *p_child) {
+   GtkWidget *p_pic = _folder_pic(p_child);
+   if (p_pic == NULL || p_grid->p_thumb == NULL) {
+      return;
+   }
+   GtkWidget *p_slot = gtk_widget_get_parent(p_pic);
+   if (p_slot == NULL || !_picture_is_visible(p_grid, p_slot)) {
+      return;
+   }
+   FolderThumb *p_f = _folder_thumb(p_pic);
+   if (p_f == NULL || p_f->b_searching) {
+      return;
+   }
+   if (p_f->p_image != NULL) {
+      _request_folder_thumb(p_grid, p_pic, p_f);
+      return;
+   }
+   if (p_f->b_searched) {
+      return;
+   }
+   GFile *p_folder = _cell_folder(p_child);
+   if (p_folder != NULL) {
+      _start_folder_search(p_grid, p_pic, p_f, p_folder);
+   }
+}
+
+/* The large folder icon, resized with the cell, and a fresh thumbnail
+ * request when the cell's size moved to another bucket. */
+static void
+_resize_folder_slot(GgazeGrid *p_grid, GtkWidget *p_child) {
+   GtkWidget *p_pic = _folder_pic(p_child);
+   if (p_pic == NULL) {
+      return;
+   }
+   GtkWidget *p_icon = _overlay_by_class(p_pic, "ggaze-folder-icon");
+   if (GTK_IS_IMAGE(p_icon)) {
+      gtk_image_set_pixel_size(GTK_IMAGE(p_icon), p_grid->i_size / 2);
+   }
+   FolderThumb *p_f = _folder_thumb(p_pic);
+   if (p_f == NULL) {
+      return;
+   }
+   p_f->b_done = FALSE;
+   if (p_f->b_thumb_inflight) {
+      p_f->b_again = TRUE;
+   }
+}
+
+static GtkWidget *
+_flow_child(GtkWidget *p_box, GFile *p_folder) {
    GtkWidget *p_child = gtk_flow_box_child_new();
    gtk_flow_box_child_set_child(GTK_FLOW_BOX_CHILD(p_child), p_box);
    g_object_set_data_full(G_OBJECT(p_child), "folder", g_object_ref(p_folder),
                           (GDestroyNotify)g_object_unref);
    return (p_child);
+}
+
+/* ".." : an up icon, no preview. */
+static GtkWidget *
+_make_up_cell(GgazeGrid *p_grid, GFile *p_folder) {
+   GtkWidget *p_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+   gtk_widget_set_size_request(p_box, p_grid->i_size + 4, p_grid->i_size + 18);
+   gtk_widget_add_css_class(p_box, "ggaze-cell");
+   GtkWidget *p_icon = gtk_image_new_from_icon_name("go-up-symbolic");
+   gtk_image_set_pixel_size(GTK_IMAGE(p_icon), p_grid->i_size / 2);
+   gtk_widget_set_size_request(p_icon, p_grid->i_size, p_grid->i_size);
+   gtk_box_append(GTK_BOX(p_box), p_icon);
+   gtk_box_append(GTK_BOX(p_box), _make_caption(".."));
+   return (_flow_child(p_box, p_folder));
+}
+
+static GtkWidget *
+_named_icon(const char *c_icon, int i_px, const char *c_class) {
+   GtkWidget *p_img = gtk_image_new_from_icon_name(c_icon);
+   gtk_image_set_pixel_size(GTK_IMAGE(p_img), i_px);
+   gtk_widget_add_css_class(p_img, c_class);
+   return (p_img);
+}
+
+static GtkWidget *
+_slot_picture(GtkWidget *p_slot) {
+   GtkWidget *p_child = gtk_widget_get_first_child(p_slot);
+   while (p_child != NULL) {
+      if (GTK_IS_PICTURE(p_child)) {
+         return (p_child);
+      }
+      p_child = gtk_widget_get_next_sibling(p_child);
+   }
+   return (NULL);
+}
+
+/* Sub-folder slot: folder icon, then the preview picture over it, then a
+ * small badge drawn last so it sits on top of the picture. */
+static GtkWidget *
+_make_preview_slot(GgazeGrid *p_grid) {
+   GtkWidget *p_slot = gtk_overlay_new();
+   gtk_widget_set_size_request(p_slot, p_grid->i_size, p_grid->i_size);
+   GtkWidget *p_icon =
+      _named_icon("folder-symbolic", p_grid->i_size / 2, "ggaze-folder-icon");
+   gtk_widget_set_halign(p_icon, GTK_ALIGN_CENTER);
+   gtk_widget_set_valign(p_icon, GTK_ALIGN_CENTER);
+   gtk_overlay_add_overlay(GTK_OVERLAY(p_slot), p_icon);
+
+   GtkWidget *p_pic = gtk_picture_new();
+   gtk_picture_set_content_fit(GTK_PICTURE(p_pic), GTK_CONTENT_FIT_CONTAIN);
+   gtk_widget_set_halign(p_pic, GTK_ALIGN_FILL);
+   gtk_widget_set_valign(p_pic, GTK_ALIGN_FILL);
+   gtk_overlay_add_overlay(GTK_OVERLAY(p_slot), p_pic);
+   g_signal_connect(p_pic, "map", G_CALLBACK(_on_pic_map), NULL);
+   g_object_set_data_full(G_OBJECT(p_pic), FOLDER_THUMB_KEY,
+                          g_new0(FolderThumb, 1), _folder_thumb_free);
+
+   GtkWidget *p_badge =
+      _named_icon("folder-symbolic", 16, "ggaze-folder-badge");
+   gtk_widget_set_halign(p_badge, GTK_ALIGN_END);
+   gtk_widget_set_valign(p_badge, GTK_ALIGN_END);
+   gtk_widget_set_margin_end(p_badge, 4);
+   gtk_widget_set_margin_bottom(p_badge, 4);
+   gtk_widget_set_visible(p_badge, FALSE);
+   gtk_overlay_add_overlay(GTK_OVERLAY(p_slot), p_badge);
+   return (p_slot);
+}
+
+static GtkWidget *
+_make_preview_cell(GgazeGrid *p_grid, GFile *p_folder) {
+   GtkWidget *p_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+   gtk_widget_set_size_request(p_box, p_grid->i_size + 4, p_grid->i_size + 18);
+   gtk_widget_add_css_class(p_box, "ggaze-cell");
+   GtkWidget *p_slot = _make_preview_slot(p_grid);
+   gtk_box_append(GTK_BOX(p_box), p_slot);
+   char *c_name = g_file_get_basename(p_folder);
+   gtk_box_append(GTK_BOX(p_box), _make_caption(c_name));
+   g_free(c_name);
+   GtkWidget *p_child = _flow_child(p_box, p_folder);
+   g_object_set_data(G_OBJECT(p_child), FOLDER_PIC_KEY, _slot_picture(p_slot));
+   return (p_child);
+}
+
+/* A folder cell: the same box as an image cell, so both kinds line up.
+ * The ".." cell is the one for p_grid->p_parent. */
+static GtkWidget *
+_make_folder_cell(GgazeGrid *p_grid, GFile *p_folder) {
+   gboolean b_up =
+      (p_grid->p_parent != NULL && g_file_equal(p_folder, p_grid->p_parent));
+   if (b_up) {
+      return (_make_up_cell(p_grid, p_folder));
+   }
+   return (_make_preview_cell(p_grid, p_folder));
 }
 
 /* Tell the owner to open p_folder. It may replace this grid in response, so
@@ -643,12 +1021,14 @@ _on_flow_middle_pressed(GtkGesture *p_g, gint i_n_press, gdouble d_x,
 
 /* --- refresh ------------------------------------------------------------- */
 
-/* Highlight the current file's cell and, ONLY while the grid is on screen,
- * move keyboard focus onto it. Grabbing focus into an unmapped cell (the
- * grid refreshes behind the large view whenever the folder listing changes
- * -- a `d` creates .Trash, a script writes a file) parked the toplevel's
- * focus on a widget that can never receive a key, and every key after that
- * was dropped. _on_map re-grabs once the grid is shown again. */
+/* Highlight the current file's cell and, when the grid may take the
+ * keyboard, move focus onto it. An unmapped grid (it refreshes behind the
+ * large view whenever the listing changes -- a `d` creates .Trash, a
+ * script writes a file) must not be given the focus: that parked the
+ * toplevel on a widget that can never receive a key, and every key after
+ * that was dropped. _on_map re-grabs once the grid is shown again. A
+ * mapped grid that does not have the keyboard (the name-filter prompt
+ * does) keeps it there. */
 static void
 _select_current(GgazeGrid *p_grid) {
    GtkWidget *p_child =
@@ -1018,6 +1398,7 @@ _sort_out_cell_step(GgazeGrid *p_grid, GtkWidget *p_child, gpointer p_data) {
    if (p_f != NULL && g_hash_table_contains(p_rc->p_wanted, p_f)) {
       g_hash_table_insert(p_rc->p_cells, p_f, p_child);
    } else {
+      _release_focus(p_child); /* before the cell is destroyed */
       gtk_flow_box_remove(GTK_FLOW_BOX(p_grid->p_flow), p_child);
    }
 }
@@ -1328,9 +1709,10 @@ _resize_cell_step(GgazeGrid *p_grid, GtkWidget *p_child, gpointer p_data) {
       return;
    }
    GtkWidget *p_slot = _box_slot(p_box);
-   if (GTK_IS_IMAGE(p_slot)) { /* a folder cell's icon */
+   if (GTK_IS_IMAGE(p_slot)) { /* the ".." cell's icon */
       gtk_image_set_pixel_size(GTK_IMAGE(p_slot), p_grid->i_size / 2);
    }
+   _resize_folder_slot(p_grid, p_child);
    gtk_widget_set_size_request(p_slot, p_grid->i_size, p_grid->i_size);
    GtkWidget *p_pic = _box_picture(p_box);
    CellData  *p_d   = (p_pic != NULL) ? _cell_data(p_pic) : NULL;

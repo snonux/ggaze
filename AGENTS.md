@@ -203,8 +203,8 @@ edit entries out there.
   `GCancellable` and drops its result. The viewer only ever shows a texture
   whose path == `navigator.current` (**last-write-wins**).
 - Bounded `GdkTexture` LRU (cap 4) to bound memory.
-- Plain-C modules (`navigator`, `loader`, `detect`, `animation`,
-  `thumbnail`, `trash`, `fileops`, `mover`, `opener`, `runner`,
+- Plain-C modules (`navigator`, `folderpreview`, `loader`, `detect`,
+  `animation`, `thumbnail`, `trash`, `fileops`, `mover`, `opener`, `runner`,
   `enhancer`, `info`,
   `histogram`, `texturecache`, `clipboard`, `viewload`, `pathutil`,
   `settings-pair`, `undo`, `croprect`, `transform`, `gesture-math`, `icc`,
@@ -250,6 +250,7 @@ src/save-gate.{c,h}   Save/Discard/Cancel prompt gate (async Save)
 src/delete-confirm.{c,h} permanent-delete confirm: several marked images, or one that is not the image on screen
 src/dialog-util.{c,h} alert-dialog toplevel lookup shared by the dialog modules
 src/navigator.{c,h}   dir listing, sort/filter, marks, GFileMonitor; "changed" carries GgazeNavChange flags
+src/folderpreview.{c,h} which image a folder cell previews: the first in the folder, else a depth-first walk of its sub-folders (plain C)
 src/trash.{c,h}       .Trash bin + permanent delete + restore + empty
 src/fileops.{c,h}     trash / delete / move / undo POLICY over navigator + trash + mover + undo: targets, background worker (key-press order), placeholders, cursor after a removal, the status wording (plain C)
 src/mover.{c,h}       configurable move destinations (undoable)

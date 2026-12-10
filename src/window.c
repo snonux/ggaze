@@ -98,26 +98,36 @@ struct _GgazeWindow {
                             * builds, _init_busy_indicator; NULL without):
                             * a preview render taking a while (8l2) */
    InfoOverlay *p_info;    /* info card + status line over the stack */
-   guint        u_slideshow; /* slideshow timeout id (0=off) */
-   GtkWidget   *p_loading;   /* the "Loading…" pill over the view */
-   guint        u_loading;   /* its show-after-a-moment timeout id (0=none) */
-   gint64       i_esc_at;    /* monotonic us of the last grid Esc (two-step
-                              * quit), 0 = none */
-   GtkWidget *p_status_page; /* AdwStatusPage: the "empty" stack child */
-   GFile     *p_browse_root; /* the folder the last open from outside (CLI,
-                              * `o`/`O`, a drop) landed in (owned, NULL
-                              * before any): the grid's ".." leads back up
-                              * to it from its sub-folders, never above */
-   GtkWidget *p_menu_btn;    /* header-bar main menu (F10) */
-   gboolean   b_disposed;    /* set in dispose; async callbacks check it */
-   guint      u_empty_trash_asking; /* Empty Trash questions on screen
-                                     * (normally 0 or 1) */
-   gboolean b_soft_noted;           /* the viewer shows a scaled-down preview
-                                     * magnified and the status line has said so
-                                     * (_on_viewer_zoom_changed): said once per
-                                     * crossing into magnification, not per step */
-   guint u_load_count;              /* _load_current runs with a navigator so
-                                     * far (a test seam: an open is one load) */
+   guint        u_slideshow;  /* slideshow timeout id (0=off) */
+   GtkWidget   *p_loading;    /* the "Loading…" pill over the view */
+   guint        u_loading;    /* its show-after-a-moment timeout id (0=none) */
+   gint64       i_esc_at;     /* monotonic us of the last grid Esc (two-step
+                               * quit), 0 = none */
+   GtkWidget *p_status_page;  /* AdwStatusPage: the "empty" stack child */
+   GFile     *p_browse_root;  /* the folder the last open from outside (CLI,
+                               * `o`/`O`, a drop) landed in (owned, NULL
+                               * before any): the grid's ".." leads back up
+                               * to it from its sub-folders, never above */
+   GtkWidget *p_menu_btn;     /* header-bar main menu (F10) */
+   GtkWidget *p_header;       /* the header bar; its title widget is the
+                               * name-filter entry while that prompt is open */
+   GtkWidget *p_filter_entry; /* GtkSearchEntry (owned ref); `/` focuses it */
+   GtkEventController *p_shortcuts; /* the global key table's controller,
+                                     * borrowed from the window, owned while
+                                     * b_keys_paused (taken off the window
+                                     * so typing in the filter is text) */
+   gboolean b_keys_paused;          /* p_shortcuts is not on the window */
+   gboolean b_filter_setting;     /* the entry's text is being set from here */
+   gboolean b_filter_closing;     /* _filter_close is on the stack */
+   gboolean b_disposed;           /* set in dispose; async callbacks check it */
+   guint    u_empty_trash_asking; /* Empty Trash questions on screen
+                                   * (normally 0 or 1) */
+   gboolean b_soft_noted;         /* the viewer shows a scaled-down preview
+                                   * magnified and the status line has said so
+                                   * (_on_viewer_zoom_changed): said once per
+                                   * crossing into magnification, not per step */
+   guint u_load_count;            /* _load_current runs with a navigator so
+                                   * far (a test seam: an open is one load) */
    DeleteConfirm *p_delete_confirm; /* bulk-delete confirm flow
                                      * (captured targets + outstanding
                                      * dialog + folder-identity re-check). */
@@ -236,6 +246,9 @@ static gboolean _space_released_cb(GtkEventControllerKey *p_c, guint u_keyval,
 static void     _init_enhance_state(GgazeWindow *p_win);
 static void     _init_tool_state(GgazeWindow *p_win);
 #endif
+static gboolean _filter_entry_focused(GgazeWindow *p_win);
+static void     _filter_drop(GgazeWindow *p_win);
+static gboolean _filter_clear_applied(GgazeWindow *p_win);
 
 /* Navigation continuations handed to save_gate_maybe_save_then and run once
  * the (GEGL) save/discard dialog resolves. They are trivial wrappers over the
@@ -591,6 +604,10 @@ _describe_empty_folder(GgazeWindow *p_win) {
    if (!navigator_is_readable(p_win->p_nav)) {
       c_title = g_strdup_printf("Cannot read %s", c_folder);
       c_desc  = _unreadable_description(p_win);
+   } else if (navigator_get_name_filter(p_win->p_nav) != NULL &&
+              navigator_get_count(p_win->p_nav) == 0) {
+      c_title = g_strdup_printf("Nothing matches in %s", c_folder);
+      c_desc  = g_strdup("Press Esc to clear the filter, or / to edit it");
    } else if (navigator_get_count(p_win->p_nav) > 0) {
       /* Trashed, deleted or moved. The page used to say "All N images
        * trashed -- Press u to restore the last one" in each case, and
@@ -660,7 +677,12 @@ _has_image_to_show(GgazeWindow *p_win) {
    if (p_win->p_nav != NULL && navigator_get_remaining(p_win->p_nav) > 0) {
       return (TRUE);
    }
-   _show_status(p_win, "No image to show");
+   if (p_win->p_nav != NULL &&
+       navigator_get_name_filter(p_win->p_nav) != NULL) {
+      _show_status(p_win, "Nothing matches the filter");
+   } else {
+      _show_status(p_win, "No image to show");
+   }
    return (FALSE);
 }
 
@@ -1717,6 +1739,12 @@ _action_back(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    if (_back_view_step(p_win)) {
       return;
    }
+   /* A name filter still on, its prompt already closed: clear it before
+    * marks and quit. (While the prompt is open, Esc is the entry's own
+    * stop-search and never reaches this action.) */
+   if (_filter_clear_applied(p_win)) {
+      return;
+   }
    if (p_win->p_nav != NULL && navigator_get_mark_count(p_win->p_nav) > 0) {
       /* Not silently: a whole selection is gone with one key. Backspace is
        * the way back that keeps it, so say that too. */
@@ -2281,7 +2309,10 @@ _space_pressed_cb(GtkEventControllerKey *p_c, guint u_keyval, guint u_kc,
    (void)p_c;
    (void)u_kc;
    (void)e_state;
-   if (u_keyval == GDK_KEY_space) {
+   /* A space typed into the name filter is part of the query, not
+    * "hold to compare". */
+   if (u_keyval == GDK_KEY_space &&
+       !_filter_entry_focused(GGAZE_WINDOW(p_data))) {
       ggaze_window_set_hold_original(GGAZE_WINDOW(p_data), TRUE);
    }
    return (GDK_EVENT_PROPAGATE);
@@ -2293,7 +2324,8 @@ _space_released_cb(GtkEventControllerKey *p_c, guint u_keyval, guint u_kc,
    (void)p_c;
    (void)u_kc;
    (void)e_state;
-   if (u_keyval == GDK_KEY_space) {
+   if (u_keyval == GDK_KEY_space &&
+       !_filter_entry_focused(GGAZE_WINDOW(p_data))) {
       ggaze_window_set_hold_original(GGAZE_WINDOW(p_data), FALSE);
    }
    return (GDK_EVENT_PROPAGATE);
@@ -3196,6 +3228,252 @@ _action_move(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    popup_list_popup(p_win->p_move_pop);
 }
 
+/* --- name filter (`/`) --------------------------------------------------- */
+
+/* TRUE while the keyboard focus is in the filter prompt. The entry's
+ * text child is what actually holds it. */
+static gboolean
+_filter_entry_focused(GgazeWindow *p_win) {
+   if (p_win->p_filter_entry == NULL) {
+      return (FALSE);
+   }
+   GtkWidget *p_focus = gtk_root_get_focus(GTK_ROOT(p_win));
+   if (p_focus == NULL) {
+      return (FALSE);
+   }
+   return (p_focus == p_win->p_filter_entry ||
+           gtk_widget_is_ancestor(p_focus, p_win->p_filter_entry));
+}
+
+/* The action a shortcut runs, when it is a named one. */
+static const char *
+_shortcut_action_name(GtkShortcut *p_shortcut) {
+   GtkShortcutAction *p_action = gtk_shortcut_get_action(p_shortcut);
+   if (p_action == NULL ||
+       !G_TYPE_CHECK_INSTANCE_TYPE(p_action, GTK_TYPE_NAMED_ACTION)) {
+      return (NULL);
+   }
+   return (gtk_named_action_get_action_name(GTK_NAMED_ACTION(p_action)));
+}
+
+/* Ours, not the shortcut controller a GtkWindow adds for its own keys
+ * (mnemonics). Identified by a binding only the table installs. */
+static gboolean
+_is_ggaze_shortcuts(GtkEventController *p_ctrl) {
+   if (!GTK_IS_SHORTCUT_CONTROLLER(p_ctrl)) {
+      return (FALSE);
+   }
+   GListModel *p_model = G_LIST_MODEL(p_ctrl);
+   guint       u_n     = g_list_model_get_n_items(p_model);
+   for (guint u_i = 0; u_i < u_n; u_i++) {
+      GtkShortcut *p_s = g_list_model_get_item(p_model, u_i);
+      if (g_strcmp0(_shortcut_action_name(p_s), "win.toggle-view") == 0) {
+         g_object_unref(p_s);
+         return (TRUE);
+      }
+      g_object_unref(p_s);
+   }
+   return (FALSE);
+}
+
+/* The shortcut controller, borrowed: it stays valid while the window
+ * holds it. The extra ref from get_item is dropped. */
+static GtkEventController *
+_borrow_shortcut_controller(GtkWidget *p_widget) {
+   GListModel         *p_model = gtk_widget_observe_controllers(p_widget);
+   GtkEventController *p_found = NULL;
+   guint               u_n     = g_list_model_get_n_items(p_model);
+   for (guint u_i = 0; u_i < u_n && p_found == NULL; u_i++) {
+      gpointer p_item = g_list_model_get_item(p_model, u_i);
+      if (_is_ggaze_shortcuts(GTK_EVENT_CONTROLLER(p_item))) {
+         p_found = GTK_EVENT_CONTROLLER(p_item);
+      }
+      g_object_unref(p_item);
+   }
+   g_object_unref(p_model);
+   return (p_found);
+}
+
+/* Take the global shortcuts off the window while the prompt has the
+ * keyboard, and put them back when it does not. GLOBAL scope runs for
+ * every key of this window; a letter would be `l` (next) instead of text.
+ *
+ * remove drops the window's ref (and says the controller should not be
+ * used again; re-adding is what set_widget is written to allow, and it
+ * keeps the shortcut list). The ref taken first is the one add consumes
+ * on the way back: add is transfer-full and does not ref again, so an
+ * unref here would free the controller while the window still points at
+ * it. The second prompt then died in gtk_widget_add_controller. */
+static void
+_pause_shortcuts(GgazeWindow *p_win, gboolean b_pause) {
+   if (p_win->b_disposed || p_win->p_shortcuts == NULL ||
+       p_win->b_keys_paused == b_pause) {
+      return;
+   }
+   p_win->b_keys_paused = b_pause;
+   if (b_pause) {
+      g_object_ref(p_win->p_shortcuts);
+      gtk_widget_remove_controller(GTK_WIDGET(p_win), p_win->p_shortcuts);
+      return;
+   }
+   gtk_widget_add_controller(GTK_WIDGET(p_win), p_win->p_shortcuts);
+}
+
+static void
+_focus_current_view(GgazeWindow *p_win) {
+   GtkWidget *p_target = NULL;
+   if (_get_view(p_win) == GGAZE_VIEW_LARGE) {
+      p_target = p_win->p_viewer;
+   } else if (p_win->p_grid != NULL) {
+      p_target = GTK_WIDGET(p_win->p_grid);
+   }
+   if (p_target != NULL) {
+      gtk_widget_grab_focus(p_target);
+   }
+}
+
+/* Put the entry's text on the navigator. Blocked while we set the text
+ * ourselves, so opening the prompt does not relist. */
+static void
+_filter_changed(GtkEditable *p_editable, gpointer p_data) {
+   GgazeWindow *p_win = GGAZE_WINDOW(p_data);
+   if (p_win->b_filter_setting || p_win->b_disposed || p_win->p_nav == NULL) {
+      return;
+   }
+   navigator_set_name_filter(p_win->p_nav, gtk_editable_get_text(p_editable));
+}
+
+static void
+_filter_set_text(GgazeWindow *p_win, const char *c_text) {
+   if (p_win->p_filter_entry == NULL) {
+      return;
+   }
+   p_win->b_filter_setting = TRUE;
+   gtk_editable_set_text(GTK_EDITABLE(p_win->p_filter_entry),
+                         c_text != NULL ? c_text : "");
+   p_win->b_filter_setting = FALSE;
+}
+
+/* b_clear drops the filter. Either way the prompt leaves the header and
+ * the view takes the keyboard back. */
+static void
+_filter_close(GgazeWindow *p_win, gboolean b_clear) {
+   if (p_win->b_filter_closing || p_win->p_filter_entry == NULL) {
+      return;
+   }
+   p_win->b_filter_closing = TRUE;
+   if (b_clear) {
+      if (p_win->p_nav != NULL) {
+         navigator_set_name_filter(p_win->p_nav, NULL);
+      }
+      _filter_set_text(p_win, "");
+   }
+   if (p_win->p_header != NULL) {
+      adw_header_bar_set_title_widget(ADW_HEADER_BAR(p_win->p_header), NULL);
+   }
+   _focus_current_view(p_win);
+   _pause_shortcuts(p_win, FALSE);
+   p_win->b_filter_closing = FALSE;
+}
+
+/* Folder change: the new navigator has no filter. Close the prompt
+ * without writing that onto a navigator that is going away. */
+static void
+_filter_drop(GgazeWindow *p_win) {
+   if (p_win->p_filter_entry == NULL) {
+      return;
+   }
+   p_win->b_filter_closing = TRUE;
+   _filter_set_text(p_win, "");
+   if (p_win->p_header != NULL) {
+      adw_header_bar_set_title_widget(ADW_HEADER_BAR(p_win->p_header), NULL);
+   }
+   _pause_shortcuts(p_win, FALSE);
+   p_win->b_filter_closing = FALSE;
+}
+
+/* Esc once the prompt is closed: clear a filter that is still applied.
+ * TRUE when it did. */
+static gboolean
+_filter_clear_applied(GgazeWindow *p_win) {
+   if (p_win->p_nav == NULL ||
+       navigator_get_name_filter(p_win->p_nav) == NULL) {
+      return (FALSE);
+   }
+   navigator_set_name_filter(p_win->p_nav, NULL);
+   _filter_set_text(p_win, "");
+   _show_status(p_win, "Filter cleared");
+   return (TRUE);
+}
+
+static void
+_filter_open(GgazeWindow *p_win) {
+   if (p_win->p_filter_entry == NULL || p_win->p_header == NULL) {
+      return;
+   }
+   _slideshow_stop(p_win, NULL);
+   const char *c_query = NULL;
+   if (p_win->p_nav != NULL) {
+      c_query = navigator_get_name_filter(p_win->p_nav);
+   }
+   _filter_set_text(p_win, c_query);
+   adw_header_bar_set_title_widget(ADW_HEADER_BAR(p_win->p_header),
+                                   p_win->p_filter_entry);
+   gtk_widget_grab_focus(p_win->p_filter_entry);
+   gtk_editable_select_region(GTK_EDITABLE(p_win->p_filter_entry), 0, -1);
+   _pause_shortcuts(p_win, TRUE);
+}
+
+static void
+_filter_activate(GtkSearchEntry *p_entry, gpointer p_data) {
+   (void)p_entry;
+   _filter_close(GGAZE_WINDOW(p_data), FALSE); /* Enter keeps the filter */
+}
+
+static void
+_filter_stop(GtkSearchEntry *p_entry, gpointer p_data) {
+   (void)p_entry;
+   _filter_close(GGAZE_WINDOW(p_data), TRUE); /* Esc clears it */
+}
+
+static void
+_filter_focus_leave(GtkEventControllerFocus *p_focus, gpointer p_data) {
+   (void)p_focus;
+   GgazeWindow *p_win = GGAZE_WINDOW(p_data);
+   if (p_win->b_disposed || p_win->b_filter_closing) {
+      return;
+   }
+   _filter_close(p_win, FALSE); /* clicked away: keep the filter */
+}
+
+static void
+_action_filter(GSimpleAction *p_action, GVariant *p_param, gpointer p_data) {
+   (void)p_action;
+   (void)p_param;
+   _filter_open(GGAZE_WINDOW(p_data));
+}
+
+static void
+_init_filter_entry(GgazeWindow *p_win, GtkWidget *p_header) {
+   p_win->p_header = p_header;
+   /* Floating at birth: sink a ref we keep until dispose. The header bar
+    * holds another while the prompt is its title widget. */
+   p_win->p_filter_entry =
+      GTK_WIDGET(g_object_ref_sink(gtk_search_entry_new()));
+   gtk_widget_set_size_request(p_win->p_filter_entry, 280, -1);
+   gtk_search_entry_set_placeholder_text(
+      GTK_SEARCH_ENTRY(p_win->p_filter_entry), "Image names");
+   g_signal_connect(p_win->p_filter_entry, "changed",
+                    G_CALLBACK(_filter_changed), p_win);
+   g_signal_connect(p_win->p_filter_entry, "activate",
+                    G_CALLBACK(_filter_activate), p_win);
+   g_signal_connect(p_win->p_filter_entry, "stop-search",
+                    G_CALLBACK(_filter_stop), p_win);
+   GtkEventController *p_focus = gtk_event_controller_focus_new();
+   g_signal_connect(p_focus, "leave", G_CALLBACK(_filter_focus_leave), p_win);
+   gtk_widget_add_controller(p_win->p_filter_entry, p_focus);
+}
+
 static const GActionEntry ACTIONS[] = {
    {.name = "prev", .activate = _action_prev},
    {.name = "next", .activate = _action_next},
@@ -3234,6 +3512,7 @@ static const GActionEntry ACTIONS[] = {
    {.name = "fullscreen", .activate = _action_fullscreen},
    {.name = "slideshow", .activate = _action_slideshow},
    {.name = "info", .activate = _action_info},
+   {.name = "filter", .activate = _action_filter},
    {.name = "back", .activate = _action_back},
    {.name = "parent-folder", .activate = _action_parent_folder},
    {.name = "about", .activate = _action_about},
@@ -3786,9 +4065,11 @@ _enhance_suffix(GgazeWindow *p_win) {
 }
 #endif
 
+static char *_title_with_filter(char *c_title, Navigator *p_nav);
+
 /* "<file> · n/total" (live images on both sides), or "<folder> · 0/N" when
- * nothing is current, plus " · N marked" when marks exist. NULL without a
- * folder. Caller frees. */
+ * nothing is current, plus " · N marked" when marks exist, plus " · /query"
+ * while a name filter is on. NULL without a folder. Caller frees. */
 static gchar *
 _title_for_nav(Navigator *p_nav) {
    gchar *c_title = NULL;
@@ -3826,8 +4107,29 @@ _title_for_nav(Navigator *p_nav) {
          g_free(c_title);
          c_title = c_tmp;
       }
+      c_title = _title_with_filter(c_title, p_nav);
    }
    return (c_title);
+}
+
+/* Append "· /query" while a name filter is on, so a closed prompt still
+ * shows what the listing is narrowed to. A long query is cut. Caller
+ * passes ownership of c_title and gets it back. */
+static char *
+_title_with_filter(char *c_title, Navigator *p_nav) {
+   const char *c_query = navigator_get_name_filter(p_nav);
+   if (c_title == NULL || c_query == NULL || c_query[0] == '\0') {
+      return (c_title);
+   }
+   glong i_len  = g_utf8_strlen(c_query, -1);
+   char *c_show = g_utf8_substring(c_query, 0, MIN(i_len, 40));
+   /* The printf stays out of the assignment run above: clang-format 18
+    * and 22 wrap a multi-line call inside AlignConsecutive differently. */
+   char *c_out = g_strdup_printf("%s  \u00b7  /%s%s", c_title, c_show,
+                                 (i_len > 40) ? "\u2026" : "");
+   g_free(c_show);
+   g_free(c_title);
+   return (c_out);
 }
 
 static void
@@ -3912,6 +4214,13 @@ ggaze_window_dispose(GObject *p_obj) {
    g_clear_pointer(&p_win->p_fileops, fileops_delete);
    g_clear_pointer(&p_win->p_undo, undo_delete);
    g_clear_pointer(&p_win->p_settings, settings_delete);
+   /* The prompt's entry is ours (ref_sink). While b_keys_paused the
+    * shortcut controller is ours too; otherwise the window still holds it. */
+   if (p_win->b_keys_paused) {
+      g_clear_object(&p_win->p_shortcuts);
+      p_win->b_keys_paused = FALSE;
+   }
+   g_clear_object(&p_win->p_filter_entry);
    /* p_stack/p_viewer/p_grid are GtkWidgets parented to the window; GTK
     * releases them. */
    G_OBJECT_CLASS(ggaze_window_parent_class)->dispose(p_obj);
@@ -3976,6 +4285,14 @@ static const char _GGAZE_CSS[] =
    ".ggaze-cell {\n"
    "  border: 2px solid transparent;\n"
    "  border-radius: 4px;\n"
+   "}\n"
+   /* A folder cell's preview is an image; the badge keeps it readable as
+    * a folder. Symbolic icon, so `color` is the glyph. */
+   ".ggaze-folder-badge {\n"
+   "  background-color: rgba(0, 0, 0, 0.55);\n"
+   "  color: #ffffff;\n"
+   "  border-radius: 4px;\n"
+   "  padding: 2px;\n"
    "}\n"
    "/* @accent_bg_color / @accent_fg_color: libadwaita's named colours\n"
    " * (1.0 on), so the marks, the drop frame and an enabled preset follow\n"
@@ -4220,6 +4537,11 @@ _key_router_cb(GtkEventControllerKey *p_c, guint u_keyval, guint u_kc,
    GtkWidget   *p_focus = gtk_root_get_focus(GTK_ROOT(p_win));
    if (p_focus != NULL &&
        gtk_widget_get_ancestor(p_focus, GTK_TYPE_POPOVER) != NULL) {
+      return (GDK_EVENT_PROPAGATE);
+   }
+   /* The name-filter prompt is text. Edit keys, arrows and Return would
+    * otherwise be claimed here, in the capture phase, before the entry. */
+   if (_filter_entry_focused(p_win)) {
       return (GDK_EVENT_PROPAGATE);
    }
    if (ggaze_window_edit_key(p_win, u_keyval, e_state) ||
@@ -4557,6 +4879,7 @@ static const MenuEntry _MENU_SELECT[] = {
 };
 static const MenuEntry _MENU_VIEW[] = {
    {"win.toggle-view", "Toggle grid / large"},
+   {"win.filter", "Filter by name"},
    {"win.fullscreen", "Fullscreen"},
    {"win.slideshow", "Slideshow"},
    {"win.info", "Info overlay"},
@@ -4624,6 +4947,7 @@ _init_header_bar(GgazeWindow *p_win) {
    adw_header_bar_pack_end(
       ADW_HEADER_BAR(p_header),
       _header_button("media-playback-start-symbolic", "win.slideshow"));
+   _init_filter_entry(p_win, p_header);
    gtk_window_set_titlebar(GTK_WINDOW(p_win), p_header);
 }
 
@@ -4715,6 +5039,7 @@ ggaze_window_init(GgazeWindow *p_win) {
                                    G_N_ELEMENTS(ACTIONS), p_win);
    _add_enhance_actions(p_win);
    shortcuts_install(GTK_WIDGET(p_win));
+   p_win->p_shortcuts = _borrow_shortcut_controller(GTK_WIDGET(p_win));
 
    /* File/folder drag-and-drop (decision #27). */
    GtkDropTarget *p_drop =
@@ -4965,6 +5290,7 @@ static void
 _open_leave_previous(GgazeWindow *p_win) {
    _dismiss_info_for_nav(p_win);
    _slideshow_stop(p_win, NULL);
+   _filter_drop(p_win); /* the folder being left takes its filter with it */
    p_win->i_esc_at = 0;
    _open_reset_existing_nav(p_win);
 }

@@ -114,8 +114,10 @@ gboolean ggaze_grid_mark_at_pos(GgazeGrid *p_grid, gint i_x, gint i_y);
  *
  * Ahead of the image cells the grid shows one cell per sub-folder of the
  * navigator's folder and, when a parent is set, a ".." cell before those.
- * A folder cell is never navigator.current and cannot be marked; the
- * highlight may rest on one while current stays where it was. */
+ * A sub-folder cell previews an image from inside that folder (the folder
+ * icon until the preview is ready); ".." stays an up icon. A folder cell
+ * is never navigator.current and cannot be marked; the highlight may rest
+ * on one while current stays where it was. */
 
 /* The folder the ".." cell leads to (refs it), or NULL for no such cell. */
 void ggaze_grid_set_parent_folder(GgazeGrid *p_grid, GFile *p_parent);

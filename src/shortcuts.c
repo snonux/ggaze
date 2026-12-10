@@ -181,6 +181,8 @@ static const ShortcutEntry SHORTCUTS[] = {
     "View"},
    {GDK_KEY_F5, 0, "win.slideshow", "Start / stop slideshow", "View"},
    {GDK_KEY_i, 0, "win.info", "Toggle info overlay", "View"},
+   {GDK_KEY_slash, 0, "win.filter", "Filter images by name", "View",
+    .c_label = "Filter by name"},
    {GDK_KEY_F10, 0, "win.menu", "Main menu", "View"},
    /* Selection (marks) */
    {GDK_KEY_v, 0, "win.mark", "Toggle mark on highlighted", "Selection (marks)",
@@ -432,11 +434,12 @@ shortcuts_install(GtkWidget *p_widget) {
    /* GLOBAL scope: the viewer installs its own GtkEventControllerKey that
     * consumes key events before a MANAGED-scope window controller would see
     * them. GLOBAL-scope shortcuts are consulted for every key event at the
-    * toplevel first, so the win.* bindings fire regardless of which child has
-    * focus. Note: this is the right scope while the app has no text-entry
-    * widgets; if a search entry / settings text field is added later, bare
-    * letter shortcuts (h/l/g/o/d/u/t/f/i/...) would intercept typing, and the
-    * dispatch will need to skip editable/IM-context focus or revisit scope. */
+    * toplevel, so the win.* bindings fire regardless of which child has
+    * focus. The name-filter prompt (`/`, a GtkSearchEntry) takes this
+    * controller off the window while it holds the keyboard: bare letter
+    * shortcuts (h/l/g/o/d/u/t/f/i/...) would otherwise eat the query.
+    * Preferences text is a separate window, so it never sees this
+    * controller. */
    gtk_shortcut_controller_set_scope(GTK_SHORTCUT_CONTROLLER(p_ctrl),
                                      GTK_SHORTCUT_SCOPE_GLOBAL);
    shortcuts_foreach_global(_bind_cb, p_ctrl);

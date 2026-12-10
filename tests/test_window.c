@@ -240,9 +240,9 @@ test_menu_offers_refresh(void) {
    /* qo4: what else only a key reached -- "every action is reachable two
     * ways" -- plus About. Each must also be an action the window has. */
    static const char *const ALSO[] = {
-      "win.zoom-in",    "win.zoom-out",      "win.zoom-reset",
-      "win.mark",       "win.first",         "win.last",
-      "win.mark-range", "win.parent-folder", "win.about",
+      "win.zoom-in", "win.zoom-out", "win.zoom-reset", "win.mark",
+      "win.first",   "win.last",     "win.mark-range", "win.parent-folder",
+      "win.about",   "win.filter",
    };
    for (gsize u = 0; u < G_N_ELEMENTS(ALSO); u++) {
       g_assert_true(menu_has_action(p_model, ALSO[u]));
@@ -920,6 +920,148 @@ test_info_shows_color_space(void) {
    ggtest_cleanup_temp_dir(c_dir);
 }
 
+/* The action a shortcut runs, when it is a named one. */
+static const char *
+shortcut_action_name(GtkShortcut *p_shortcut) {
+   GtkShortcutAction *p_action = gtk_shortcut_get_action(p_shortcut);
+   if (p_action == NULL ||
+       !G_TYPE_CHECK_INSTANCE_TYPE(p_action, GTK_TYPE_NAMED_ACTION)) {
+      return (NULL);
+   }
+   return (gtk_named_action_get_action_name(GTK_NAMED_ACTION(p_action)));
+}
+
+/* TRUE iff the window still has ggaze's own shortcut controller. A
+ * GtkWindow also has one, for its mnemonics; the name-filter prompt
+ * takes ours off so a typed letter is text, not `l` (next). */
+static gboolean
+has_ggaze_shortcuts(GtkWidget *p_widget) {
+   GListModel *p_model = gtk_widget_observe_controllers(p_widget);
+   gboolean    b_found = FALSE;
+   guint       u_n     = g_list_model_get_n_items(p_model);
+   for (guint u_i = 0; u_i < u_n && !b_found; u_i++) {
+      gpointer p_item = g_list_model_get_item(p_model, u_i);
+      if (GTK_IS_SHORTCUT_CONTROLLER(p_item)) {
+         GListModel *p_keys = G_LIST_MODEL(p_item);
+         guint       u_m    = g_list_model_get_n_items(p_keys);
+         for (guint u_j = 0; u_j < u_m && !b_found; u_j++) {
+            GtkShortcut *p_s = g_list_model_get_item(p_keys, u_j);
+            if (g_strcmp0(shortcut_action_name(p_s), "win.toggle-view") == 0) {
+               b_found = TRUE;
+            }
+            g_object_unref(p_s);
+         }
+      }
+      g_object_unref(p_item);
+   }
+   g_object_unref(p_model);
+   return (b_found);
+}
+
+/* A folder of a.jpg and b.png, the window presented so focus is real. */
+static GgazeWindow *
+open_named_pair(char **pc_dir) {
+   *pc_dir = g_dir_make_tmp("ggaze-window-XXXXXX", NULL);
+   g_assert_nonnull(*pc_dir);
+   char *c_a = g_build_filename(*pc_dir, "a.jpg", NULL);
+   char *c_b = g_build_filename(*pc_dir, "b.png", NULL);
+   g_assert_true(g_file_set_contents(c_a, "x", 1, NULL));
+   g_assert_true(g_file_set_contents(c_b, "y", 1, NULL));
+   g_free(c_a);
+   g_free(c_b);
+   GgazeWindow *p_win = new_window();
+   GFile       *p_dir = g_file_new_for_path(*pc_dir);
+   gtk_window_present(GTK_WINDOW(p_win));
+   ggaze_window_open(p_win, p_dir);
+   g_object_unref(p_dir);
+   ggtest_drain_main(50);
+   return (p_win);
+}
+
+static GtkWidget *
+filter_title_widget(GgazeWindow *p_win) {
+   GtkWidget *p_bar = gtk_window_get_titlebar(GTK_WINDOW(p_win));
+   return (adw_header_bar_get_title_widget(ADW_HEADER_BAR(p_bar)));
+}
+
+/* `/` puts the prompt in the header and takes the shortcuts off the
+ * window. Enter keeps the filter; Esc clears it. The title is the seam:
+ * it names the current file and, while a filter is on, "· /query". */
+static void
+test_name_filter_prompt(void) {
+   char        *c_dir = NULL;
+   GgazeWindow *p_win = open_named_pair(&c_dir);
+   g_assert_true(has_ggaze_shortcuts(GTK_WIDGET(p_win)));
+
+   ggtest_fire(p_win, "win.filter");
+   GtkWidget *p_entry = filter_title_widget(p_win);
+   g_assert_true(GTK_IS_SEARCH_ENTRY(p_entry));
+   g_assert_cmpstr(
+      gtk_search_entry_get_placeholder_text(GTK_SEARCH_ENTRY(p_entry)), ==,
+      "Image names");
+   g_assert_false(has_ggaze_shortcuts(GTK_WIDGET(p_win)));
+
+   gtk_editable_set_text(GTK_EDITABLE(p_entry), "b");
+   const char *c_title = gtk_window_get_title(GTK_WINDOW(p_win));
+   g_assert_nonnull(g_strstr_len(c_title, -1, "b.png"));
+   g_assert_nonnull(g_strstr_len(c_title, -1, "/b"));
+   g_assert_false(has_ggaze_shortcuts(GTK_WIDGET(p_win)));
+
+   g_signal_emit_by_name(p_entry, "activate"); /* Enter keeps it */
+   g_assert_null(filter_title_widget(p_win));
+   c_title = gtk_window_get_title(GTK_WINDOW(p_win));
+   g_assert_nonnull(g_strstr_len(c_title, -1, "/b"));
+   g_assert_true(has_ggaze_shortcuts(GTK_WIDGET(p_win)));
+
+   ggtest_fire(p_win, "win.filter"); /* reopen with the query selected */
+   p_entry = filter_title_widget(p_win);
+   g_assert_true(GTK_IS_SEARCH_ENTRY(p_entry));
+   g_assert_cmpstr(gtk_editable_get_text(GTK_EDITABLE(p_entry)), ==, "b");
+   g_signal_emit_by_name(p_entry, "stop-search"); /* Esc clears it */
+   c_title = gtk_window_get_title(GTK_WINDOW(p_win));
+   g_assert_null(g_strstr_len(c_title, -1, "/b"));
+   g_assert_nonnull(g_strstr_len(c_title, -1, "b.png"));
+   g_assert_nonnull(g_strstr_len(c_title, -1, "2/2"));
+   g_assert_true(has_ggaze_shortcuts(GTK_WIDGET(p_win)));
+
+   gtk_window_destroy(GTK_WINDOW(p_win));
+   ggtest_drain_main(50);
+   ggtest_cleanup_temp_dir(c_dir);
+}
+
+/* Nothing matches: the empty page says so, and Esc (the prompt already
+ * closed) clears the filter and brings the images back. */
+static void
+test_name_filter_empty(void) {
+   char        *c_dir = NULL;
+   GgazeWindow *p_win = open_named_pair(&c_dir);
+   ggtest_fire(p_win, "win.filter");
+   GtkWidget *p_entry = filter_title_widget(p_win);
+   g_assert_true(GTK_IS_SEARCH_ENTRY(p_entry));
+   gtk_editable_set_text(GTK_EDITABLE(p_entry), "zzz");
+   g_signal_emit_by_name(p_entry, "activate");
+
+   GtkStack *p_stack = ggaze_window_get_stack(p_win);
+   g_assert_cmpstr(gtk_stack_get_visible_child_name(p_stack), ==, "empty");
+   AdwStatusPage *p_page =
+      ADW_STATUS_PAGE(gtk_stack_get_child_by_name(p_stack, "empty"));
+   g_assert_nonnull(
+      g_strstr_len(adw_status_page_get_title(p_page), -1, "Nothing matches"));
+   g_assert_nonnull(
+      g_strstr_len(adw_status_page_get_description(p_page), -1, "Esc"));
+
+   ggtest_fire(p_win, "win.back");
+   g_assert_cmpstr(gtk_stack_get_visible_child_name(p_stack), ==, "grid");
+   const char *c_title = gtk_window_get_title(GTK_WINDOW(p_win));
+   g_assert_null(g_strstr_len(c_title, -1, "/zzz"));
+   g_assert_nonnull(g_strstr_len(c_title, -1, "a.jpg"));
+   g_assert_nonnull(g_strstr_len(c_title, -1, "1/2"));
+
+   gtk_window_destroy(GTK_WINDOW(p_win));
+   ggtest_drain_main(50);
+   ggtest_cleanup_temp_dir(c_dir);
+}
+
 int
 main(int i_argc, char **c_argv) {
 #if GGAZE_HAVE_GEGL
@@ -978,5 +1120,7 @@ main(int i_argc, char **c_argv) {
                    test_toggle_view_follows_card);
    g_test_add_func("/window/enhance_a_is_safe_with_and_without_gegl",
                    test_enhance_a_is_safe_with_and_without_gegl);
+   g_test_add_func("/window/name_filter_prompt", test_name_filter_prompt);
+   g_test_add_func("/window/name_filter_empty", test_name_filter_empty);
    return (g_test_run());
 }

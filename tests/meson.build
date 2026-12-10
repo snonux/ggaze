@@ -296,6 +296,16 @@ test_navigator = executable(
 )
 test('navigator', test_navigator, suite : 'unit', env : fixtures_env)
 
+test_folderpreview = executable(
+   'test_folderpreview',
+   ['test_folderpreview.c', ggaze_conf_h],
+   include_directories : [inc, src_inc, test_helpers_inc],
+   dependencies : [glib_dep, gio_dep],
+   link_with : [ggaze_lib, test_helpers_lib],
+   install : false,
+)
+test('folderpreview', test_folderpreview, suite : 'unit', env : fixtures_env)
+
 test_undo = executable(
    'test_undo',
    ['test_undo.c', ggaze_conf_h],

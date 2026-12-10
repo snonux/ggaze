@@ -78,7 +78,12 @@ together.
   the `thumbnail` cache. Thumbnail size is adjustable (`+`/`-`); cells reflow
   to fit the window. Size comes from GSettings `thumbnail-size`. Selection
   follows the navigator cursor. Double-click / `Enter` switches to large view
-  on the selected item.
+  on the selected item. A sub-folder cell previews an image from inside that
+  folder: `folderpreview` (plain C) names the file — the first image in the
+  folder under the current sort, or else the first a depth-first walk of its
+  sub-folders finds — and the cell decodes that file's ordinary thumbnail.
+  The preview does not hold up the image cells' top-to-bottom fill. `..`
+  stays an up icon.
 - **loader** — runs decode in a `GTask` thread, returns a `GdkTexture` on the
   main thread. Format detection by content sniffing. **Applies EXIF
   Orientation** so the texture is upright (GdkPixbuf path:
@@ -116,6 +121,11 @@ together.
   Details in [tech-stack.md](tech-stack.md) "The decode gate".
 - **navigator** — given a starting file, lists the parent directory, filters
   to image MIME types, sorts (name/time/size), exposes `current/prev/next`.
+  A name filter (`navigator_set_name_filter`, the window's `/`) narrows
+  that public listing to image basenames: shown indexes into the full file
+  list, which the monitor still diffs unchanged. Sub-folders are not
+  narrowed. Marks on a hidden file are kept; a range or mark-all only
+  touches files the filter is showing.
   Also owns the **mark set** (multi-select): `navigator_toggle_mark`,
   `navigator_mark_range`, `navigator_mark_all`, `navigator_clear_marks`,
   `navigator_get_marks` (returns a `GList` of `GFile*`). Emits a `changed`

@@ -450,16 +450,16 @@ test_help_window_from_table(void) {
     * steps down / up: +7) = 63, + Backspace (parent folder) = 64, + Page
     * Up / Page Down (rows of their own since they page the grid) and
     * Shift+Up / Shift+Down (extend the marks) = 68, + Ctrl+r (refresh)
-    * = 69. */
+    * = 69, + Filter by name (`/`, the View group) = 70. */
    g_assert_true(help_has_group(GTK_WIDGET(p_w), "Navigation"));
    g_assert_true(help_has_group(GTK_WIDGET(p_w), "General"));
 #if GGAZE_HAVE_GEGL
-   g_assert_cmpint(count_help_rows(GTK_WIDGET(p_w)), ==, 69);
+   g_assert_cmpint(count_help_rows(GTK_WIDGET(p_w)), ==, 70);
    g_assert_true(help_has_group(GTK_WIDGET(p_w), "Edit panel"));
 #else
    /* uo4: a build without GEGL does not document the edit panel and the
     * two tools it cannot offer -- three groups, HELP_ROWS_EDIT rows. */
-   g_assert_cmpint(count_help_rows(GTK_WIDGET(p_w)), ==, 69 - HELP_ROWS_EDIT);
+   g_assert_cmpint(count_help_rows(GTK_WIDGET(p_w)), ==, 70 - HELP_ROWS_EDIT);
    g_assert_false(help_has_group(GTK_WIDGET(p_w), "Edit panel"));
    g_assert_false(help_has_group(GTK_WIDGET(p_w), "Crop tool (c)"));
 #endif

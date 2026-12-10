@@ -2,7 +2,7 @@
  * ggaze — navigator unit test
  *
  * Exercises the Navigator over temp directories (no display, no GTK widgets):
- * listing + image filter, RAW-sidecar hiding, sort (name/time/size), cursor +
+ * listing + image filter, name filter (`/`), RAW-sidecar hiding, sort, cursor +
  * prev/next/wrap, marks (toggle/range/all/clear/survive-resort), rescan +
  * nearest-fallback, navigator_remove, the GFileMonitor debounce path, the
  * "changed" signal, and empty-dir accessors.
@@ -624,6 +624,278 @@ test_subdirs(void) {
    }
    g_rmdir(c_new);
    g_free(c_new);
+   ggtest_cleanup_temp_dir(c_dir);
+}
+
+typedef struct {
+   guint u_n;
+   guint u_flags; /* the last emission */
+} NameLog;
+
+static void
+name_log_cb(Navigator *p_nav, guint u_flags, gpointer p_data) {
+   (void)p_nav;
+   NameLog *p_log = (NameLog *)p_data;
+   p_log->u_n++;
+   p_log->u_flags = u_flags;
+}
+
+/* Fragments, case, a blank query, and a NULL basename. */
+static void
+test_name_matches(void) {
+   g_assert_true(navigator_name_matches("Cat.JPG", "cat"));
+   g_assert_true(navigator_name_matches("Cat.JPG", "JPG"));
+   g_assert_false(navigator_name_matches("Cat.JPG", "dog"));
+   g_assert_true(navigator_name_matches("dog.png", "cat dog"));
+   g_assert_true(navigator_name_matches("a.jpg", "a.jpg b"));
+   g_assert_true(navigator_name_matches("b.png", "a.jpg b"));
+   g_assert_false(navigator_name_matches("mid.jpg", "a.jpg b"));
+   g_assert_true(navigator_name_matches("anything", NULL));
+   g_assert_true(navigator_name_matches("anything", ""));
+   g_assert_true(navigator_name_matches("anything", " \t "));
+   g_assert_false(navigator_name_matches(NULL, "a"));
+   g_assert_true(navigator_name_matches(NULL, NULL));
+   g_assert_true(navigator_name_matches(NULL, "  "));
+   g_assert_true(navigator_name_matches("Äpfel.jpg", "ä"));
+   g_assert_true(navigator_name_matches("äpfel.jpg", "Ä"));
+}
+
+/* "a" keeps a.jpg and cat.jpg; a sub-folder is not narrowed; the same
+ * query emits nothing; a query that hides the current file moves it. */
+static void
+test_name_filter_listing(void) {
+   char *c_dir = make_temp_dir();
+   touch_file(c_dir, "a.jpg");
+   touch_file(c_dir, "b.png");
+   touch_file(c_dir, "cat.jpg");
+   touch_file(c_dir, "mid.jpg");
+   char *c_sub = g_build_filename(c_dir, "album", NULL);
+   g_assert_cmpint(g_mkdir(c_sub, 0700), ==, 0);
+   g_free(c_sub);
+
+   GFile     *p_dir = g_file_new_for_path(c_dir);
+   Navigator *p_nav = navigator_new(p_dir, GGAZE_SORT_NAME, TRUE, TRUE);
+   g_assert_cmpuint(navigator_get_count(p_nav), ==, 4);
+   g_assert_cmpuint(navigator_get_subdir_count(p_nav), ==, 1);
+   g_assert_null(navigator_get_name_filter(p_nav));
+   assert_name(navigator_get_current(p_nav), "a.jpg");
+
+   NameLog st = {0, 0};
+   g_signal_connect(p_nav, "changed", G_CALLBACK(name_log_cb), &st);
+   navigator_set_name_filter(p_nav, "a");
+   g_assert_cmpuint(st.u_n, ==, 1);
+   g_assert_cmpuint(st.u_flags & GGAZE_NAV_LISTING, !=, 0);
+   g_assert_cmpuint(st.u_flags & GGAZE_NAV_CURSOR, ==, 0);
+   g_assert_cmpstr(navigator_get_name_filter(p_nav), ==, "a");
+   g_assert_cmpuint(navigator_get_count(p_nav), ==, 2);
+   assert_name(navigator_get_file(p_nav, 0), "a.jpg");
+   assert_name(navigator_get_file(p_nav, 1), "cat.jpg");
+   assert_name(navigator_get_current(p_nav), "a.jpg");
+   g_assert_cmpuint(navigator_get_subdir_count(p_nav), ==, 1);
+
+   navigator_set_name_filter(p_nav, "a");
+   navigator_set_name_filter(p_nav, "  a  "); /* strips to the same query */
+   g_assert_cmpuint(st.u_n, ==, 1);
+
+   navigator_set_name_filter(p_nav, "cat");
+   g_assert_cmpuint(st.u_flags & GGAZE_NAV_CURSOR, !=, 0);
+   g_assert_cmpuint(navigator_get_count(p_nav), ==, 1);
+   assert_name(navigator_get_current(p_nav), "cat.jpg");
+   g_assert_cmpstr(navigator_get_name_filter(p_nav), ==, "cat");
+
+   navigator_set_name_filter(p_nav, "a.jpg b");
+   g_assert_cmpuint(navigator_get_count(p_nav), ==, 2);
+   assert_name(navigator_get_file(p_nav, 0), "a.jpg");
+   assert_name(navigator_get_file(p_nav, 1), "b.png");
+
+   g_signal_handlers_disconnect_by_data(p_nav, &st);
+   navigator_delete(p_nav);
+   g_object_unref(p_dir);
+   ggtest_cleanup_temp_dir(c_dir);
+}
+
+/* A query that matches nothing parks the cursor; clearing it (including
+ * a whitespace-only query) brings the listing and the cursor back. The
+ * same clear twice emits once. A re-read keeps the query. */
+static void
+test_name_filter_clear(void) {
+   char *c_dir = make_temp_dir();
+   touch_file(c_dir, "a.jpg");
+   touch_file(c_dir, "b.png");
+   touch_file(c_dir, "cat.jpg");
+   char *c_sub = g_build_filename(c_dir, "album", NULL);
+   g_assert_cmpint(g_mkdir(c_sub, 0700), ==, 0);
+   g_free(c_sub);
+
+   GFile     *p_dir = g_file_new_for_path(c_dir);
+   Navigator *p_nav = navigator_new(p_dir, GGAZE_SORT_NAME, TRUE, TRUE);
+   NameLog    st    = {0, 0};
+   g_signal_connect(p_nav, "changed", G_CALLBACK(name_log_cb), &st);
+
+   navigator_set_name_filter(p_nav, "zzz");
+   g_assert_cmpuint(navigator_get_count(p_nav), ==, 0);
+   g_assert_null(navigator_get_current(p_nav));
+   g_assert_cmpuint(navigator_get_subdir_count(p_nav), ==, 1);
+
+   navigator_set_name_filter(p_nav, "   ");
+   g_assert_null(navigator_get_name_filter(p_nav));
+   g_assert_cmpuint(navigator_get_count(p_nav), ==, 3);
+   assert_name(navigator_get_current(p_nav), "a.jpg"); /* unparked */
+   guint u_cleared = st.u_n;
+   navigator_set_name_filter(p_nav, NULL); /* already clear: no emission */
+   g_assert_cmpuint(st.u_n, ==, u_cleared);
+
+   navigator_set_name_filter(p_nav, "cat");
+   navigator_rescan(p_nav); /* the query survives a re-read */
+   g_assert_cmpstr(navigator_get_name_filter(p_nav), ==, "cat");
+   g_assert_cmpuint(navigator_get_count(p_nav), ==, 1);
+   assert_name(navigator_get_current(p_nav), "cat.jpg");
+
+   g_signal_handlers_disconnect_by_data(p_nav, &st);
+   navigator_delete(p_nav);
+   g_object_unref(p_dir);
+   ggtest_cleanup_temp_dir(c_dir);
+}
+
+/* A matching placeholder stays listed; one the query misses does not. */
+static void
+test_name_filter_placeholder(void) {
+   char *c_dir = make_temp_dir();
+   touch_file(c_dir, "a.jpg");
+   touch_file(c_dir, "b.png");
+   GFile     *p_dir = g_file_new_for_path(c_dir);
+   Navigator *p_nav = navigator_new(p_dir, GGAZE_SORT_NAME, TRUE, TRUE);
+   GFile     *p_a   = file_ref(c_dir, "a.jpg");
+   navigator_set_name_filter(p_nav, "a");
+   navigator_mark_removed(p_nav, p_a);
+   g_assert_cmpuint(navigator_get_count(p_nav), ==, 1);
+   g_assert_cmpuint(navigator_get_remaining(p_nav), ==, 0);
+   assert_name(navigator_get_file(p_nav, 0), "a.jpg");
+
+   navigator_set_name_filter(p_nav, "b");
+   g_assert_cmpuint(navigator_get_count(p_nav), ==, 1);
+   assert_name(navigator_get_file(p_nav, 0), "b.png");
+   g_assert_cmpuint(navigator_get_remaining(p_nav), ==, 1);
+
+   navigator_set_name_filter(p_nav, NULL);
+   g_assert_cmpuint(navigator_get_count(p_nav), ==, 2);
+   g_assert_cmpuint(navigator_get_remaining(p_nav), ==, 1);
+
+   navigator_delete(p_nav);
+   g_object_unref(p_a);
+   g_object_unref(p_dir);
+   ggtest_cleanup_temp_dir(c_dir);
+}
+
+/* A mark on a hidden file stays. mark-all and a range only touch files
+ * the filter is showing, so a range cannot mark (or unmark) a hidden one. */
+static void
+test_name_filter_marks(void) {
+   char *c_dir = make_temp_dir();
+   touch_file(c_dir, "a1.jpg");
+   touch_file(c_dir, "a2.jpg");
+   touch_file(c_dir, "a3.jpg");
+   touch_file(c_dir, "hidden.png");
+   GFile     *p_dir = g_file_new_for_path(c_dir);
+   Navigator *p_nav = navigator_new(p_dir, GGAZE_SORT_NAME, TRUE, TRUE);
+   GFile     *p_a1  = file_ref(c_dir, "a1.jpg");
+   GFile     *p_a2  = file_ref(c_dir, "a2.jpg");
+   GFile     *p_a3  = file_ref(c_dir, "a3.jpg");
+   GFile     *p_hid = file_ref(c_dir, "hidden.png");
+
+   navigator_toggle_mark(p_nav, p_hid);
+   navigator_set_name_filter(p_nav, ".jpg");
+   g_assert_cmpuint(navigator_get_count(p_nav), ==, 3);
+   g_assert_true(navigator_is_marked(p_nav, p_hid));
+   navigator_mark_all(p_nav);
+   g_assert_cmpuint(navigator_get_mark_count(p_nav), ==, 4);
+   g_assert_true(navigator_is_marked(p_nav, p_hid));
+
+   navigator_clear_marks(p_nav);
+   navigator_set_name_filter(p_nav, "a1"); /* only a1.jpg is shown */
+   navigator_mark_all(p_nav);
+   g_assert_true(navigator_is_marked(p_nav, p_a1));
+   g_assert_false(navigator_is_marked(p_nav, p_a2));
+   g_assert_false(navigator_is_marked(p_nav, p_a3));
+   g_assert_false(navigator_is_marked(p_nav, p_hid));
+
+   navigator_delete(p_nav);
+   g_object_unref(p_a1);
+   g_object_unref(p_a2);
+   g_object_unref(p_a3);
+   g_object_unref(p_hid);
+   g_object_unref(p_dir);
+   ggtest_cleanup_temp_dir(c_dir);
+}
+
+/* a2.jpg sorts between a1 and a3. A range across that gap must not mark
+ * it, and must not take a mark it already has. */
+static void
+test_name_filter_range(void) {
+   char *c_dir = make_temp_dir();
+   touch_file(c_dir, "a1.jpg");
+   touch_file(c_dir, "a2.jpg");
+   touch_file(c_dir, "a3.jpg");
+   GFile     *p_dir = g_file_new_for_path(c_dir);
+   Navigator *p_nav = navigator_new(p_dir, GGAZE_SORT_NAME, TRUE, TRUE);
+   GFile     *p_a1  = file_ref(c_dir, "a1.jpg");
+   GFile     *p_a2  = file_ref(c_dir, "a2.jpg");
+   GFile     *p_a3  = file_ref(c_dir, "a3.jpg");
+
+   navigator_set_name_filter(p_nav, "a1.jpg a3.jpg");
+   navigator_mark_range(p_nav, p_a1, p_a3);
+   g_assert_true(navigator_is_marked(p_nav, p_a1));
+   g_assert_false(navigator_is_marked(p_nav, p_a2));
+   g_assert_true(navigator_is_marked(p_nav, p_a3));
+   navigator_toggle_mark(p_nav, p_a2);
+   navigator_unmark_range(p_nav, p_a1, p_a3);
+   g_assert_false(navigator_is_marked(p_nav, p_a1));
+   g_assert_true(navigator_is_marked(p_nav, p_a2));
+   g_assert_false(navigator_is_marked(p_nav, p_a3));
+
+   navigator_delete(p_nav);
+   g_object_unref(p_a1);
+   g_object_unref(p_a2);
+   g_object_unref(p_a3);
+   g_object_unref(p_dir);
+   ggtest_cleanup_temp_dir(c_dir);
+}
+
+/* prev/next/first/last stay inside the matches, and a hidden file cannot
+ * become current. */
+static void
+test_name_filter_steps(void) {
+   char *c_dir = make_temp_dir();
+   touch_file(c_dir, "a.jpg");
+   touch_file(c_dir, "b.png");
+   touch_file(c_dir, "c.jpg");
+   GFile     *p_dir = g_file_new_for_path(c_dir);
+   Navigator *p_nav = navigator_new(p_dir, GGAZE_SORT_NAME, TRUE, TRUE);
+   GFile     *p_b   = file_ref(c_dir, "b.png");
+   navigator_set_name_filter(p_nav, ".jpg");
+   g_assert_cmpuint(navigator_get_count(p_nav), ==, 2);
+   assert_name(navigator_get_current(p_nav), "a.jpg");
+   g_assert_cmpint(navigator_get_current_index(p_nav), ==, 0);
+
+   g_assert_true(navigator_next(p_nav));
+   assert_name(navigator_get_current(p_nav), "c.jpg");
+   g_assert_true(navigator_next(p_nav)); /* wrap */
+   assert_name(navigator_get_current(p_nav), "a.jpg");
+   g_assert_true(navigator_prev(p_nav));
+   assert_name(navigator_get_current(p_nav), "c.jpg");
+   g_assert_true(navigator_first(p_nav));
+   assert_name(navigator_get_current(p_nav), "a.jpg");
+   g_assert_true(navigator_last(p_nav));
+   assert_name(navigator_get_current(p_nav), "c.jpg");
+
+   g_assert_false(navigator_set_current_file(p_nav, p_b));
+   assert_name(navigator_get_current(p_nav), "c.jpg");
+   g_assert_true(navigator_set_current(p_nav, 0)); /* shown index */
+   assert_name(navigator_get_current(p_nav), "a.jpg");
+
+   navigator_delete(p_nav);
+   g_object_unref(p_b);
+   g_object_unref(p_dir);
    ggtest_cleanup_temp_dir(c_dir);
 }
 
@@ -1264,6 +1536,14 @@ int
 main(int i_argc, char **c_argv) {
    g_test_init(&i_argc, &c_argv, NULL);
    g_test_add_func("/navigator/filter_and_listing", test_filter_and_listing);
+   g_test_add_func("/navigator/name_matches", test_name_matches);
+   g_test_add_func("/navigator/name_filter_listing", test_name_filter_listing);
+   g_test_add_func("/navigator/name_filter_clear", test_name_filter_clear);
+   g_test_add_func("/navigator/name_filter_placeholder",
+                   test_name_filter_placeholder);
+   g_test_add_func("/navigator/name_filter_marks", test_name_filter_marks);
+   g_test_add_func("/navigator/name_filter_range", test_name_filter_range);
+   g_test_add_func("/navigator/name_filter_steps", test_name_filter_steps);
    g_test_add_func("/navigator/hide_raw_sidecars", test_hide_raw_sidecars);
    g_test_add_func("/navigator/is_raw_name", test_is_raw_name);
    g_test_add_func("/navigator/sort_time_and_size", test_sort_time_and_size);

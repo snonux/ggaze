@@ -73,6 +73,7 @@ ggaze_src = files(
       'src/window.c',
       'src/viewer.c',
       'src/navigator.c',
+      'src/folderpreview.c',
       'src/shortcuts.c',
       'src/popup_list.c',
       'src/texturecache.c',

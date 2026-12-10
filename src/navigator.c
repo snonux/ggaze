@@ -59,7 +59,12 @@ struct _Navigator {
                                  * monitor rescan, reported by the next one */
    GHashTable *p_modified;      /* GFile* (owned refs): what the CONTENT
                                  * emission in progress is about, else empty */
-   char *c_error;               /* last enumerate failure, NULL if readable */
+   char      *c_error;          /* last enumerate failure, NULL if readable */
+   char      *c_name_filter;    /* owned query, NULL when unfiltered */
+   GPtrArray *p_needles;        /* casefolded fragments (owned), or NULL */
+   GArray    *p_shown;          /* guint indexes into p_files the filter
+                                 * keeps, in order; NULL when unfiltered, so
+                                 * the public listing is p_files itself */
 };
 
 G_DEFINE_TYPE(Navigator, navigator, G_TYPE_OBJECT)
@@ -101,10 +106,15 @@ navigator_is_raw_name(const char *c_name) {
    return (_is_raw_ext(_ext_of(c_name)));
 }
 
-static gboolean
-_is_image_file(const char *c_name, const char *c_ct) {
+gboolean
+navigator_is_image_file(const char *c_name, const char *c_ct) {
+   /* A content type under image/ wins even with no name: a sniff is
+    * enough, and folderpreview asks with a name that may be missing. */
    if (c_ct != NULL && g_str_has_prefix(c_ct, "image/")) {
       return (TRUE);
+   }
+   if (c_name == NULL) {
+      return (FALSE);
    }
    const char *c_ext = _ext_of(c_name);
    return (_str_in_set(c_ext, IMAGE_EXTS) || _str_in_set(c_ext, RAW_EXTS));
@@ -114,6 +124,12 @@ static gboolean
 _is_jpeg_ext(const char *c_ext) {
    return (c_ext != NULL && (g_ascii_strcasecmp(c_ext, "jpg") == 0 ||
                              g_ascii_strcasecmp(c_ext, "jpeg") == 0));
+}
+
+gboolean
+navigator_is_jpeg_name(const char *c_name) {
+   g_return_val_if_fail(c_name != NULL, FALSE);
+   return (_is_jpeg_ext(_ext_of(c_name)));
 }
 
 /* Owned stem (basename without extension, lowercased for compare). */
@@ -209,6 +225,58 @@ _is_live_index(Navigator *p_nav, guint u_index) {
    return (!g_hash_table_contains(p_nav->p_removed, p_file));
 }
 
+/* Shown index of a p_files index, or -1 when the name filter hides it.
+ * With no filter every index is shown, as itself. */
+static gint
+_shown_pos(Navigator *p_nav, gint i_file) {
+   if (i_file < 0) {
+      return (-1);
+   }
+   if (p_nav->p_shown == NULL) {
+      return (i_file);
+   }
+   for (guint u_i = 0; u_i < p_nav->p_shown->len; u_i++) {
+      if (g_array_index(p_nav->p_shown, guint, u_i) == (guint)i_file) {
+         return ((gint)u_i);
+      }
+   }
+   return (-1);
+}
+
+/* TRUE when the name filter (if any) keeps this p_files index. */
+static gboolean
+_is_shown_index(Navigator *p_nav, guint u_index) {
+   if (p_nav->p_shown == NULL) {
+      return (u_index < p_nav->p_files->len);
+   }
+   return (_shown_pos(p_nav, (gint)u_index) >= 0);
+}
+
+/* A file the cursor, prev/next and "n/total" may land on: still on disk
+ * (not a removed placeholder) and not hidden by the name filter. */
+static gboolean
+_is_pickable(Navigator *p_nav, guint u_index) {
+   return (_is_live_index(p_nav, u_index) && _is_shown_index(p_nav, u_index));
+}
+
+/* Map a public listing index to a p_files index. With no filter the two
+ * numberings are the same. */
+static gboolean
+_files_index(Navigator *p_nav, guint u_shown, guint *p_file) {
+   if (p_nav->p_shown == NULL) {
+      if (u_shown >= p_nav->p_files->len) {
+         return (FALSE);
+      }
+      *p_file = u_shown;
+      return (TRUE);
+   }
+   if (u_shown >= p_nav->p_shown->len) {
+      return (FALSE);
+   }
+   *p_file = g_array_index(p_nav->p_shown, guint, u_shown);
+   return (TRUE);
+}
+
 /* Order two sub-folders by the collation of their basenames. */
 static gint
 _compare_subdirs(gconstpointer p_a, gconstpointer p_b) {
@@ -258,7 +326,7 @@ _enumerate_entries(Navigator *p_nav, GHashTable *p_jpeg_stems) {
       }
       if (c_name == NULL || c_name[0] == '.' ||
           g_file_info_get_file_type(p_info) != G_FILE_TYPE_REGULAR ||
-          !_is_image_file(c_name, c_ct)) {
+          !navigator_is_image_file(c_name, c_ct)) {
          g_object_unref(p_info);
          continue;
       }
@@ -270,7 +338,7 @@ _enumerate_entries(Navigator *p_nav, GHashTable *p_jpeg_stems) {
          p_info, G_FILE_ATTRIBUTE_TIME_MODIFIED);
       p_e->i_size = (gint64)g_file_info_get_size(p_info);
       g_object_unref(p_info);
-      if (_is_jpeg_ext(_ext_of(p_e->c_name))) {
+      if (navigator_is_jpeg_name(p_e->c_name)) {
          g_hash_table_add(p_jpeg_stems, _stem_lower(p_e->c_name));
       }
       g_ptr_array_add(p_entries, p_e);
@@ -319,12 +387,12 @@ _nearest_live_index(Navigator *p_nav, gint i_from) {
    gint i_n = (gint)p_nav->p_files->len;
    i_from   = CLAMP(i_from, 0, MAX(i_n - 1, 0));
    for (gint i = i_from; i < i_n; i++) {
-      if (_is_live_index(p_nav, (guint)i)) {
+      if (_is_pickable(p_nav, (guint)i)) {
          return (i);
       }
    }
    for (gint i = i_from - 1; i >= 0; i--) {
-      if (_is_live_index(p_nav, (guint)i)) {
+      if (_is_pickable(p_nav, (guint)i)) {
          return (i);
       }
    }
@@ -505,12 +573,122 @@ _keep_removed_listed(Navigator *p_nav, GPtrArray *p_old) {
    g_hash_table_unref(p_listed);
 }
 
+/* Casefolded whitespace-separated fragments of c_query, or NULL when the
+ * query is empty. A fragment matches as a substring of a basename. Several
+ * fragments match a name that contains ANY of them: the prompt is where
+ * the names to keep are typed. */
+static GPtrArray *
+_name_needles(const char *c_query) {
+   if (c_query == NULL) {
+      return (NULL);
+   }
+   char *c_fold = g_utf8_casefold(c_query, -1);
+   if (c_fold == NULL) {
+      char *c_valid = g_utf8_make_valid(c_query, -1);
+      c_fold        = g_utf8_casefold(c_valid, -1);
+      g_free(c_valid);
+   }
+   if (c_fold == NULL) {
+      return (NULL);
+   }
+   GPtrArray *p_out = g_ptr_array_new_with_free_func(g_free);
+   char     **pp    = g_strsplit_set(c_fold, " \t\r\n", 0);
+   for (guint u_i = 0; pp[u_i] != NULL; u_i++) {
+      if (pp[u_i][0] != '\0') {
+         g_ptr_array_add(p_out, g_strdup(pp[u_i]));
+      }
+   }
+   g_strfreev(pp);
+   g_free(c_fold);
+   if (p_out->len == 0) {
+      g_ptr_array_unref(p_out);
+      return (NULL);
+   }
+   return (p_out);
+}
+
+/* The basename as the grid prints it, casefolded, so a query matches what
+ * the user sees. Caller frees. */
+static char *
+_fold_basename(const char *c_name) {
+   char *c_disp = g_filename_display_name(c_name);
+   char *c_fold = g_utf8_casefold(c_disp, -1);
+   g_free(c_disp);
+   return (c_fold);
+}
+
+static gboolean
+_folded_has_needle(const char *c_fold, GPtrArray *p_needles) {
+   if (c_fold == NULL) {
+      return (FALSE);
+   }
+   for (guint u_i = 0; u_i < p_needles->len; u_i++) {
+      const char *c_needle = (const char *)g_ptr_array_index(p_needles, u_i);
+      if (strstr(c_fold, c_needle) != NULL) {
+         return (TRUE);
+      }
+   }
+   return (FALSE);
+}
+
+static gboolean
+_file_name_matches(Navigator *p_nav, GFile *p_file) {
+   if (p_nav->p_needles == NULL) {
+      return (TRUE);
+   }
+   char    *c_base = g_file_get_basename(p_file);
+   char    *c_fold = (c_base != NULL) ? _fold_basename(c_base) : NULL;
+   gboolean b_ok   = _folded_has_needle(c_fold, p_nav->p_needles);
+   g_free(c_fold);
+   g_free(c_base);
+   return (b_ok);
+}
+
+/* Rebuild p_shown from p_files. NULL when there is nothing to hide, so
+ * the unfiltered listing keeps the numbering it always had. */
+static void
+_rebuild_shown(Navigator *p_nav) {
+   g_clear_pointer(&p_nav->p_shown, g_array_unref);
+   if (p_nav->p_needles == NULL) {
+      return;
+   }
+   p_nav->p_shown = g_array_new(FALSE, FALSE, sizeof(guint));
+   for (guint u_i = 0; u_i < p_nav->p_files->len; u_i++) {
+      GFile *p_file = (GFile *)g_ptr_array_index(p_nav->p_files, u_i);
+      if (_file_name_matches(p_nav, p_file)) {
+         g_array_append_val(p_nav->p_shown, u_i);
+      }
+   }
+}
+
+/* The cursor names a file the filter hid, or it was parked because
+ * nothing matched: move it to the nearest file the view can show.
+ * With no filter, a cursor already on a file stays put -- a rescan may
+ * have put it back on a removed placeholder, and that is not this
+ * function's to undo. A clear that parked it (-1) lands on a file again. */
+static void
+_clamp_to_shown(Navigator *p_nav) {
+   if (p_nav->p_shown == NULL && p_nav->i_current >= 0) {
+      return;
+   }
+   if (p_nav->i_current >= 0 && _is_pickable(p_nav, (guint)p_nav->i_current)) {
+      return;
+   }
+   gint i_from      = (p_nav->i_current < 0) ? 0 : p_nav->i_current;
+   p_nav->i_current = _nearest_live_index(p_nav, i_from);
+}
+
 /* Re-read the directory, filter, hide-raw, sort, and commit; keep the current
  * file by path, falling back to the nearest by position if it is gone. On an
  * enumerate failure the listing is emptied (the folder is gone or
- * unreadable) and navigator_get_error() says why. */
+ * unreadable) and navigator_get_error() says why. The name filter is applied
+ * again at the end, and the cursor leaves a file it hid. */
 static void
 _relist(Navigator *p_nav) {
+   /* Drop the previous filter view first: its indexes name the listing
+    * this replace throws away. The query stays; the view is rebuilt once
+    * the new listing (removed placeholders included) is in place. */
+   g_clear_pointer(&p_nav->p_shown, g_array_unref);
    GHashTable *p_jpeg_stems =
       g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
    GPtrArray *p_entries = _enumerate_entries(p_nav, p_jpeg_stems);
@@ -538,6 +716,8 @@ _relist(Navigator *p_nav) {
    _prune_marks(p_nav);
    _keep_removed_listed(p_nav, p_old);
    _restore_cursor(p_nav, p_keep, i_old);
+   _rebuild_shown(p_nav);
+   _clamp_to_shown(p_nav);
    g_clear_object(&p_keep);
    g_ptr_array_unref(p_old);
    g_ptr_array_unref(p_entries);
@@ -755,6 +935,9 @@ navigator_dispose(GObject *p_obj) {
    g_clear_pointer(&p_nav->p_touched, g_hash_table_unref);
    g_clear_pointer(&p_nav->p_modified, g_hash_table_unref);
    g_clear_pointer(&p_nav->p_files, g_ptr_array_unref);
+   g_clear_pointer(&p_nav->p_shown, g_array_unref);
+   g_clear_pointer(&p_nav->p_needles, g_ptr_array_unref);
+   g_clear_pointer(&p_nav->c_name_filter, g_free);
    g_clear_pointer(&p_nav->p_subdirs, g_ptr_array_unref);
    g_clear_object(&p_nav->p_dir);
    g_clear_object(&p_nav->p_last_mark);
@@ -849,20 +1032,27 @@ navigator_get_dir(Navigator *p_nav) {
 guint
 navigator_get_count(Navigator *p_nav) {
    g_return_val_if_fail(GGAZE_IS_NAVIGATOR(p_nav), 0);
+   if (p_nav->p_shown != NULL) {
+      return (p_nav->p_shown->len);
+   }
    return (p_nav->p_files->len);
 }
 
 GFile *
 navigator_get_file(Navigator *p_nav, guint u_index) {
    g_return_val_if_fail(GGAZE_IS_NAVIGATOR(p_nav), NULL);
-   g_return_val_if_fail(u_index < p_nav->p_files->len, NULL);
-   return ((GFile *)g_ptr_array_index(p_nav->p_files, u_index));
+   guint u_file = 0;
+   g_return_val_if_fail(_files_index(p_nav, u_index, &u_file), NULL);
+   return ((GFile *)g_ptr_array_index(p_nav->p_files, u_file));
 }
 
 gint
 navigator_get_current_index(Navigator *p_nav) {
    g_return_val_if_fail(GGAZE_IS_NAVIGATOR(p_nav), -1);
-   return (p_nav->i_current);
+   if (p_nav->i_current < 0) {
+      return (-1);
+   }
+   return (_shown_pos(p_nav, p_nav->i_current));
 }
 
 GFile *
@@ -895,7 +1085,7 @@ navigator_get_live_position(Navigator *p_nav) {
    guint u_pos = 0;
    for (guint u_i = 0;
         u_i <= (guint)p_nav->i_current && u_i < p_nav->p_files->len; u_i++) {
-      if (_is_live_index(p_nav, u_i)) {
+      if (_is_pickable(p_nav, u_i)) {
          u_pos++;
       }
    }
@@ -909,12 +1099,12 @@ navigator_get_live_position(Navigator *p_nav) {
 guint
 navigator_get_remaining(Navigator *p_nav) {
    g_return_val_if_fail(GGAZE_IS_NAVIGATOR(p_nav), 0);
-   if (g_hash_table_size(p_nav->p_removed) == 0) {
+   if (p_nav->p_shown == NULL && g_hash_table_size(p_nav->p_removed) == 0) {
       return (p_nav->p_files->len); /* the common case, without the walk */
    }
    guint u_live = 0;
    for (guint u_i = 0; u_i < p_nav->p_files->len; u_i++) {
-      if (_is_live_index(p_nav, u_i)) {
+      if (_is_pickable(p_nav, u_i)) {
          u_live++;
       }
    }
@@ -1003,29 +1193,38 @@ navigator_set_removal_pending(Navigator *p_nav, GFile *p_file,
    }
 }
 
+/* u_file is a p_files index. Refuses a removed entry and one the name
+ * filter hides: current is what every per-image action acts on. */
+static gboolean
+_set_file_current(Navigator *p_nav, guint u_file) {
+   if (!_is_pickable(p_nav, u_file)) {
+      return (FALSE);
+   }
+   if (p_nav->i_current == (gint)u_file) {
+      return (FALSE);
+   }
+   p_nav->i_current = (gint)u_file;
+   _emit_changed(p_nav, GGAZE_NAV_CURSOR);
+   return (TRUE);
+}
+
 gboolean
 navigator_set_current(Navigator *p_nav, guint u_index) {
    g_return_val_if_fail(GGAZE_IS_NAVIGATOR(p_nav), FALSE);
-   /* Never a removed entry: its file is gone, and current is what every
-    * per-image action acts on (the grid's highlight could land on a
-    * placeholder and ask for it). */
-   if (!_is_live_index(p_nav, u_index)) {
+   /* u_index is a public listing index (the filtered view). */
+   guint u_file = 0;
+   if (!_files_index(p_nav, u_index, &u_file)) {
       return (FALSE);
    }
-   if (p_nav->i_current == (gint)u_index) {
-      return (FALSE);
-   }
-   p_nav->i_current = (gint)u_index;
-   _emit_changed(p_nav, GGAZE_NAV_CURSOR);
-   return (TRUE);
+   return (_set_file_current(p_nav, u_file));
 }
 
 gboolean
 navigator_set_current_file(Navigator *p_nav, GFile *p_file) {
    g_return_val_if_fail(GGAZE_IS_NAVIGATOR(p_nav), FALSE);
    gint i = _find_index_by_file(p_nav, p_file);
-   if (i < 0 || !_is_live_index(p_nav, (guint)i)) {
-      return (FALSE); /* not listed, or a removed entry (see above) */
+   if (i < 0 || !_is_pickable(p_nav, (guint)i)) {
+      return (FALSE); /* not listed, removed, or hidden by the filter */
    }
    if (p_nav->i_current == i) {
       return (FALSE);
@@ -1044,7 +1243,7 @@ navigator_set_current_file(Navigator *p_nav, GFile *p_file) {
  * the last image does) used to park here with live images in front of it. */
 static gboolean
 _leave_removed_cursor(Navigator *p_nav) {
-   if (p_nav->i_current < 0 || _is_live_index(p_nav, (guint)p_nav->i_current)) {
+   if (p_nav->i_current < 0 || _is_pickable(p_nav, (guint)p_nav->i_current)) {
       return (FALSE);
    }
    p_nav->i_current = _nearest_live_index(p_nav, p_nav->i_current);
@@ -1080,7 +1279,7 @@ _advance(Navigator *p_nav, gint i_delta) {
          }
          i_cand = (i_cand < 0) ? i_cand + i_n : i_cand - i_n;
       }
-      if (_is_live_index(p_nav, (guint)i_cand)) {
+      if (_is_pickable(p_nav, (guint)i_cand)) {
          if (i_cand == p_nav->i_current) {
             return (FALSE); /* the only live entry is the current one */
          }
@@ -1115,8 +1314,8 @@ _goto_edge(Navigator *p_nav, gboolean b_first) {
    gint i_n = (gint)p_nav->p_files->len;
    for (gint i = 0; i < i_n; i++) {
       guint u_idx = (guint)(b_first ? i : i_n - 1 - i);
-      if (_is_live_index(p_nav, u_idx)) {
-         return (navigator_set_current(p_nav, u_idx));
+      if (_is_pickable(p_nav, u_idx)) {
+         return (_set_file_current(p_nav, u_idx));
       }
    }
    /* No live entry: park at -1 if the cursor is on a removed one. */
@@ -1201,6 +1400,68 @@ navigator_set_hide_raw(Navigator *p_nav, gboolean b_hide_raw) {
    _emit_changed(p_nav, GGAZE_NAV_LISTING | GGAZE_NAV_CURSOR);
 }
 
+gboolean
+navigator_name_matches(const char *c_basename, const char *c_query) {
+   GPtrArray *p_needles = _name_needles(c_query);
+   if (p_needles == NULL) {
+      return (TRUE); /* a blank query keeps every name */
+   }
+   if (c_basename == NULL) {
+      g_ptr_array_unref(p_needles);
+      return (FALSE);
+   }
+   char    *c_fold = _fold_basename(c_basename);
+   gboolean b_ok   = _folded_has_needle(c_fold, p_needles);
+   g_free(c_fold);
+   g_ptr_array_unref(p_needles);
+   return (b_ok);
+}
+
+const char *
+navigator_get_name_filter(Navigator *p_nav) {
+   g_return_val_if_fail(GGAZE_IS_NAVIGATOR(p_nav), NULL);
+   return (p_nav->c_name_filter);
+}
+
+/* TRUE when the two files are the same path, NULLs included. */
+static gboolean
+_same_current(GFile *p_a, GFile *p_b) {
+   if (p_a == NULL || p_b == NULL) {
+      return (p_a == p_b);
+   }
+   return (g_file_equal(p_a, p_b));
+}
+
+void
+navigator_set_name_filter(Navigator *p_nav, const char *c_query) {
+   g_return_if_fail(GGAZE_IS_NAVIGATOR(p_nav));
+   GPtrArray *p_needles = _name_needles(c_query);
+   char      *c_store   = NULL;
+   if (p_needles != NULL && c_query != NULL) {
+      c_store = g_strdup(c_query);
+      g_strstrip(c_store);
+   }
+   if (g_strcmp0(p_nav->c_name_filter, c_store) == 0) {
+      g_free(c_store);
+      g_clear_pointer(&p_needles, g_ptr_array_unref);
+      return;
+   }
+   g_free(p_nav->c_name_filter);
+   p_nav->c_name_filter = c_store;
+   g_clear_pointer(&p_nav->p_needles, g_ptr_array_unref);
+   p_nav->p_needles = p_needles;
+
+   GFile *p_before = navigator_get_current(p_nav);
+   if (p_before != NULL) {
+      g_object_ref(p_before);
+   }
+   _rebuild_shown(p_nav);
+   _clamp_to_shown(p_nav);
+   gboolean b_moved = !_same_current(p_before, navigator_get_current(p_nav));
+   g_clear_object(&p_before);
+   _emit_changed(p_nav, GGAZE_NAV_LISTING | (b_moved ? GGAZE_NAV_CURSOR : 0));
+}
+
 /* --- marks --------------------------------------------------------------- */
 
 gboolean
@@ -1256,7 +1517,9 @@ navigator_mark_range(Navigator *p_nav, GFile *p_from, GFile *p_to) {
    gint i_lo = MIN(i_a, i_b);
    gint i_hi = MAX(i_a, i_b);
    for (gint i = i_lo; i <= i_hi; i++) {
-      _mark_index(p_nav, (guint)i);
+      if (_is_shown_index(p_nav, (guint)i)) {
+         _mark_index(p_nav, (guint)i);
+      }
    }
    _emit_changed(p_nav, GGAZE_NAV_MARKS);
 }
@@ -1275,13 +1538,15 @@ navigator_extend_marks(Navigator *p_nav, GFile *p_anchor, GFile *p_from,
    gint i_hi = MAX(i_a, i_new);
    /* What the old stretch covered and the new one does not: given back. */
    for (gint i = MIN(i_a, i_old); i <= MAX(i_a, i_old); i++) {
-      if (i < i_lo || i > i_hi) {
+      if ((i < i_lo || i > i_hi) && _is_shown_index(p_nav, (guint)i)) {
          g_hash_table_remove(p_nav->p_marks,
                              g_ptr_array_index(p_nav->p_files, (guint)i));
       }
    }
    for (gint i = i_lo; i <= i_hi; i++) {
-      _mark_index(p_nav, (guint)i);
+      if (_is_shown_index(p_nav, (guint)i)) {
+         _mark_index(p_nav, (guint)i);
+      }
    }
    if (p_nav->p_last_mark != NULL &&
        !g_hash_table_contains(p_nav->p_marks, p_nav->p_last_mark)) {
@@ -1299,8 +1564,10 @@ navigator_unmark_range(Navigator *p_nav, GFile *p_from, GFile *p_to) {
       return;
    }
    for (gint i = MIN(i_a, i_b); i <= MAX(i_a, i_b); i++) {
-      g_hash_table_remove(p_nav->p_marks,
-                          g_ptr_array_index(p_nav->p_files, (guint)i));
+      if (_is_shown_index(p_nav, (guint)i)) {
+         g_hash_table_remove(p_nav->p_marks,
+                             g_ptr_array_index(p_nav->p_files, (guint)i));
+      }
    }
    if (p_nav->p_last_mark != NULL &&
        !g_hash_table_contains(p_nav->p_marks, p_nav->p_last_mark)) {
@@ -1313,7 +1580,9 @@ void
 navigator_mark_all(Navigator *p_nav) {
    g_return_if_fail(GGAZE_IS_NAVIGATOR(p_nav));
    for (guint u_i = 0; u_i < p_nav->p_files->len; u_i++) {
-      _mark_index(p_nav, u_i);
+      if (_is_shown_index(p_nav, u_i)) {
+         _mark_index(p_nav, u_i);
+      }
    }
    _emit_changed(p_nav, GGAZE_NAV_MARKS);
 }

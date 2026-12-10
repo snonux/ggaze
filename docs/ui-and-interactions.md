@@ -9,7 +9,8 @@ image-app users.
 
 The **KISS** part — things gthumb has that ggaze deliberately drops:
 - No folder/sidebar tree (single folder; you point ggaze at a path).
-- No catalogs, albums, tags, or search bar.
+- No catalogs, albums, or tags. `/` filters the open folder by image name;
+  it does not search other folders.
 - No status bar clutter — the header title carries the filename, `n/total`
   and `✓ N marked`.
 - No batch-tools or editing toolbars; every edit lives in one narrow side
@@ -23,7 +24,8 @@ The **KISS** part — things gthumb has that ggaze deliberately drops:
   - **Large view** — `GgazeViewer`: the single-image canvas, fills the window.
 - A header bar above them (always there; hidden in fullscreen) — its title
   is `filename · n/total`, plus `· N marked` when marks exist, with a `✓`
-  in front of the count when the image on screen is one of them.
+  in front of the count when the image on screen is one of them, plus
+  `· /query` while a name filter is on.
 - Header bar actions (icons): prev, next, toggle-grid on the left;
   slideshow, fullscreen and the menu on the right. Everything else a key
   does is in the menu (below); sort order, background and the other
@@ -39,7 +41,14 @@ The **KISS** part — things gthumb has that ggaze deliberately drops:
   grid.
 - **Sub-folders**: the grid shows the open folder's sub-folders as folder
   cells ahead of the images (sorted by name; dot-folders such as `.Trash`
-  are left out, a symlink to a folder counts). `Enter` or a double-click on
+  are left out, a symlink to a folder counts). A cell previews an image
+  from inside that folder: the first one in the current sort (RAW sidecars
+  hidden the same way as the listing), or, when the folder has no image of
+  its own, the first image a depth-first walk of its sub-folders finds
+  (name order, dot-folders skipped, symlink cycles not re-entered). The
+  preview is that image's ordinary thumbnail, with a small folder badge.
+  Until it is ready, and when the walk finds nothing, the cell shows the
+  folder icon. `..` stays an up arrow. `Enter` or a double-click on
   one opens it in the grid; from there a `..` cell (and `Backspace`) leads
   back up, with the highlight back on the folder that was left. The way up
   ends at the folder that was opened from outside (CLI, `o`/`O`, a drop) —
@@ -171,7 +180,7 @@ the table in `shortcuts.c` binds is not written here.
 | `g` / `Home`   | first image |
 | `Shift+g` / `End` | last image |
 | `Enter`        | grid → large (open highlighted) |
-| `Esc`          | one step back: stop slideshow → cancel a crop/straighten tool → close the edit panel (the edit stays; large view only — beside the grid the panel is hidden and `Esc` skips it) → leave fullscreen → clear marks → large → grid; in the grid a second `Esc` within 2 s quits (the order `_action_back` in window.c implements). **`Esc` never discards an edit** — `x` does |
+| `Esc`          | one step back: stop slideshow → cancel a crop/straighten tool → close the edit panel (the edit stays; large view only — beside the grid the panel is hidden and `Esc` skips it) → leave fullscreen → clear a name filter whose prompt is already closed → clear marks → large → grid; in the grid a second `Esc` within 2 s quits (the order `_action_back` in window.c implements). While the `/` prompt is open, `Esc` is the prompt's own key: it clears the filter and closes the prompt, and this chain does not run. **`Esc` never discards an edit** — `x` does |
 | `t`            | toggle grid ↔ large |
 | `+` / `=`, `Ctrl++` / `Ctrl+=`, `keypad +` | zoom in (large) / grow thumbnails (grid) |
 | `-` / `_`, `Ctrl+-`, `keypad -` | zoom out (large) / shrink thumbnails (grid) |
@@ -181,6 +190,7 @@ the table in `shortcuts.c` binds is not written here.
 | `s` / `Ctrl+s` | save an edited copy (GEGL); no auto-save |
 | `Shift+s` / `F5` | start / stop slideshow (large view; any navigation key, a swipe and a navigate-mode wheel notch stop it) |
 | `i`            | show / hide the info card (hides itself after 5 s; follows `h` / `l` while it is up) |
+| `/`            | filter the open folder by image name. A prompt replaces the header title (placeholder "Image names"). Type fragments of the names to keep: case does not matter, and several words keep a file whose name contains any of them. `Enter` (or clicking away) keeps the filter and closes the prompt; `Esc` clears it. Folders stay listed. While a filter is on the title shows `· /query`, and `/` again reopens the prompt with that text selected. Opening another folder clears it. A folder where nothing matches says so, and `Esc` (prompt already closed) clears the filter before it clears marks |
 | `d` / `Delete` | move the marked images (else the current one) to `.Trash` (status line offers `u`), then next; `u` restores the whole batch, another `u` the `d` before it |
 | `Shift+d` / `Shift+Delete` | delete permanently (no trash), then next; no undo. Acts on the marked images if there are any and then asks first (also for a single marked image that is not the one on screen); the image on screen alone is deleted without a question |
 | `Shift+e`      | empty this folder's `.Trash` (confirm dialog; no undo) |
@@ -210,10 +220,13 @@ the table in `shortcuts.c` binds is not written here.
 
 `Esc` is *contextual back*, one step per press, in the order of its row
 above: a running slideshow stops; a crop / straighten tool is cancelled; an
-open edit panel closes (the edit stays); fullscreen is left; marks are
-cleared (the status line says how many, and that `Backspace` goes back
+open edit panel closes (the edit stays); fullscreen is left; a name filter
+whose prompt is already closed is cleared (the status line says so); marks
+are cleared (the status line says how many, and that `Backspace` goes back
 without clearing them); the large view returns to the grid; and in the
-grid a second `Esc` within a moment quits. `q` always quits outright.
+grid a second `Esc` within a moment quits. While the `/` prompt itself is
+open, `Esc` clears that filter and closes the prompt instead of taking any
+of these steps. `q` always quits outright.
 
 Caps Lock never turns a letter into its Shift chord: with it on, `h` still
 moves the crop rectangle (`Shift+h` grows it), `a` is still the tool's
@@ -1044,7 +1057,8 @@ folder, Refresh folder, Back / parent folder · Copy, Move, Open in external
 program, Run script, Edit panel, Crop, Straighten, Rotate left / right, Save
 edited copy, Revert all edits, Undo / Redo edit · Trash, Delete permanently,
 Undo, Empty Trash · First / Last image, Mark / unmark, Mark range, Mark all
-· Toggle large / grid, Fullscreen, Slideshow, Info overlay, Zoom in / out,
+· Toggle large / grid, Filter by name, Fullscreen, Slideshow, Info overlay,
+Zoom in / out,
 Fit / 100% · Preferences, Keyboard shortcuts, About ggaze, Quit. The list
 is one table in `window.c` (`_MENU_SECTIONS`); the labels and keys come
 from the shortcuts table. Sort order, background colour and the
