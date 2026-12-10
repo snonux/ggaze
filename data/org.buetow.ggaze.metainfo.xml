@@ -35,6 +35,13 @@
   </recommends>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.2.2" date="2026-12-10">
+      <description>
+        <p>Folder cells show a picture from inside the folder, searching
+        sub-folders when the folder itself has none. Press / to filter the
+        open folder by image name.</p>
+      </description>
+    </release>
     <release version="0.2.1" date="2026-10-15">
       <description>
         <p>Browse sub-folders, keep the grid stable while culling, move by
