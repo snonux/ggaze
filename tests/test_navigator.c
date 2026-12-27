@@ -1030,6 +1030,94 @@ test_remove_before_cursor(void) {
    ggtest_cleanup_temp_dir(c_dir);
 }
 
+/* Removing a hidden file shifts both matches in the underlying listing. */
+static void
+test_remove_hidden(void) {
+   char *c_dir = make_temp_dir();
+   touch_file(c_dir, "a.png");
+   touch_file(c_dir, "b.jpg");
+   touch_file(c_dir, "c.jpg");
+   GFile     *p_dir = g_file_new_for_path(c_dir);
+   Navigator *p_nav = navigator_new(p_dir, GGAZE_SORT_NAME, TRUE, TRUE);
+   GFile     *p_a   = file_ref(c_dir, "a.png");
+   navigator_toggle_mark(p_nav, navigator_get_file(p_nav, 2));
+   navigator_toggle_mark(p_nav, p_a);
+   navigator_set_name_filter(p_nav, ".jpg");
+
+   g_assert_true(navigator_remove(p_nav, p_a));
+   g_assert_false(navigator_remove(p_nav, p_a));
+   g_assert_cmpuint(navigator_get_count(p_nav), ==, 2);
+   assert_name(navigator_get_file(p_nav, 0), "b.jpg");
+   assert_name(navigator_get_file(p_nav, 1), "c.jpg");
+   assert_name(navigator_get_current(p_nav), "b.jpg");
+   g_assert_cmpint(navigator_get_current_index(p_nav), ==, 0);
+   g_assert_cmpuint(navigator_get_mark_count(p_nav), ==, 1);
+   g_assert_true(navigator_is_marked(p_nav, navigator_get_file(p_nav, 1)));
+   g_assert_null(navigator_get_last_mark(p_nav));
+
+   navigator_delete(p_nav);
+   g_object_unref(p_a);
+   g_object_unref(p_dir);
+   ggtest_cleanup_temp_dir(c_dir);
+}
+
+/* Fall forward past a hidden neighbour and a placeholder, then back. */
+static void
+test_remove_filtered_current(void) {
+   char *c_dir = make_temp_dir();
+   touch_file(c_dir, "a.jpg");
+   touch_file(c_dir, "b.jpg");
+   touch_file(c_dir, "c.png");
+   touch_file(c_dir, "d.jpg");
+   touch_file(c_dir, "e.jpg");
+   GFile     *p_dir = g_file_new_for_path(c_dir);
+   Navigator *p_nav = navigator_new(p_dir, GGAZE_SORT_NAME, TRUE, TRUE);
+   navigator_set_name_filter(p_nav, ".jpg");
+   navigator_mark_removed(p_nav, navigator_get_file(p_nav, 2));
+   g_assert_true(navigator_set_current(p_nav, 1));
+
+   g_assert_true(navigator_remove(p_nav, navigator_get_current(p_nav)));
+   assert_name(navigator_get_current(p_nav), "e.jpg");
+   g_assert_cmpint(navigator_get_current_index(p_nav), ==, 2);
+   g_assert_cmpuint(navigator_get_count(p_nav), ==, 3);
+   g_assert_cmpuint(navigator_get_remaining(p_nav), ==, 2);
+   g_assert_cmpuint(navigator_get_live_position(p_nav), ==, 2);
+
+   g_assert_true(navigator_remove(p_nav, navigator_get_current(p_nav)));
+   assert_name(navigator_get_current(p_nav), "a.jpg");
+   g_assert_cmpint(navigator_get_current_index(p_nav), ==, 0);
+   g_assert_cmpuint(navigator_get_remaining(p_nav), ==, 1);
+   assert_name(navigator_get_file(p_nav, 1), "d.jpg");
+
+   navigator_delete(p_nav);
+   g_object_unref(p_dir);
+   ggtest_cleanup_temp_dir(c_dir);
+}
+
+static void
+test_remove_only_match(void) {
+   char *c_dir = make_temp_dir();
+   touch_file(c_dir, "a.jpg");
+   touch_file(c_dir, "b.png");
+   GFile     *p_dir = g_file_new_for_path(c_dir);
+   Navigator *p_nav = navigator_new(p_dir, GGAZE_SORT_NAME, TRUE, TRUE);
+   navigator_set_name_filter(p_nav, ".jpg");
+
+   g_assert_true(navigator_remove(p_nav, navigator_get_current(p_nav)));
+   g_assert_cmpuint(navigator_get_count(p_nav), ==, 0);
+   g_assert_cmpuint(navigator_get_remaining(p_nav), ==, 0);
+   g_assert_cmpuint(navigator_get_live_position(p_nav), ==, 0);
+   g_assert_cmpint(navigator_get_current_index(p_nav), ==, -1);
+   g_assert_null(navigator_get_current(p_nav));
+   g_assert_false(navigator_next(p_nav));
+   navigator_set_name_filter(p_nav, NULL);
+   assert_name(navigator_get_current(p_nav), "b.png");
+
+   navigator_delete(p_nav);
+   g_object_unref(p_dir);
+   ggtest_cleanup_temp_dir(c_dir);
+}
+
 /* --- navigation over removed/dimmed entries (fu0) --------------------- */
 
 /* next/prev skip removed (dimmed) entries and land on a live one. With three
@@ -1614,6 +1702,10 @@ main(int i_argc, char **c_argv) {
    g_test_add_func("/navigator/remove", test_remove_clears_mark_and_falls_back);
    g_test_add_func("/navigator/remove_before_cursor",
                    test_remove_before_cursor);
+   g_test_add_func("/navigator/remove_hidden", test_remove_hidden);
+   g_test_add_func("/navigator/remove_filtered_current",
+                   test_remove_filtered_current);
+   g_test_add_func("/navigator/remove_only_match", test_remove_only_match);
    g_test_add_func("/navigator/monitor_add", test_monitor_add);
    g_test_add_func("/navigator/subdirs", test_subdirs);
    g_test_add_func("/navigator/extend_marks", test_extend_marks);
