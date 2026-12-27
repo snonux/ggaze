@@ -38,13 +38,20 @@ GtkWidget *ggaze_grid_new(Navigator *p_nav, Thumbnail *p_thumb, int i_size,
  * iff navigator.current changed SYNCHRONOUSLY as a result, mirroring
  * navigator_set_current_file's own contract; FALSE covers both "no-op" and
  * "deferred behind an async prompt" (the change still applies once the
- * prompt resolves). */
+ * prompt resolves). To approve, call ggaze_grid_apply_selection with
+ * the same files, now or later. p_extend_from is the starting cell of
+ * this Shift step, NULL for an ordinary move. Both files are borrowed. */
 typedef gboolean (*GgazeGridSelectFunc)(GgazeGrid *p_grid, GFile *p_file,
+                                        GFile   *p_extend_from,
                                         gpointer p_user_data);
+
+/* Apply an approved move. Only a successful move extends the marks. */
+gboolean ggaze_grid_apply_selection(GgazeGrid *p_grid, GFile *p_file,
+                                    GFile *p_extend_from);
 
 /* Install the select gate (call once, right after ggaze_grid_new). Every
  * grid selection call site routes through fn when one is installed; falls
- * back to calling navigator_set_current_file() directly when none is (so a
+ * back to applying the selection directly when none is (so a
  * grid built without a gate-aware owner still works, e.g. a future
  * standalone test). */
 void ggaze_grid_set_select_func(GgazeGrid *p_grid, GgazeGridSelectFunc fn,

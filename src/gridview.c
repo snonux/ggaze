@@ -62,6 +62,7 @@ struct _GgazeGrid {
                              * NULL: nothing */
    int                 i_size;
    gboolean            b_hide_trashed;
+   gboolean            b_extending; /* applying an approved Shift move */
    guint               u_nav_handler;
    guint               u_visible_idle; /* queued viewport thumbnail scan */
    GCancellable       *p_cancel;  /* cancels pending thumbnails on dispose */
@@ -329,15 +330,14 @@ _cell_data(GtkWidget *p_pic) {
 /* Route a navigator.current change request through the installed select gate
  * (see gridview.h GgazeGridSelectFunc), so a window-level dirty-preview
  * prompt can run before the navigator's "changed" signal actually fires.
- * Falls back to calling navigator_set_current_file() directly when no gate
- * is installed. Every call site that used to call
- * navigator_set_current_file() straight now goes through this instead. */
+ * Without a gate the move is approved immediately. */
 static gboolean
-_grid_select(GgazeGrid *p_grid, GFile *p_file) {
+_grid_select(GgazeGrid *p_grid, GFile *p_file, GFile *p_extend_from) {
    if (p_grid->fn_select != NULL) {
-      return (p_grid->fn_select(p_grid, p_file, p_grid->p_select_data));
+      return (p_grid->fn_select(p_grid, p_file, p_extend_from,
+                                p_grid->p_select_data));
    }
-   return (navigator_set_current_file(p_grid->p_nav, p_file));
+   return (ggaze_grid_apply_selection(p_grid, p_file, p_extend_from));
 }
 
 /* --- thumbnail request --------------------------------------------------- */
@@ -959,7 +959,7 @@ _on_child_activated(GtkFlowBox *p_flow, GtkFlowBoxChild *p_child,
    }
    GFile *p_file = (GFile *)g_object_get_data(G_OBJECT(p_child), "file");
    if (p_file != NULL) {
-      _grid_select(p_grid, p_file);
+      _grid_select(p_grid, p_file, NULL);
    }
    g_signal_emit(p_grid, u_activate_signal, 0);
 }
@@ -1004,7 +1004,7 @@ ggaze_grid_mark_at_pos(GgazeGrid *p_grid, gint i_x, gint i_y) {
    gtk_flow_box_select_child(GTK_FLOW_BOX(p_grid->p_flow), p_child);
    GFile *p_file = _cell_file(GTK_WIDGET(p_child));
    if (p_file != NULL) {
-      _grid_select(p_grid, p_file);
+      _grid_select(p_grid, p_file, NULL);
    }
    g_signal_emit(p_grid, u_mark_signal, 0);
    return (TRUE);
@@ -1106,7 +1106,7 @@ ggaze_grid_sync_current(GgazeGrid *p_grid) {
    if (p_file == NULL) {
       return (FALSE);
    }
-   return (_grid_select(p_grid, p_file));
+   return (_grid_select(p_grid, p_file, NULL));
 }
 
 /* Running best-match for _nearest_cell_in_row_direction's walk. */
@@ -1206,7 +1206,7 @@ _move_cursor_rows(GgazeGrid *p_grid, GtkWidget *p_cur, int i_dy, int i_rows) {
    }
    GFile *p_f = _cell_file(p_best);
    if (p_f != NULL) {
-      _grid_select(p_grid, p_f);
+      _grid_select(p_grid, p_f, NULL);
    }
    return (p_best);
 }
@@ -1289,16 +1289,38 @@ ggaze_grid_extend_selection(GgazeGrid *p_grid, int i_dx, int i_dy) {
    if (p_target == NULL) {
       return;
    }
-   if (p_grid->p_ext_anchor == NULL || p_grid->p_ext_cursor == NULL ||
-       !g_file_equal(p_grid->p_ext_cursor, p_from)) {
-      g_set_object(&p_grid->p_ext_anchor, p_from); /* a new run starts here */
+   _grid_select(p_grid, p_target, p_from);
+}
+
+gboolean
+ggaze_grid_apply_selection(GgazeGrid *p_grid, GFile *p_target, GFile *p_from) {
+   g_return_val_if_fail(GGAZE_IS_GRID(p_grid), FALSE);
+   if (p_grid->p_nav == NULL) {
+      return (FALSE);
    }
-   g_object_ref(p_target); /* the marks' "changed" must not take it away */
-   navigator_extend_marks(p_grid->p_nav, p_grid->p_ext_anchor, p_from,
-                          p_target);
-   g_set_object(&p_grid->p_ext_cursor, p_target);
-   _grid_select(p_grid, p_target);
+   if (p_from == NULL) {
+      return (navigator_set_current_file(p_grid->p_nav, p_target));
+   }
+
+   /* The target may have disappeared while the prompt was up. Keep the
+    * old range through the synchronous cursor signal until we know. */
+   g_object_ref(p_from);
+   g_object_ref(p_target);
+   p_grid->b_extending = TRUE;
+   gboolean b_moved    = navigator_set_current_file(p_grid->p_nav, p_target);
+   p_grid->b_extending = FALSE;
+   if (b_moved) {
+      if (p_grid->p_ext_anchor == NULL || p_grid->p_ext_cursor == NULL ||
+          !g_file_equal(p_grid->p_ext_cursor, p_from)) {
+         g_set_object(&p_grid->p_ext_anchor, p_from);
+      }
+      g_set_object(&p_grid->p_ext_cursor, p_target);
+      navigator_extend_marks(p_grid->p_nav, p_grid->p_ext_anchor, p_from,
+                             p_target);
+   }
+   g_object_unref(p_from);
    g_object_unref(p_target);
+   return (b_moved);
 }
 
 /* Borrowed pointer to the selected cell's file (NULL if nothing selected). */
@@ -1514,8 +1536,8 @@ _refresh_removed_state(GgazeGrid *p_grid) {
    _foreach_cell(p_grid, _refresh_removed_step, NULL);
 }
 
-/* The cursor moved. If a Shift+cursor selection is up and this was not one
- * of its own moves (those leave current on p_ext_cursor), it was a plain
+/* The cursor moved outside a Shift step. If a Shift+cursor selection is
+ * up and we actually left p_ext_cursor, this was a plain
  * cursor key, a click or any other navigation: the selection is dropped,
  * as in a file manager -- it stays while the keys are merely released, and
  * goes with the next move made without Shift. Only the stretch that run
@@ -1527,7 +1549,7 @@ _end_shift_selection(GgazeGrid *p_grid) {
    }
    GFile *p_cur = navigator_get_current(p_grid->p_nav);
    if (p_cur != NULL && g_file_equal(p_cur, p_grid->p_ext_cursor)) {
-      return; /* the run's own move */
+      return; /* a cursor notification without a change of file */
    }
    GFile *p_anchor = g_steal_pointer(&p_grid->p_ext_anchor);
    GFile *p_end    = g_steal_pointer(&p_grid->p_ext_cursor);
@@ -1548,7 +1570,7 @@ _on_nav_changed(Navigator *p_nav, guint u_flags, gpointer p_data) {
        * Shift move can restore it or a plain move can undo a fresh mark. */
       g_clear_object(&p_grid->p_ext_anchor);
       g_clear_object(&p_grid->p_ext_cursor);
-   } else if ((u_flags & GGAZE_NAV_CURSOR) != 0) {
+   } else if ((u_flags & GGAZE_NAV_CURSOR) != 0 && !p_grid->b_extending) {
       _end_shift_selection(p_grid);
    }
    /* A changed listing is reconciled cell by cell (new, gone, moved or
