@@ -1,4 +1,4 @@
-.TH GGAZE 1 "2026-11-27" "ggaze @VERSION@" "User Commands"
+.TH GGAZE 1 "2026-12-27" "ggaze @VERSION@" "User Commands"
 .SH NAME
 ggaze \- fast native image viewer for culling camera shoots
 .SH SYNOPSIS
@@ -46,6 +46,11 @@ A capital letter is written as its Shift chord (\fBShift+g\fR is \fBG\fR).
 The keys of the edit panel and of the crop and straighten tools work only
 while that panel or tool is on screen; they are absent from a build
 without GEGL.
+.PP
+Press \fB?\fR or \fBF1\fR to search the shortcuts, or \fBF10\fR to search
+the action menu. Type letters in order, skipping any in between.
+Use \fBCtrl+n\fR and \fBCtrl+p\fR to scroll help or move through menu
+results. Press \fBEnter\fR on a menu item to run it, or \fBEsc\fR to close.
 @KEYBINDINGS@
 .SH ENHANCE PRESETS
 Your own presets (Preferences, key \fB,\fR; stored in the \fBenhance\-presets\fR

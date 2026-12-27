@@ -187,24 +187,17 @@ test_unreadable_folder_keeps_its_reason(void) {
    ggtest_cleanup_temp_dir(c_dir);
 }
 
-/* TRUE iff p_model (sections included) has an item for c_action. */
+/* Check the actual actionable rows, including those below the fold. */
 static gboolean
-menu_has_action(GMenuModel *p_model, const char *c_action) {
-   for (int i = 0; i < g_menu_model_get_n_items(p_model); i++) {
-      char *c_item = NULL;
-      if (g_menu_model_get_item_attribute(p_model, i, G_MENU_ATTRIBUTE_ACTION,
-                                          "s", &c_item)) {
-         gboolean b_hit = (g_strcmp0(c_item, c_action) == 0);
-         g_free(c_item);
-         if (b_hit) {
-            return (TRUE);
-         }
-      }
-      GMenuModel *p_sub =
-         g_menu_model_get_item_link(p_model, i, G_MENU_LINK_SECTION);
-      gboolean b_in = (p_sub != NULL) && menu_has_action(p_sub, c_action);
-      g_clear_object(&p_sub);
-      if (b_in) {
+menu_has_action(GtkWidget *p_root, const char *c_action) {
+   if (GTK_IS_ACTIONABLE(p_root) &&
+       g_strcmp0(gtk_actionable_get_action_name(GTK_ACTIONABLE(p_root)),
+                 c_action) == 0) {
+      return (TRUE);
+   }
+   for (GtkWidget *p_c = gtk_widget_get_first_child(p_root); p_c != NULL;
+        p_c            = gtk_widget_get_next_sibling(p_c)) {
+      if (menu_has_action(p_c, c_action)) {
          return (TRUE);
       }
    }
@@ -233,10 +226,11 @@ test_menu_offers_refresh(void) {
    GtkWidget   *p_btn =
       find_menu_button(gtk_window_get_titlebar(GTK_WINDOW(p_win)));
    g_assert_nonnull(p_btn);
-   GMenuModel *p_model = gtk_menu_button_get_menu_model(GTK_MENU_BUTTON(p_btn));
-   g_assert_nonnull(p_model);
-   g_assert_true(menu_has_action(p_model, "win.open")); /* the walk works */
-   g_assert_true(menu_has_action(p_model, "win.refresh"));
+   GtkWidget *p_menu =
+      GTK_WIDGET(gtk_menu_button_get_popover(GTK_MENU_BUTTON(p_btn)));
+   g_assert_nonnull(p_menu);
+   g_assert_true(menu_has_action(p_menu, "win.open")); /* the walk works */
+   g_assert_true(menu_has_action(p_menu, "win.refresh"));
    /* qo4: what else only a key reached -- "every action is reachable two
     * ways" -- plus About. Each must also be an action the window has. */
    static const char *const ALSO[] = {
@@ -245,7 +239,7 @@ test_menu_offers_refresh(void) {
       "win.about",   "win.filter",
    };
    for (gsize u = 0; u < G_N_ELEMENTS(ALSO); u++) {
-      g_assert_true(menu_has_action(p_model, ALSO[u]));
+      g_assert_true(menu_has_action(p_menu, ALSO[u]));
       g_assert_true(g_action_group_has_action(G_ACTION_GROUP(p_win),
                                               ALSO[u] + strlen("win.")));
    }
@@ -258,7 +252,7 @@ test_menu_offers_refresh(void) {
       "win.edit-revert", "win.edit-undo", "win.edit-redo",
    };
    for (gsize u = 0; u < G_N_ELEMENTS(EDIT); u++) {
-      g_assert_cmpint(menu_has_action(p_model, EDIT[u]), ==,
+      g_assert_cmpint(menu_has_action(p_menu, EDIT[u]), ==,
                       GGAZE_HAVE_GEGL ? TRUE : FALSE);
    }
    gtk_window_destroy(GTK_WINDOW(p_win));
@@ -984,6 +978,61 @@ filter_title_widget(GgazeWindow *p_win) {
    return (adw_header_bar_get_title_widget(ADW_HEADER_BAR(p_bar)));
 }
 
+/* A keyboard-opened menu must give the grid Enter back. Otherwise it
+ * activates the header button again after the user dismisses help. */
+static void
+test_menu_focus(void) {
+   char        *c_dir = NULL;
+   GgazeWindow *p_win = open_named_pair(&c_dir);
+   GtkWidget   *p_btn =
+      find_menu_button(gtk_window_get_titlebar(GTK_WINDOW(p_win)));
+   GtkMenuButton *p_menu = GTK_MENU_BUTTON(p_btn);
+   GtkWidget     *p_pop  = GTK_WIDGET(gtk_menu_button_get_popover(p_menu));
+   GtkWidget     *p_grid =
+      gtk_stack_get_child_by_name(ggaze_window_get_stack(p_win), "grid");
+   for (int i = 0; i < 2; i++) {
+      ggtest_fire(p_win, "win.menu");
+      ggtest_drain_main(100);
+      g_assert_true(gtk_widget_get_mapped(p_pop));
+      g_assert_false(has_ggaze_shortcuts(GTK_WIDGET(p_win)));
+      GtkWidget *p_focus = gtk_root_get_focus(GTK_ROOT(p_win));
+      GtkWidget *p_entry =
+         gtk_widget_get_ancestor(p_focus, GTK_TYPE_SEARCH_ENTRY);
+      g_assert_nonnull(p_entry);
+      g_assert_cmpstr(gtk_editable_get_text(GTK_EDITABLE(p_entry)), ==, "");
+      if (i == 0) {
+         gtk_editable_set_text(GTK_EDITABLE(p_entry), "kyb shrt");
+         gtk_menu_button_popdown(p_menu);
+      } else {
+         /* Activate the first match as Enter would. The menu must
+          * release the keyboard to the new prompt, then to the grid. */
+         gtk_editable_set_text(GTK_EDITABLE(p_entry), "fltr name");
+         GtkWidget *p_list = gtk_popover_get_child(GTK_POPOVER(p_pop));
+         g_assert_true(gtk_widget_child_focus(p_list, GTK_DIR_TAB_FORWARD));
+         p_focus = gtk_root_get_focus(GTK_ROOT(p_win));
+         g_assert_true(GTK_IS_BUTTON(p_focus));
+         g_assert_cmpstr(
+            gtk_actionable_get_action_name(GTK_ACTIONABLE(p_focus)), ==,
+            "win.filter");
+         g_assert_true(gtk_widget_activate(p_focus));
+         ggtest_drain_main(400);
+         g_assert_false(gtk_widget_get_mapped(p_pop));
+         GtkWidget *p_filter = filter_title_widget(p_win);
+         g_assert_true(GTK_IS_SEARCH_ENTRY(p_filter));
+         g_assert_false(has_ggaze_shortcuts(GTK_WIDGET(p_win)));
+         g_signal_emit_by_name(p_filter, "stop-search");
+      }
+      ggtest_drain_main(100);
+      g_assert_true(has_ggaze_shortcuts(GTK_WIDGET(p_win)));
+      p_focus = gtk_root_get_focus(GTK_ROOT(p_win));
+      g_assert_nonnull(p_focus);
+      g_assert_true(gtk_widget_is_ancestor(p_focus, p_grid));
+   }
+   gtk_window_destroy(GTK_WINDOW(p_win));
+   ggtest_drain_main(50);
+   ggtest_cleanup_temp_dir(c_dir);
+}
+
 /* `/` puts the prompt in the header and takes the shortcuts off the
  * window. Enter keeps the filter; Esc clears it. The title is the seam:
  * it names the current file and, while a filter is on, "· /query". */
@@ -1120,6 +1169,7 @@ main(int i_argc, char **c_argv) {
                    test_toggle_view_follows_card);
    g_test_add_func("/window/enhance_a_is_safe_with_and_without_gegl",
                    test_enhance_a_is_safe_with_and_without_gegl);
+   g_test_add_func("/window/menu_focus", test_menu_focus);
    g_test_add_func("/window/name_filter_prompt", test_name_filter_prompt);
    g_test_add_func("/window/name_filter_empty", test_name_filter_empty);
    return (g_test_run());

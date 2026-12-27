@@ -5,7 +5,7 @@
  * drives the "?" help window (shortcuts_build_help), so the help can never
  * drift from the live keybindings. Each row carries a human-readable c_title
  * and a help c_group; entries sharing a title within a group merge into one
- * help row with a space-joined accelerator (h Left, 1 2 3 4 5 6 7 8, ...).
+ * help row with a list of keys (h / Left, 1 / 2 / ... / 8, ...).
  * A row may add a short c_label for the F10 menu ("Crop" where the help
  * says "Crop tool (Enter applies, Esc cancels)").
  * Rows may also be scoped to a key mode (the edit panel, a tool) and name a
@@ -22,6 +22,7 @@
 #include <string.h>
 
 #include "ggaze-config.h"
+#include "search-list.h"
 
 typedef struct {
    guint           u_keyval;
@@ -914,17 +915,10 @@ shortcuts_mode_title(GgazeKeyMode e_mode) {
    }
 }
 
-/* --- help window (built from the same SHORTCUTS[] table) -----------------
- *
- * The GtkShortcuts* widgets are deprecated in GTK 4.18 but still the only
- * way to render a shortcuts help window; the deprecations are silenced here
- * so the rest of the build stays -Wall -Wextra clean. */
-
-/* One merged help row: a title plus the space-joined accelerators of every
- * SHORTCUTS[] entry that shares that title within one group. */
+/* --- merged rows shared by the help window and man page --- */
 typedef struct {
    const char *c_title;
-   GString    *p_accels; /* owned; space-joined accelerator names */
+   GString    *p_accels; /* owned; joined key labels */
 } HelpRow;
 
 static HelpRow *
@@ -984,28 +978,12 @@ _help_groups(void) {
    return (p_groups);
 }
 
-/* Row u_i's key as text: the UI's label ("Shift+g") for the man page, or
- * GTK's accelerator name ("<Shift>g") for the shortcuts window. Caller
- * frees. (A function of its own also keeps a multi-line conditional out
- * of an aligned declaration run, which clang-format 18 and 22 lay out
- * differently.) */
-static char *
-_row_key_text(gsize u_i, gboolean b_labels) {
-   if (b_labels) {
-      return (
-         shortcuts_key_label(SHORTCUTS[u_i].u_keyval, SHORTCUTS[u_i].e_mods));
-   }
-   return (
-      gtk_accelerator_name(SHORTCUTS[u_i].u_keyval, SHORTCUTS[u_i].e_mods));
-}
-
 /* Collect merged help rows for one group, preserving first-appearance order
  * and merging same-title entries (h+Left, 1..8, plus+equal, ...) into one row.
  */
 static GPtrArray *
-_help_rows_for_group(const char *c_group, gboolean b_labels) {
-   const char *c_sep = b_labels ? " / " : " ";
-   GPtrArray  *p_rows =
+_help_rows_for_group(const char *c_group) {
+   GPtrArray *p_rows =
       g_ptr_array_new_with_free_func((GDestroyNotify)_help_row_free);
    for (gsize u_i = 0; u_i < G_N_ELEMENTS(SHORTCUTS); u_i++) {
       if (SHORTCUTS[u_i].c_title == NULL ||
@@ -1013,8 +991,9 @@ _help_rows_for_group(const char *c_group, gboolean b_labels) {
          continue;
       }
       /* One-keystroke rows are merged by title (h Left, 1..8, ...). */
-      char    *c_accel = _row_key_text(u_i, b_labels);
-      HelpRow *p_row   = NULL;
+      char *c_accel =
+         shortcuts_key_label(SHORTCUTS[u_i].u_keyval, SHORTCUTS[u_i].e_mods);
+      HelpRow *p_row = NULL;
       for (guint u_j = 0; u_j < p_rows->len; u_j++) {
          HelpRow *p_existing = (HelpRow *)g_ptr_array_index(p_rows, u_j);
          if (g_strcmp0(p_existing->c_title, SHORTCUTS[u_i].c_title) == 0) {
@@ -1025,8 +1004,8 @@ _help_rows_for_group(const char *c_group, gboolean b_labels) {
       if (p_row == NULL) {
          p_row = _help_row_new(SHORTCUTS[u_i].c_title, c_accel);
          g_ptr_array_add(p_rows, p_row);
-      } else {
-         g_string_append(p_row->p_accels, c_sep);
+      } else if (!_keys_list_has(p_row->p_accels->str, c_accel)) {
+         g_string_append(p_row->p_accels, " / ");
          g_string_append(p_row->p_accels, c_accel);
       }
       g_free(c_accel);
@@ -1065,7 +1044,7 @@ shortcuts_dump_roff(void) {
       char       *c_head  = _roff_escape(c_group);
       g_string_append_printf(p_out, ".SS %s\n", c_head);
       g_free(c_head);
-      GPtrArray *p_rows = _help_rows_for_group(c_group, TRUE);
+      GPtrArray *p_rows = _help_rows_for_group(c_group);
       for (guint u_r = 0; u_r < p_rows->len; u_r++) {
          HelpRow *p_row   = (HelpRow *)g_ptr_array_index(p_rows, u_r);
          char    *c_keys  = _roff_escape(p_row->p_accels->str);
@@ -1080,41 +1059,72 @@ shortcuts_dump_roff(void) {
    return (g_string_free(p_out, FALSE));
 }
 
-GtkShortcutsWindow *
-shortcuts_build_help(GtkWindow *p_parent) {
-   G_GNUC_BEGIN_IGNORE_DEPRECATIONS
-   GtkShortcutsWindow *p_win =
-      g_object_new(GTK_TYPE_SHORTCUTS_WINDOW, "modal", TRUE, "section-name",
-                   "shortcuts", NULL);
-   GtkShortcutsSection *p_sec =
-      g_object_new(GTK_TYPE_SHORTCUTS_SECTION, "section-name", "shortcuts",
-                   "title", "ggaze", NULL);
+/* Escape closes help even after tabbing away from the search field.
+ * Ctrl+n/p and arrows scroll without taking focus away from the query. */
+static gboolean
+_help_key_cb(GtkEventControllerKey *p_ctrl, guint u_key, guint u_code,
+             GdkModifierType e_mods, gpointer p_data) {
+   (void)u_code;
+   if (u_key == GDK_KEY_Escape) {
+      gtk_window_close(GTK_WINDOW(
+         gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(p_ctrl))));
+      return (TRUE);
+   }
+   gboolean b_ctrl = (e_mods & GDK_CONTROL_MASK) != 0;
+   gboolean b_down = u_key == GDK_KEY_Down || (b_ctrl && u_key == GDK_KEY_n);
+   if (!b_down && u_key != GDK_KEY_Up && !(b_ctrl && u_key == GDK_KEY_p)) {
+      return (FALSE);
+   }
+   GtkAdjustment *p_adj  = gtk_scrolled_window_get_vadjustment(p_data);
+   double         d_step = gtk_adjustment_get_step_increment(p_adj);
+   gtk_adjustment_set_value(p_adj, gtk_adjustment_get_value(p_adj) +
+                                      (b_down ? d_step : -d_step));
+   return (TRUE);
+}
 
-   GPtrArray *p_groups = _help_groups();
+GtkWindow *
+shortcuts_build_help(GtkWindow *p_parent) {
+   GtkWindow *p_win = GTK_WINDOW(gtk_window_new());
+   gtk_window_set_title(p_win, "ggaze — Keyboard shortcuts");
+   gtk_window_set_default_size(p_win, 660, 580);
+   gtk_window_set_modal(p_win, TRUE);
+   gtk_window_set_transient_for(p_win, p_parent);
+   gtk_window_set_destroy_with_parent(p_win, TRUE);
+
+   GtkWidget *p_sections = gtk_box_new(GTK_ORIENTATION_VERTICAL, 18);
+   GPtrArray *p_groups   = _help_groups();
    for (guint u_g = 0; u_g < p_groups->len; u_g++) {
-      const char *c_group = (const char *)g_ptr_array_index(p_groups, u_g);
-      GtkShortcutsGroup *p_grp =
-         g_object_new(GTK_TYPE_SHORTCUTS_GROUP, "title", c_group, NULL);
-      GPtrArray *p_rows = _help_rows_for_group(c_group, FALSE);
+      const char *c_group   = g_ptr_array_index(p_groups, u_g);
+      GtkWidget  *p_section = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+      GtkWidget  *p_heading = gtk_label_new(c_group);
+      gtk_widget_add_css_class(p_heading, "heading");
+      gtk_label_set_xalign(GTK_LABEL(p_heading), 0);
+      gtk_box_append(GTK_BOX(p_section), p_heading);
+      GPtrArray *p_rows = _help_rows_for_group(c_group);
       for (guint u_r = 0; u_r < p_rows->len; u_r++) {
-         HelpRow *p_row = (HelpRow *)g_ptr_array_index(p_rows, u_r);
-         GtkShortcutsShortcut *p_s =
-            g_object_new(GTK_TYPE_SHORTCUTS_SHORTCUT, "accelerator",
-                         p_row->p_accels->str, "title", p_row->c_title, NULL);
-         gtk_shortcuts_group_add_shortcut(p_grp, p_s);
+         HelpRow   *p_row  = g_ptr_array_index(p_rows, u_r);
+         GtkWidget *p_item = search_list_row(c_group, p_row->c_title,
+                                             p_row->p_accels->str, NULL);
+         gtk_box_append(GTK_BOX(p_section), p_item);
       }
       g_ptr_array_unref(p_rows);
-      gtk_shortcuts_section_add_group(p_sec, p_grp);
+      gtk_box_append(GTK_BOX(p_sections), p_section);
    }
    g_ptr_array_unref(p_groups);
-
-   gtk_shortcuts_window_add_section(p_win, p_sec);
-
-   gtk_window_set_title(GTK_WINDOW(p_win),
-                        "ggaze \xe2\x80\x94 keyboard shortcuts");
-   if (p_parent != NULL) {
-      gtk_window_set_transient_for(GTK_WINDOW(p_win), p_parent);
-   }
-   G_GNUC_END_IGNORE_DEPRECATIONS
+   GtkWidget *p_entry = gtk_search_entry_new();
+   gtk_search_entry_set_placeholder_text(GTK_SEARCH_ENTRY(p_entry),
+                                         "Search shortcuts, keys or sections");
+   GtkWidget *p_list = search_list_new(p_entry, p_sections);
+   gtk_widget_set_margin_top(p_list, 12);
+   gtk_widget_set_margin_bottom(p_list, 12);
+   gtk_widget_set_margin_start(p_list, 18);
+   gtk_widget_set_margin_end(p_list, 18);
+   gtk_window_set_child(p_win, p_list);
+   gtk_window_set_focus(p_win, p_entry);
+   GtkEventController *p_keys = gtk_event_controller_key_new();
+   gtk_event_controller_set_propagation_phase(p_keys, GTK_PHASE_CAPTURE);
+   g_signal_connect(p_keys, "key-pressed", G_CALLBACK(_help_key_cb),
+                    gtk_widget_get_last_child(p_list));
+   gtk_widget_add_controller(GTK_WIDGET(p_win), p_keys);
    return (p_win);
 }

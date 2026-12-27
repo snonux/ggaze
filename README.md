@@ -22,6 +22,7 @@ re-renders them and re-takes both shots under Xvfb.*
 ## Quick start
 
 ```
+ggaze ~/Downloads/Camera/
 ggaze ~/Downloads/Camera/IMG_0001.jpg
 ```
 
@@ -32,8 +33,17 @@ onto the window) opens the first file's folder in the grid with that file
 selected — the first entry decides the folder, the rest only ask for the
 grid.
 
-Keyboard first: every action has a vi-style key and a traditional one, and
-everything a key does is also in the menu (`F10`). The most used:
+For a first pass through a shoot, use `h/j/k/l` to move around the grid,
+`g` and `G` to jump to the beginning and end, and `/` to filter by filename.
+Open a photo with `Enter`. Press `a` to edit, `j/k` to select a preset,
+`Enter` to toggle it, and `h/l` to adjust its strength where available.
+Hold `Space` to compare with the original. Press `s` to save a full-size
+edited copy. Left and Right still browse photos with the panel open.
+
+**Find a shortcut** with `?` or `F1`. Type a few letters, such as `prvimg`
+for Previous image, or `crp mv rect` for moving a crop rectangle. **Find an
+action** with `F10`. Type to narrow the menu, press `Ctrl+n` or `↓` to focus
+a result and `Enter` to run it. `Esc` closes the menu or help.
 
 | Key | Action |
 |-----|--------|

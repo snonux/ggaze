@@ -693,6 +693,7 @@ test_man_page_keys_come_from_the_table(void) {
    g_assert_nonnull(strstr(c_roff, ".TP\n.B h / Left\nPrevious image\n"));
    g_assert_nonnull(strstr(c_roff, "Ctrl+\\-")); /* zoom out: a real hyphen */
    g_assert_null(strstr(c_roff, "Ctrl+-"));
+   g_assert_null(strstr(c_roff, "Enter / Enter"));
 #if GGAZE_HAVE_GEGL
    shortcuts_foreach_global(roff_has_key_cb, c_roff);
 #else

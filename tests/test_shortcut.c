@@ -381,24 +381,70 @@ test_shortcut_full_table_registered(void) {
    ggtest_drain_main(200);
 }
 
-/* Count the GtkShortcutsShortcut widgets that are direct children of a
- * GtkShortcutsGroup -- i.e. the merged help rows shortcuts_build_help actually
- * added, independent of GtkShortcutsWindow's internal search-view duplication
- * (which otherwise double-counts). */
+/* Inspect only visible content, including the state after filtering. */
+static GtkWidget *
+find_visible(GtkWidget *p_root, GType e_type, const char *c_text) {
+   if (!gtk_widget_get_visible(p_root)) {
+      return (NULL);
+   }
+   if (G_TYPE_CHECK_INSTANCE_TYPE(p_root, e_type) &&
+       (c_text == NULL ||
+        g_str_equal(gtk_label_get_text(GTK_LABEL(p_root)), c_text))) {
+      return (p_root);
+   }
+   for (GtkWidget *p_c = gtk_widget_get_first_child(p_root); p_c != NULL;
+        p_c            = gtk_widget_get_next_sibling(p_c)) {
+      GtkWidget *p_hit = find_visible(p_c, e_type, c_text);
+      if (p_hit != NULL) {
+         return (p_hit);
+      }
+   }
+   return (NULL);
+}
+
+static void
+test_fuzzy_search(void) {
+   GtkWindow *p_help  = GTK_WINDOW(shortcuts_build_help(NULL));
+   GtkWidget *p_root  = gtk_window_get_child(p_help);
+   GtkWidget *p_entry = find_visible(p_root, GTK_TYPE_SEARCH_ENTRY, NULL);
+   g_assert_nonnull(p_entry);
+   GtkEditable *p_query = GTK_EDITABLE(p_entry);
+   gtk_editable_set_text(p_query, "PRVIMG");
+   g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "Previous image"));
+   g_assert_null(find_visible(p_root, GTK_TYPE_LABEL, "Next image"));
+   g_assert_null(find_visible(p_root, GTK_TYPE_LABEL, "General"));
+   gtk_editable_set_text(p_query, "ctrl+r");
+   g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "Files"));
+#if GGAZE_HAVE_GEGL
+   gtk_editable_set_text(p_query, "crp mv rect");
+   g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "Move the rectangle"));
+#endif
+   gtk_editable_set_text(p_query, "zzzzzz");
+   g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "No matches"));
+   gtk_editable_set_text(p_query, "");
+   g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "Next image"));
+   gtk_window_destroy(p_help);
+
+   GgazeWindow *p_win = new_window();
+   GtkWidget   *p_bar = gtk_window_get_titlebar(GTK_WINDOW(p_win));
+   GtkWidget   *p_btn = find_visible(p_bar, GTK_TYPE_MENU_BUTTON, NULL);
+   g_assert_nonnull(p_btn);
+   GtkPopover *p_pop = gtk_menu_button_get_popover(GTK_MENU_BUTTON(p_btn));
+   p_root            = gtk_popover_get_child(p_pop);
+   p_entry           = find_visible(p_root, GTK_TYPE_SEARCH_ENTRY, NULL);
+   g_assert_nonnull(p_entry);
+   gtk_editable_set_text(GTK_EDITABLE(p_entry), "kyb shrt");
+   g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "Keyboard shortcuts"));
+   g_assert_null(find_visible(p_root, GTK_TYPE_LABEL, "Quit"));
+   gtk_window_destroy(GTK_WINDOW(p_win));
+}
+
 static guint
 count_help_rows(GtkWidget *p_root) {
-   guint u_n = 0;
-   for (GtkWidget *p_ch = gtk_widget_get_first_child(p_root); p_ch != NULL;
-        p_ch            = gtk_widget_get_next_sibling(p_ch)) {
-      if (GTK_IS_SHORTCUTS_GROUP(p_ch)) {
-         for (GtkWidget *p_r = gtk_widget_get_first_child(p_ch); p_r != NULL;
-              p_r            = gtk_widget_get_next_sibling(p_r)) {
-            if (GTK_IS_SHORTCUTS_SHORTCUT(p_r)) {
-               u_n++;
-            }
-         }
-      }
-      u_n += count_help_rows(p_ch);
+   guint u_n = gtk_widget_has_css_class(p_root, "ggaze-shortcut");
+   for (GtkWidget *p_c = gtk_widget_get_first_child(p_root); p_c != NULL;
+        p_c            = gtk_widget_get_next_sibling(p_c)) {
+      u_n += count_help_rows(p_c);
    }
    return (u_n);
 }
@@ -413,29 +459,14 @@ count_help_rows(GtkWidget *p_root) {
 /* TRUE iff the help under p_root has a group titled c_title. */
 static gboolean
 help_has_group(GtkWidget *p_root, const char *c_title) {
-   for (GtkWidget *p_ch = gtk_widget_get_first_child(p_root); p_ch != NULL;
-        p_ch            = gtk_widget_get_next_sibling(p_ch)) {
-      if (GTK_IS_SHORTCUTS_GROUP(p_ch)) {
-         char *c_have = NULL;
-         g_object_get(p_ch, "title", &c_have, NULL);
-         gboolean b_is = (g_strcmp0(c_have, c_title) == 0);
-         g_free(c_have);
-         if (b_is) {
-            return (TRUE);
-         }
-      }
-      if (help_has_group(p_ch, c_title)) {
-         return (TRUE);
-      }
-   }
-   return (FALSE);
+   return (find_visible(gtk_window_get_child(GTK_WINDOW(p_root)),
+                        GTK_TYPE_LABEL, c_title) != NULL);
 }
 
 static void
 test_help_window_from_table(void) {
-   GtkShortcutsWindow *p_w = shortcuts_build_help(NULL);
-   g_assert_nonnull(p_w);
-   g_assert_true(GTK_IS_SHORTCUTS_WINDOW(p_w));
+   GtkWindow *p_w = GTK_WINDOW(shortcuts_build_help(NULL));
+   g_assert_true(gtk_window_get_modal(p_w));
    /* Merged rows: the SHORTCUTS[] rows collapse by shared title within a
     * group (each action's vi-style and traditional keys, and enhance 1..8,
     * become one row each), plus the help-only rows (hold-Space and the
@@ -995,6 +1026,7 @@ main(int i_argc, char **c_argv) {
                    test_shortcut_keypath_toggle_and_back);
    g_test_add_func("/shortcut/full_table_registered",
                    test_shortcut_full_table_registered);
+   g_test_add_func("/shortcut/fuzzy_search", test_fuzzy_search);
    g_test_add_func("/shortcut/help_window_from_table",
                    test_help_window_from_table);
    g_test_add_func("/shortcut/shift_jk_backspace_marks",

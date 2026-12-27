@@ -159,6 +159,15 @@ traditional one, and `shortcuts.c`'s single table is what the `?` help, the
 header-bar tooltips and the main menu are built from, so none of them can
 drift from the live bindings.
 
+Open keyboard help with `?` or `F1`, or the action menu with `F10`.
+Both focus a search field immediately. Each word matches letters in order,
+ignoring case and allowing gaps, in the label or keys. Help also searches
+section names, so `crp mv rect` finds the crop tool’s rectangle movement
+keys. Emptying the query restores the whole list. In help, `Ctrl+n/p`
+or the up/down arrows scroll. In the menu, use `Ctrl+n/p` or the arrows
+to focus a result, then `j/k` to move and `Enter` to run it. While typing,
+`j/k` are ordinary letters. `Esc` dismisses the window or menu.
+
 Keys are written the way the UI prints them (menu, hint bar, status
 lines): a capital letter is its Shift chord, so `Shift+g` is the key `G`.
 This is the one full key table; `tests/test_keymodes.c` fails when a key

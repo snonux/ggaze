@@ -244,6 +244,7 @@ src/histogram.{c,h}   RGB/luminance binner over a texture (plain C, subsampled)
 src/histogram-view.{c,h} GgazeHistogramView : GtkWidget (snapshot-drawn plot on the card)
 src/viewer.{c,h}      GgazeViewer : GtkWidget (large canvas, zoom/pan, touch gestures, tool overlay hook)
 src/gridview.{c,h}    GgazeGrid (thumbnail overview; intent signals, no window action names)
+src/search-list.{c,h} shared fuzzy filtering and rows for keyboard help and F10
 src/shortcuts.{c,h}   the ONE key table: bindings, ? help, header tooltips, menu labels, mode-scoped keys (panel/crop/straighten) + hint lines
 src/popup_list.{c,h}  shared hotkey list popover (e / ! / m)
 src/save-gate.{c,h}   Save/Discard/Cancel prompt gate (async Save)

@@ -1596,12 +1596,21 @@ ggaze_grid_finalize(GObject *p_obj) {
    G_OBJECT_CLASS(ggaze_grid_parent_class)->finalize(p_obj);
 }
 
+/* The grid itself is not focusable. After a search prompt or F10, return
+ * the keyboard to the highlighted photo (or folder), wherever it is. */
+static gboolean
+_grab_focus(GtkWidget *p_widget) {
+   GtkWidget *p_cell = _selected_cell(GGAZE_GRID(p_widget));
+   return (p_cell != NULL && gtk_widget_grab_focus(p_cell));
+}
+
 static void
 ggaze_grid_class_init(GgazeGridClass *p_klass) {
    GObjectClass   *p_oc = G_OBJECT_CLASS(p_klass);
    GtkWidgetClass *p_wc = GTK_WIDGET_CLASS(p_klass);
    p_oc->dispose        = ggaze_grid_dispose;
    p_oc->finalize       = ggaze_grid_finalize;
+   p_wc->grab_focus     = _grab_focus;
    /* GgazeGrid has a single child (the GtkScrolledWindow holding the
     * GtkFlowBox); GtkBinLayout allocates it to fill the grid so the flowbox
     * actually gets sized and renders instead of staying a 0x0 black area. */

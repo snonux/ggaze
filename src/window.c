@@ -39,6 +39,7 @@
 #include "save-gate.h"
 #include "settings.h"
 #include "shortcuts.h"
+#include "search-list.h"
 #include "thumbnail.h"
 #include "trash.h"
 #include "undo.h"
@@ -1474,8 +1475,8 @@ _action_shortcuts(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
     * controller uses (shortcuts.c), so the help never drifts from the live
     * keybindings. No builder lifetime to manage: the window owns its
     * contents and is dropped on destroy. */
-   GtkShortcutsWindow *p_w = shortcuts_build_help(GTK_WINDOW(p_win));
-   gtk_window_present(GTK_WINDOW(p_w));
+   GtkWindow *p_w = shortcuts_build_help(GTK_WINDOW(p_win));
+   gtk_window_present(p_w);
 }
 
 /* About (menu only, no key): name, version, what it is, where it lives.
@@ -2309,10 +2310,8 @@ _space_pressed_cb(GtkEventControllerKey *p_c, guint u_keyval, guint u_kc,
    (void)p_c;
    (void)u_kc;
    (void)e_state;
-   /* A space typed into the name filter is part of the query, not
-    * "hold to compare". */
-   if (u_keyval == GDK_KEY_space &&
-       !_filter_entry_focused(GGAZE_WINDOW(p_data))) {
+   /* Spaces in a search field belong to the query. */
+   if (u_keyval == GDK_KEY_space && !GGAZE_WINDOW(p_data)->b_keys_paused) {
       ggaze_window_set_hold_original(GGAZE_WINDOW(p_data), TRUE);
    }
    return (GDK_EVENT_PROPAGATE);
@@ -3306,6 +3305,13 @@ _borrow_shortcut_controller(GtkWidget *p_widget) {
  * it. The second prompt then died in gtk_widget_add_controller. */
 static void
 _pause_shortcuts(GgazeWindow *p_win, gboolean b_pause) {
+   /* Dropping the name filter (for example on a new open) must not
+    * reactivate file shortcuts under a menu query. */
+   if (!b_pause && !p_win->b_disposed && p_win->p_menu_btn != NULL &&
+       gtk_widget_get_mapped(GTK_WIDGET(
+          gtk_menu_button_get_popover(GTK_MENU_BUTTON(p_win->p_menu_btn))))) {
+      return;
+   }
    if (p_win->b_disposed || p_win->p_shortcuts == NULL ||
        p_win->b_keys_paused == b_pause) {
       return;
@@ -4807,34 +4813,9 @@ _header_button(const char *c_icon, const char *c_action) {
    return (p_btn);
 }
 
-/* Append a menu item for c_action whose label comes from the shortcuts
- * table -- the row's short label ("Crop"), else its help title -- with the
- * keys in parentheses, so menu and keys cannot drift. */
-static void
-_menu_add(GMenu *p_menu, const char *c_action, const char *c_fallback) {
-   const char *c_title = shortcuts_label_for_action(c_action);
-   char       *c_keys  = shortcuts_keys_for_action(c_action);
-   const char *c_name  = c_title != NULL ? c_title : c_fallback;
-   char       *c_label = NULL;
-   if (c_keys != NULL) {
-      c_label = g_strdup_printf("%s (%s)", c_name, c_keys);
-   } else {
-      c_label = g_strdup(c_name);
-   }
-   /* The label carries the keys, all of them and in the UI's one
-    * notation; GTK would add ONE of them again at the right edge in its
-    * own ("Delete", "M"), so that column is switched off. */
-   GMenuItem *p_item = g_menu_item_new(c_label, c_action);
-   g_menu_item_set_attribute(p_item, "accel", "s", "");
-   g_menu_append_item(p_menu, p_item);
-   g_object_unref(p_item);
-   g_free(c_label);
-   g_free(c_keys);
-}
-
 /* The menu's sections, top to bottom: each a NULL-terminated run of
  * (action, fallback label) pairs. The label shown is the shortcuts table's
- * (_menu_add); the fallback serves an action that has no key ("About"). */
+ * short label; the fallback serves an action that has no key ("About"). */
 typedef struct {
    const char *c_action;
    const char *c_fallback;
@@ -4899,20 +4880,105 @@ static const MenuEntry *const _MENU_SECTIONS[] = {
    _MENU_FILES, _MENU_EDIT, _MENU_TRASH, _MENU_SELECT, _MENU_VIEW, _MENU_APP,
 };
 
-/* The main menu (F10): every action, for mouse users and as a key legend. */
-static GMenuModel *
-_build_main_menu(void) {
-   GMenu *p_menu = g_menu_new();
+/* Keep typing in the menu isolated from the window's GLOBAL bindings.
+ * Resume them before a chosen action can open another prompt. */
+static void
+_menu_map_cb(GtkWidget *p_menu, gpointer p_data) {
+   GtkWidget *p_entry =
+      gtk_widget_get_first_child(gtk_popover_get_child(GTK_POPOVER(p_menu)));
+   gtk_editable_set_text(GTK_EDITABLE(p_entry), "");
+   gtk_widget_grab_focus(p_entry);
+   _pause_shortcuts(GGAZE_WINDOW(p_data), TRUE);
+}
+
+/* GtkMenuButton takes focus back after ::closed. Once that finishes,
+ * return Enter to the photo unless the action already moved focus. */
+static gboolean
+_menu_focus_cb(gpointer p_data) {
+   GgazeWindow *p_win   = GGAZE_WINDOW(p_data);
+   GtkWidget   *p_focus = gtk_root_get_focus(GTK_ROOT(p_win));
+   if (!p_win->b_disposed && p_focus != NULL &&
+       gtk_widget_is_ancestor(p_focus, p_win->p_menu_btn) &&
+       !gtk_widget_get_ancestor(p_focus, GTK_TYPE_POPOVER)) {
+      _focus_current_view(p_win);
+   }
+   return (G_SOURCE_REMOVE);
+}
+
+static void
+_menu_closed_cb(GtkWidget *p_menu, gpointer p_data) {
+   (void)p_menu;
+   GgazeWindow *p_win = GGAZE_WINDOW(p_data);
+   _pause_shortcuts(p_win, FALSE);
+   if (!p_win->b_disposed) {
+      g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, _menu_focus_cb,
+                      g_object_ref(p_win), g_object_unref);
+   }
+}
+
+/* Ctrl+n/p work while typing too. Bare j/k belong to the query until
+ * focus has moved onto an action. */
+static gboolean
+_menu_key_cb(GtkEventControllerKey *p_ctrl, guint u_key, guint u_code,
+             GdkModifierType e_mods, gpointer p_data) {
+   (void)u_code;
+   GtkWidget *p_menu =
+      gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(p_ctrl));
+   GtkWidget *p_focus = gtk_root_get_focus(gtk_widget_get_root(p_menu));
+
+   gboolean b_row = p_focus != NULL &&
+                    !gtk_widget_is_ancestor(p_focus, p_data) &&
+                    p_focus != p_data;
+   e_mods &= gtk_accelerator_get_default_mod_mask();
+   gboolean b_next = (e_mods == GDK_CONTROL_MASK && u_key == GDK_KEY_n) ||
+                     (b_row && e_mods == 0 && u_key == GDK_KEY_j);
+   gboolean b_prev = (e_mods == GDK_CONTROL_MASK && u_key == GDK_KEY_p) ||
+                     (b_row && e_mods == 0 && u_key == GDK_KEY_k);
+   if (!b_next && !b_prev) {
+      return (FALSE);
+   }
+   gtk_widget_child_focus(gtk_popover_get_child(GTK_POPOVER(p_menu)),
+                          b_next ? GTK_DIR_TAB_FORWARD : GTK_DIR_TAB_BACKWARD);
+   return (TRUE);
+}
+
+static GtkWidget *
+_build_main_menu(GgazeWindow *p_win) {
+   GtkWidget *p_menu   = gtk_popover_new();
+   GtkWidget *p_groups = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
    for (gsize u_s = 0; u_s < G_N_ELEMENTS(_MENU_SECTIONS); u_s++) {
-      GMenu *p_section = g_menu_new();
+      GtkWidget *p_section = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+      if (u_s != 0) {
+         gtk_box_append(GTK_BOX(p_section),
+                        gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));
+      }
       for (const MenuEntry *p_e = _MENU_SECTIONS[u_s]; p_e->c_action != NULL;
            p_e++) {
-         _menu_add(p_section, p_e->c_action, p_e->c_fallback);
+         const char *c_action = p_e->c_action;
+         const char *c_label  = shortcuts_label_for_action(c_action);
+         char       *c_keys   = shortcuts_keys_for_action(c_action);
+         GtkWidget  *p_item   = search_list_row(
+            "", c_label != NULL ? c_label : p_e->c_fallback, c_keys, c_action);
+         gtk_box_append(GTK_BOX(p_section), p_item);
+         g_free(c_keys);
       }
-      g_menu_append_section(p_menu, NULL, G_MENU_MODEL(p_section));
-      g_object_unref(p_section);
+      gtk_box_append(GTK_BOX(p_groups), p_section);
    }
-   return (G_MENU_MODEL(p_menu));
+   GtkWidget *p_entry = gtk_search_entry_new();
+   gtk_search_entry_set_placeholder_text(GTK_SEARCH_ENTRY(p_entry),
+                                         "Search actions or keys");
+   GtkWidget *p_list = search_list_new(p_entry, p_groups);
+   gtk_widget_set_size_request(p_list, 360, 420);
+   gtk_popover_set_child(GTK_POPOVER(p_menu), p_list);
+   g_signal_connect_swapped(p_entry, "stop-search",
+                            G_CALLBACK(gtk_popover_popdown), p_menu);
+   GtkEventController *p_keys = gtk_event_controller_key_new();
+   gtk_event_controller_set_propagation_phase(p_keys, GTK_PHASE_CAPTURE);
+   g_signal_connect(p_keys, "key-pressed", G_CALLBACK(_menu_key_cb), p_entry);
+   gtk_widget_add_controller(p_menu, p_keys);
+   g_signal_connect(p_menu, "map", G_CALLBACK(_menu_map_cb), p_win);
+   g_signal_connect_after(p_menu, "closed", G_CALLBACK(_menu_closed_cb), p_win);
+   return (p_menu);
 }
 
 /* Header bar (libadwaita, decision #29): prev/next/toggle on the left, the
@@ -4934,9 +5000,8 @@ _init_header_bar(GgazeWindow *p_win) {
    gtk_menu_button_set_icon_name(GTK_MENU_BUTTON(p_win->p_menu_btn),
                                  "open-menu-symbolic");
    gtk_menu_button_set_primary(GTK_MENU_BUTTON(p_win->p_menu_btn), TRUE);
-   GMenuModel *p_model = _build_main_menu();
-   gtk_menu_button_set_menu_model(GTK_MENU_BUTTON(p_win->p_menu_btn), p_model);
-   g_object_unref(p_model);
+   gtk_menu_button_set_popover(GTK_MENU_BUTTON(p_win->p_menu_btn),
+                               _build_main_menu(p_win));
    char *c_tip = shortcuts_tooltip_for_action("win.menu");
    gtk_widget_set_tooltip_text(p_win->p_menu_btn, c_tip);
    g_free(c_tip);

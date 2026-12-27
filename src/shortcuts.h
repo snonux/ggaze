@@ -94,9 +94,9 @@ void shortcuts_install(GtkWidget *p_widget);
 
 /* Build the "?" keyboard-shortcuts help window from the same SHORTCUTS[] table
  * that shortcuts_install() binds, so the help never drifts from the live
- * keybindings. Returns a new GtkShortcutsWindow (modal, transient for
+ * keybindings. Returns a new GtkWindow (modal, transient for
  * p_parent which may be NULL); the caller presents it. */
-GtkShortcutsWindow *shortcuts_build_help(GtkWindow *p_parent);
+GtkWindow *shortcuts_build_help(GtkWindow *p_parent);
 
 /* The same help as roff text, for the man page's KEYBINDINGS section: one
  * ".SS" per help group and one ".TP" entry per help row, the keys in the
