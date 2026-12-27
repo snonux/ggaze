@@ -89,8 +89,10 @@ The **KISS** part — things gthumb has that ggaze deliberately drops:
 - **Hide RAW sidecars** is on by default. In a folder with `DSCF0012.JPG`
   and `DSCF0012.RAF`, the grid shows the JPEG. A RAW file on its own
   stays listed. Opening a DNG or RAF directly reveals pairs for that folder
-  session. To keep them visible across folders, press `,`, select General
-  (`Ctrl+1`) and switch off **Hide RAW sidecars**.
+  session. If the current RAW has unsaved edits, turning on **Hide RAW
+  sidecars** keeps pairs visible for that session too. To keep them visible
+  across folders, press `,`, select General (`Ctrl+1`) and switch off
+  **Hide RAW sidecars**.
 - Moving, trashing or permanently deleting a JPEG leaves its hidden RAW
   twin on disk. To act on both files, show both and mark each with `v`.
 - With GEGL enabled, `a` opens the edit panel for the developed photo.
@@ -876,6 +878,7 @@ image updates the histogram as soon as the new texture is available.
   not been exported since its last change is "dirty". Navigating to another image (`h`/`l`/`g`/`G`/scroll),
   picking a different image in the grid (double-click/Enter, middle-click
   mark, `j`/`k` cursor move, or toggling back to large on another cell),
+  typing a filename filter that hides the current image,
   trashing/deleting/moving the current file (`d`/`D`/`m`), opening a
   different file/folder (`o`, drag-and-drop, `F10` → Open image), or quitting —
   either via `q` **or** the window manager's close button / Alt+F4 —

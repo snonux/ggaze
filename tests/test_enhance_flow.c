@@ -89,6 +89,7 @@
 #include "wait_until.h"
 #include "window.h"
 
+#include <adwaita.h>
 #include <gdk/gdk.h>
 #include <gegl.h>
 #include <gio/gio.h>
@@ -2063,6 +2064,77 @@ test_failed_save_keeps_preview_and_aborts(void) {
    assert_showing(fx.p_win, "plain.jpg");
    assert_ref_settled(&fx);
 
+   fixture_teardown(&fx);
+}
+
+static GtkEditable *
+open_filter(GgazeWindow *p_win) {
+   fire(p_win, "win.filter");
+   GtkWidget *p_bar   = gtk_window_get_titlebar(GTK_WINDOW(p_win));
+   GtkWidget *p_entry = adw_header_bar_get_title_widget(ADW_HEADER_BAR(p_bar));
+   g_assert_true(GTK_IS_SEARCH_ENTRY(p_entry));
+   return (GTK_EDITABLE(p_entry));
+}
+
+static void
+test_filter_dirty_preview(void) {
+   DirtyFixture fx = {0};
+   fixture_open(&fx, "ggaze-enhance-filter-XXXXXX");
+   gtk_window_present(GTK_WINDOW(fx.p_win));
+   ggtest_drain_main(100);
+   GtkEditable *p_entry = open_filter(fx.p_win);
+   gtk_editable_set_text(p_entry, "PLAIN other");
+   assert_showing(fx.p_win, "/PLAIN other");
+   g_assert_cmpuint(ggtest_count_dialogs(GTK_WINDOW(fx.p_win), "Cancel"), ==,
+                    0);
+   g_assert_true(ggtest_viewer_texture(fx.p_win) == fx.p_mod);
+
+   int i_pos = 5;
+   gtk_editable_insert_text(p_entry, "z", -1, &i_pos);
+   assert_showing(fx.p_win, "plain.jpg");
+   answer_prompt(&fx, "Cancel");
+   g_assert_cmpstr(gtk_editable_get_text(p_entry), ==, "PLAIN other");
+   assert_showing(fx.p_win, "/PLAIN other");
+   g_assert_true(ggaze_window_enhance_is_dirty(fx.p_win));
+   g_assert_true(ggtest_viewer_texture(fx.p_win) == fx.p_mod);
+
+   gtk_editable_set_text(open_filter(fx.p_win), "rot6");
+   assert_showing(fx.p_win, "plain.jpg");
+   answer_prompt(&fx, "Discard");
+   assert_showing(fx.p_win, "rot6.jpg");
+   assert_showing(fx.p_win, "/rot6");
+   g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win));
+   fixture_teardown(&fx);
+}
+
+static void
+test_filter_no_match_save(void) {
+   DirtyFixture fx = {0};
+   fixture_open(&fx, "ggaze-enhance-filter-save-XXXXXX");
+   if (geteuid() != 0) {
+      g_assert_cmpint(g_chmod(fx.c_dir, 0500), ==, 0);
+      gtk_editable_set_text(open_filter(fx.p_win), "absent");
+      answer_prompt(&fx, "Save");
+      wait_for_status_prefix(fx.p_win, "Saving the copy failed");
+      g_assert_cmpint(g_chmod(fx.c_dir, 0700), ==, 0);
+      assert_showing(fx.p_win, "plain.jpg");
+      g_assert_true(ggaze_window_enhance_is_dirty(fx.p_win));
+      g_assert_true(ggtest_viewer_texture(fx.p_win) == fx.p_mod);
+   }
+   /* Keep typing while Save runs. Only the final query should apply. */
+   HoldFirst t_hold = {0, 0};
+   enhancer_test_set_load_hook(hold_first_load, &t_hold);
+   GtkEditable *p_entry = open_filter(fx.p_win);
+   gtk_editable_set_text(p_entry, "rot6");
+   answer_prompt(&fx, "Save");
+   gtk_editable_set_text(p_entry, "absent");
+   assert_showing(fx.p_win, "plain.jpg");
+   g_atomic_int_set(&t_hold.i_release, 1);
+   g_assert_true(ggtest_wait_until(edit_cleared, fx.p_win, 5 * G_USEC_PER_SEC));
+   enhancer_test_set_load_hook(NULL, NULL);
+   g_assert_true(file_exists_in(fx.c_dir, "plain-enhanced.jpg"));
+   assert_showing(fx.p_win, "/absent");
+   g_assert_null(ggtest_viewer_texture(fx.p_win));
    fixture_teardown(&fx);
 }
 
@@ -6647,6 +6719,10 @@ add_feature_tests(void) {
                    test_navigate_when_not_dirty_is_immediate);
    g_test_add_func("/enhance_flow/grid_select_gates_dirty_enhance",
                    test_grid_select_gates_dirty_enhance);
+   g_test_add_func("/enhance_flow/filter_dirty_preview",
+                   test_filter_dirty_preview);
+   g_test_add_func("/enhance_flow/filter_no_match_save",
+                   test_filter_no_match_save);
    g_test_add_func("/enhance_flow/close_request_gates_dirty_enhance",
                    test_close_request_gates_dirty_enhance);
 }
@@ -8815,6 +8891,15 @@ test_raw_export(void) {
    /* The low-exposure fixture must remain dark until we brighten it. */
    g_assert_cmpint(u_orig, <, 110);
    fire_and_wait(p_win, "win.enhance-2");
+   Settings *p_cfg = settings_new();
+   settings_set_hide_raw(p_cfg, FALSE);
+   settings_set_hide_raw(p_cfg, TRUE);
+   ggtest_drain_main(300);
+   g_assert_true(settings_get_hide_raw(p_cfg));
+   settings_delete(p_cfg);
+   g_assert_cmpuint(ggtest_count_dialogs(GTK_WINDOW(p_win), "Cancel"), ==, 0);
+   assert_showing(p_win, "bayer.dng");
+   g_assert_true(ggaze_window_enhance_is_dirty(p_win));
    fire(p_win, "win.enhance-save");
    wait_for_file(c_out);
    wait_for_status_prefix(p_win, "Saved");
