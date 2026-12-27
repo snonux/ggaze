@@ -8894,7 +8894,9 @@ test_raw_export(void) {
    Settings *p_cfg = settings_new();
    settings_set_hide_raw(p_cfg, FALSE);
    settings_set_hide_raw(p_cfg, TRUE);
-   ggtest_drain_main(300);
+   /* Direct open already revealed the pair. Check that the preference
+    * handler actively deferred hiding it for this edit. */
+   wait_for_status_prefix(p_win, "Keeping RAW files visible");
    g_assert_true(settings_get_hide_raw(p_cfg));
    settings_delete(p_cfg);
    g_assert_cmpuint(ggtest_count_dialogs(GTK_WINDOW(p_win), "Cancel"), ==, 0);
