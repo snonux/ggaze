@@ -734,6 +734,8 @@ test_name_filter_clear(void) {
 
    navigator_set_name_filter(p_nav, "zzz");
    g_assert_cmpuint(navigator_get_count(p_nav), ==, 0);
+   g_assert_cmpuint(navigator_get_live_position(p_nav), ==, 0);
+   g_assert_cmpuint(navigator_get_remaining(p_nav), ==, 0);
    g_assert_null(navigator_get_current(p_nav));
    g_assert_cmpuint(navigator_get_subdir_count(p_nav), ==, 1);
 
@@ -783,6 +785,41 @@ test_name_filter_placeholder(void) {
 
    navigator_delete(p_nav);
    g_object_unref(p_a);
+   g_object_unref(p_dir);
+   ggtest_cleanup_temp_dir(c_dir);
+}
+
+/* Count only live matches up to the cursor, even when the sort changes
+ * where a hidden file and a matching placeholder fall. */
+static void
+test_name_filter_counts(void) {
+   char *c_dir = make_temp_dir();
+   write_file(c_dir, "a.jpg", "1234", 4);
+   write_file(c_dir, "b.png", "12", 2);
+   write_file(c_dir, "c.jpg", "1", 1);
+   write_file(c_dir, "d.jpg", "123", 3);
+   GFile     *p_dir = g_file_new_for_path(c_dir);
+   Navigator *p_nav = navigator_new(p_dir, GGAZE_SORT_NAME, TRUE, TRUE);
+   navigator_set_name_filter(p_nav, ".jpg");
+   g_assert_true(navigator_set_current(p_nav, 1));
+   assert_name(navigator_get_current(p_nav), "c.jpg");
+   g_assert_cmpuint(navigator_get_live_position(p_nav), ==, 2);
+   g_assert_cmpuint(navigator_get_remaining(p_nav), ==, 3);
+
+   navigator_set_sort(p_nav, GGAZE_SORT_SIZE);
+   assert_name(navigator_get_current(p_nav), "c.jpg");
+   g_assert_cmpuint(navigator_get_live_position(p_nav), ==, 1);
+   GFile *p_d = navigator_get_file(p_nav, 1);
+   assert_name(p_d, "d.jpg");
+   navigator_mark_removed(p_nav, p_d);
+   g_assert_cmpuint(navigator_get_remaining(p_nav), ==, 2);
+   g_assert_true(navigator_last(p_nav));
+   g_assert_cmpuint(navigator_get_live_position(p_nav), ==, 2);
+   navigator_mark_all(p_nav);
+   g_assert_cmpuint(navigator_get_mark_count(p_nav), ==, 2);
+   g_assert_false(navigator_is_marked(p_nav, p_d));
+
+   navigator_delete(p_nav);
    g_object_unref(p_dir);
    ggtest_cleanup_temp_dir(c_dir);
 }
@@ -859,6 +896,14 @@ test_name_filter_range(void) {
    g_assert_false(navigator_is_marked(p_nav, p_a1));
    g_assert_true(navigator_is_marked(p_nav, p_a2));
    g_assert_false(navigator_is_marked(p_nav, p_a3));
+
+   /* Extending backwards and shrinking again keeps the hidden mark. */
+   navigator_extend_marks(p_nav, p_a3, p_a3, p_a1);
+   g_assert_cmpuint(navigator_get_mark_count(p_nav), ==, 3);
+   navigator_extend_marks(p_nav, p_a3, p_a1, p_a3);
+   g_assert_false(navigator_is_marked(p_nav, p_a1));
+   g_assert_true(navigator_is_marked(p_nav, p_a2));
+   g_assert_true(navigator_is_marked(p_nav, p_a3));
 
    navigator_delete(p_nav);
    g_object_unref(p_a1);
@@ -1548,6 +1593,7 @@ main(int i_argc, char **c_argv) {
    g_test_add_func("/navigator/name_filter_clear", test_name_filter_clear);
    g_test_add_func("/navigator/name_filter_placeholder",
                    test_name_filter_placeholder);
+   g_test_add_func("/navigator/name_filter_counts", test_name_filter_counts);
    g_test_add_func("/navigator/name_filter_marks", test_name_filter_marks);
    g_test_add_func("/navigator/name_filter_range", test_name_filter_range);
    g_test_add_func("/navigator/name_filter_steps", test_name_filter_steps);
