@@ -183,6 +183,16 @@ test_shift_requires_approval(void) {
    g_assert_true(navigator_is_marked(p_nav, p_last));
    g_assert_true(g_file_equal(navigator_get_last_mark(p_nav), p_last));
 
+   /* Approval arrives after the destination became a placeholder. */
+   ggaze_grid_extend_selection(p_grid, -1, 0);
+   g_assert_true(g_file_equal(fg.p_last, p_next));
+   navigator_mark_removed(p_nav, p_next);
+   g_assert_false(ggaze_grid_apply_selection(p_grid, p_next, p_last));
+   g_assert_true(g_file_equal(navigator_get_current(p_nav), p_last));
+   g_assert_cmpuint(navigator_get_mark_count(p_nav), ==, 1);
+   g_assert_true(navigator_is_marked(p_nav, p_last));
+   g_assert_true(g_file_equal(navigator_get_last_mark(p_nav), p_last));
+
    ggaze_grid_detach(p_grid);
    gtk_window_destroy(p_win);
    thumbnail_delete(p_thumb);
