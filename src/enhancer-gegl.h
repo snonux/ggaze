@@ -121,15 +121,18 @@ gboolean enhancer_export_chain(GeglBuffer *p_in, const GPtrArray *p_presets,
  * an export whose worker has not started (G_IO_ERROR_CANCELLED, nothing
  * written): GEGL cannot be stopped mid-flight, and an export that ran
  * reports its own outcome, never a late cancel. */
+/* A RAW source with an empty mask and identity transform exports
+ * the developed image directly (batch JPEG conversion). */
 void     enhancer_export_chain_async(GFile *p_src, const GPtrArray *p_presets,
                                      guint32 u_mask, const Transform *p_xf,
                                      GFile *p_out, GCancellable *p_cancel,
                                      GAsyncReadyCallback p_cb, gpointer p_data);
 gboolean enhancer_export_chain_finish(GAsyncResult *p_res, GError **p_err);
 
-/* Load a file into an upright (EXIF Orientation applied) RGBA8 GeglBuffer
- * whose babl format carries the image's colour space (decision #45). A
- * local PNG or JPEG whose embedded ICC profile babl parses to a space
+/* Load an upright GeglBuffer whose babl format carries the image's
+ * colour space (decision #45). DNG and RAF development returns 16-bit
+ * sRGB RGB. The following paths return 8-bit RGBA.
+ * A local PNG or JPEG whose embedded ICC profile babl parses to a space
  * other than sRGB decodes through GEGL's ICC-aware gegl:png-load /
  * gegl:jpg-load, which tag the buffer with that space -- but only when
  * the loader's decode gate and loader/intact.h vouch for the file, and the

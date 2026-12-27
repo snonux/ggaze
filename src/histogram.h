@@ -18,7 +18,7 @@
  * region or scaled download, so the pixels are read in the texture's NATIVE
  * layout, which GdkTextureDownloader hands back without a copy for a
  * GdkMemoryTexture (every texture the loader and the enhancer produce). Only
- * a texture in a layout the binner cannot read (16-bit, float) is converted,
+ * a texture in a layout the binner cannot read (float, etc.) is converted,
  * and that copy is bounded: above HISTOGRAM_MAX_CONVERT_PIXELS there is no
  * plot, and the buffer is g_try_malloc'd so an allocation failure means "no
  * plot" too, never an abort.
@@ -63,9 +63,9 @@ typedef struct {
 /* An empty histogram (all bins 0, u_samples 0). */
 Histogram *histogram_new(void);
 
-/* Bin an 8-bit pixel buffer. e_format selects the byte order; supported are
+/* Bin a pixel buffer. e_format selects the byte order; supported are
  * all of GDK's 8-bit RGB(A)/BGR(A) layouts (premultiplied and X8-padded
- * variants included -- alpha is ignored, a photo is opaque). u_stride is the
+ * variants included) and native 16-bit RGB. Alpha is ignored. u_stride is the
  * row pitch in bytes; the last row may be as short as one row of pixels.
  * Every u_step-th pixel of every u_step-th row is read (0 means 1; anything
  * above INT_MAX is clamped to it, which still reads pixel (0,0)).

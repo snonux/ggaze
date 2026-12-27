@@ -11,6 +11,9 @@
 option('gegl',  type : 'feature', value : 'auto',
    description : 'GEGL quick-enhance, crop/straighten/rotate, ICC color mgmt')
 
+option('raw', type : 'feature', value : 'auto',
+   description : 'LibRaw development for DNG and RAF photos')
+
 option('jxl',  type : 'feature', value : 'auto',
    description : 'JPEG XL loader backend (libjxl)')
 

@@ -155,11 +155,13 @@ void navigator_extend_marks(Navigator *p_nav, GFile *p_anchor, GFile *p_from,
 /* Unmark everything from p_from to p_to (inclusive): how a Shift+cursor
  * selection is dropped again. Emits "changed" (marks). No-op when one of the
  * two is not listed. */
-void   navigator_unmark_range(Navigator *p_nav, GFile *p_from, GFile *p_to);
-void   navigator_mark_all(Navigator *p_nav);
-void   navigator_clear_marks(Navigator *p_nav);
-guint  navigator_get_mark_count(Navigator *p_nav);
-GList *navigator_get_marks(Navigator *p_nav); /* (transfer full) GFile* refs */
+void  navigator_unmark_range(Navigator *p_nav, GFile *p_from, GFile *p_to);
+void  navigator_mark_all(Navigator *p_nav);
+void  navigator_clear_marks(Navigator *p_nav);
+guint navigator_get_mark_count(Navigator *p_nav);
+/* In folder sort order, including marks hidden by the filename filter.
+ * (transfer full) GFile* refs. */
+GList *navigator_get_marks(Navigator *p_nav);
 
 /* Borrowed pointer to the last file marked via a `v` toggle-on - the anchor
  * for `V` range-mark (NULL if none / cleared). Survives re-sort (path-based).

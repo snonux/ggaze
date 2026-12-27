@@ -155,7 +155,8 @@ guint32 enhancer_state_remap(const GPtrArray *p_old, const GPtrArray *p_new,
 /* The non-colliding export destination for p_src in its own folder:
  * "<stem>-enhanced<ext>", then "<stem>-enhanced-<n><ext>", where <ext> is
  * p_src's extension when the saver supports it (.jpg/.jpeg/.png/.webp) and
- * ".jpg" otherwise (docs/gegl.md "defaults to the original format"). Never
+ * ".jpg" otherwise. DNG and RAF drop their old extension. Other unknown
+ * extensions stay in the stem (e.g. scan.tiff-enhanced.jpg). Never
  * names an existing file, nor one an export in flight has reserved (below):
  * it is the name the next save would get. Caller unrefs. */
 GFile *enhancer_export_dest_for(GFile *p_src);

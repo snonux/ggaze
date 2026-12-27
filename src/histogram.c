@@ -1,7 +1,7 @@
 /*:*
  * ggaze — RGB + luminance histogram builder
  *
- * See histogram.h. Pure binning over an 8-bit pixel buffer plus a
+ * See histogram.h. Pure binning over a pixel buffer plus a
  * GdkMemoryTexture front end that reaches the pixels copy-free where GDK
  * allows and through a bounded conversion otherwise. No GtkWidget, no
  * display.
@@ -35,10 +35,10 @@ _layout_is(guint u_bpp, guint u_r, guint u_g, guint u_b, guint *p_bpp,
 }
 
 /* Byte offsets of R, G, B inside one pixel plus its size, for every 8-bit
- * RGB(A)/BGR(A) layout GDK has. The premultiplied and the X8 (padding byte)
+ * RGB(A)/BGR(A) layout and 16-bit RGB. Premultiplied and X8 (padding byte)
  * variants bin exactly like their straight siblings: the card plots what is
  * on screen, and a photo is opaque anyway. Returns FALSE for every layout
- * this table does not know (16-bit, float, grayscale, YUV, ...) so the
+ * this table does not know (float, grayscale, YUV, ...) so the
  * caller fails cleanly instead of reading garbage. */
 static gboolean
 _layout(GdkMemoryFormat e_format, guint *p_bpp, guint *p_r, guint *p_g,
@@ -68,6 +68,13 @@ _layout(GdkMemoryFormat e_format, guint *p_bpp, guint *p_r, guint *p_g,
    case GDK_MEMORY_X8B8G8R8:
 #endif
       return (_layout_is(4, 3, 2, 1, p_bpp, p_r, p_g, p_b));
+   case GDK_MEMORY_R16G16B16:
+      /* RAWs store native-endian samples. Bin the high byte directly. */
+#if G_BYTE_ORDER == G_LITTLE_ENDIAN
+      return (_layout_is(6, 1, 3, 5, p_bpp, p_r, p_g, p_b));
+#else
+      return (_layout_is(6, 0, 2, 4, p_bpp, p_r, p_g, p_b));
+#endif
    case GDK_MEMORY_R8G8B8:
       return (_layout_is(3, 0, 1, 2, p_bpp, p_r, p_g, p_b));
    case GDK_MEMORY_B8G8R8:

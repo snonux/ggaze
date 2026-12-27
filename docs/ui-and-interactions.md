@@ -3,7 +3,7 @@
 ## Design language (gthumb, but KISS)
 
 The look and layout are reminiscent of **gthumb**: a libadwaita header bar with
-prev/next + zoom + view-toggle, a thumbnail grid like gthumb's browser grid,
+prev/next, loupe and view toggle, a thumbnail grid like gthumb's browser grid,
 and a full-window dark viewer like gthumb's viewer mode — familiar to GNOME
 image-app users.
 
@@ -13,9 +13,9 @@ The **KISS** part — things gthumb has that ggaze deliberately drops:
   it does not search other folders.
 - No status bar clutter — the header title carries the filename, `n/total`
   and `✓ N marked`.
-- No batch-tools or editing toolbars; every edit lives in one narrow side
-  panel (`a`) that is only there while you use it.
-- No location/path entry; the current folder is shown, not editable.
+- The edit panel (`a`) opens beside the photo. A separate dialog handles
+  RAW to JPEG export for a selection (`Ctrl+e`).
+- Use `o` or `Shift+o` to open a path in a file chooser.
 
 ## Window layout
 
@@ -26,13 +26,11 @@ The **KISS** part — things gthumb has that ggaze deliberately drops:
   is `filename · n/total`, plus `· N marked` when marks exist, with a `✓`
   in front of the count when the image on screen is one of them, plus
   `· /query` while a name filter is on.
-- Header bar actions (icons): prev, next, toggle-grid on the left;
-  slideshow, fullscreen and the menu on the right. Everything else a key
-  does is in the menu (below); sort order, background and the other
-  settings are in Preferences.
-- No sidebar, no tree, no toolbar beyond the header bar.
-- Transparent background behind the image (configurable: black / dark / grey
-  / checkered for transparency).
+- Header bar buttons show a key beside each icon. Previous, next and the
+  grid toggle are on the left. The loupe, slideshow, fullscreen and menu
+  are on the right. Use `F10` to search the menu or `,` for Preferences.
+- The viewer background defaults to dark. Preferences also offers black,
+  grey and a checkerboard that makes transparency visible.
 
 ## Opening files & folders
 
@@ -76,27 +74,66 @@ The **KISS** part — things gthumb has that ggaze deliberately drops:
   grid: the first file is loaded once, whatever its position in the sort
   order. The **first entry decides** and the rest only ask for the grid: a
   folder as the first entry opens that folder itself (not its parent); a
-  first entry that is missing, not an image, a hidden dotfile (never
-  listed), or a RAW sidecar hidden by the hide-raw preference opens its
-  folder on the first-sorted image with the status line saying why ("… not
-  found — opened its folder", "… is not an image in this folder …", "… is a
-  hidden dotfile, never listed …", "… is a RAW sidecar hidden by
-  Preferences …"),
-  exactly as a single-file open of that entry would. A drop highlight shows
-  the window is a drop target.
+  first entry that is missing, unrecognised or a hidden dotfile opens its
+  folder on the first-sorted image. The status line explains why, as it
+  does for a single-file open. A drop highlight marks the target.
 - **`o`** opens a file dialog (image filter; "All files" available);
   **`Shift+o`** opens a folder dialog.
 
+### Camera RAW and JPEG pairs
+
+- With LibRaw enabled, open supported RAW files such as Ricoh GR IV DNG
+  and Fujifilm X100V RAF. The grid can show a camera's embedded preview.
+  The large view uses the developed image with camera white balance and
+  sRGB colour. It can take longer to load and look different.
+- **Hide RAW sidecars** is on by default. In a folder with `DSCF0012.JPG`
+  and `DSCF0012.RAF`, the grid shows the JPEG. A RAW file on its own
+  stays listed. Opening a DNG or RAF directly reveals pairs for that folder
+  session. To keep them visible across folders, press `,`, select General
+  (`Ctrl+1`) and switch off **Hide RAW sidecars**.
+- Moving, trashing or permanently deleting a JPEG leaves its hidden RAW
+  twin on disk. To act on both files, show both and mark each with `v`.
+- With GEGL enabled, `a` opens the edit panel for the developed photo.
+  Hold `Space` to compare with the unedited development, including through
+  the `z` loupe. Press `s` to write a separate `DSCF0012-enhanced.jpg`.
+
+### Batch JPEG export
+
+Builds with LibRaw and GEGL offer **Export RAW to JPEG…** in `F10`.
+
+1. Reveal the RAW files first. Mark individual images with `v`, a range
+   from the last mark with `Shift+v`, or all images in the current listing
+   with `Ctrl+a`. This includes images beyond the visible rows of the grid.
+   A filename filter keeps earlier marks even on files it hides. To start
+   fresh, clear any filter and marks with `Esc` before filtering with `/`.
+2. Press `Ctrl+e`. Only marked DNG and RAF files qualify. ggaze skips
+   other formats and leaves hidden RAW twins alone. With no marks it
+   uses the current DNG or RAF.
+3. By default ggaze exports the developed photos without edits. If a
+   preset is active, toggle **Apply active presets** with `Alt+p` to use
+   the enabled presets and their current strengths on every file. The
+   batch omits cropping, rotation and straightening. It leaves the current
+   edit’s save state alone. Use `s` to save that edit separately.
+4. Press `Enter` to start or `Esc` to cancel. ggaze follows the current
+   sort order and shows progress in the dialog.
+   During export, `Esc` stops after the current file. Completed files
+   stay on disk. Press `Esc` to close the result.
+
+Full-size copies go beside their originals. For `DSCF0012.RAF`, ggaze
+tries `DSCF0012-enhanced.jpg`, then `DSCF0012-enhanced-1.jpg`, and so on
+until it finds a free name.
+
 ## Views & modes
 
-- **Grid view** — default on launch (when opening a file, jump straight to
-  large view on that file; `Esc` returns to grid). Thumbnails from the cache,
-  selection follows the navigator cursor.
-- **Large view** — one image under the header bar.
-- **Fullscreen** — `f` toggles (from large view); header hidden, image centered
-  on a dark backdrop. `Esc` exits fullscreen back to large; `q` quits.
-- **Slideshow** — `Shift+s` / `F5` in the large view (windowed or
-  fullscreen): auto-advance every N seconds (`slideshow-delay`, 0.1 s to
+- **Empty window** — starting ggaze without a path opens an empty window.
+  Press `o` for an image or `Shift+o` for a folder.
+- **Grid view** — opens for a folder or several files. The highlight
+  follows the navigator cursor.
+- **Large view** — opens for a single file or a photo selected with `Enter`.
+- **Fullscreen** — `f` toggles fullscreen in both the grid and the large
+  view, hiding the header. `Esc` backs out one step at a time. `q` quits.
+- **Slideshow** — `Shift+s` / `F5` opens the large view if needed and
+  advances every N seconds (`slideshow-delay`, 0.1 s to
   an hour). The same key, `Esc`, any navigation key, a swipe and a
   navigate-mode wheel notch stop it; starting it over an unsaved edit asks
   first.
@@ -126,8 +163,8 @@ detail view and move from either.
   reads "the picture" rather than watches it: the `i` card's dimensions and
   histogram, `Ctrl+c`'s `image/png`, the enhance preview and `s` export, the
   crop / straighten / rotate tools and hold-`Space`. An enhance preview is
-  therefore static; releasing `Space` shows the animation again from its
-  first frame. While the **crop or straighten tool** is up the animation
+  therefore static. Releasing `Space` returns to that edited still.
+  While the **crop or straighten tool** is up the animation
   holds its first frame (the one the tool crops or straightens) and plays
   on from the first frame when the tool ends.
 - Frame delays under 20 ms play at 20 ms (a 0 ms GIF is common). An
@@ -142,25 +179,22 @@ detail view and move from either.
 
 ## Keybindings (default)
 
-**Every GUI element has a corresponding hotkey, and it is shown on the
-element itself** — menu items print their key (e.g. `Move …   m`),
-header-bar buttons show it in their tooltip, the move popup prints the digit
-beside each destination. Conversely, **every action that has a hotkey is also
-reachable through the GUI** (a header-bar button or an entry in the `F10`
-menu). Keyboard and mouse are equally first-class; neither is a fallback.
-Navigation is **vi-style plus cursor keys**: `h`/`l` and `←`/`→` move
-prev/next through the shoot; `j`/`k` and `↑`/`↓` pan when zoomed.
-
-Keyboard first: every action has a vi-style key (listed first) AND a
-traditional one, and `shortcuts.c`'s single table is what the `?` help, the
-header-bar tooltips and the main menu are built from, so none of them can
-drift from the live bindings.
+The header shows shortcuts beside its icons, menu entries list their keys
+and popups label their choices. The viewer's shortcuts, help, header
+tooltips and menu labels come from the same table in `shortcuts.c`.
+Navigation uses vi keys and arrows. In the large view `h`/`l` and `←`/`→`
+browse, and `j`/`k` and `↑`/`↓` pan. With the edit panel open the vi keys
+control presets and the arrows keep their usual jobs.
 
 Open keyboard help with `?` or `F1`, or the action menu with `F10`.
 Both focus a search field immediately. Each word matches letters in order,
 ignoring case and allowing gaps, in the label or keys. Help also searches
 section names, so `crp mv rect` finds the crop tool’s rectangle movement
-keys. Emptying the query restores the whole list. In help, `Ctrl+n/p`
+keys. Try `batch raw` for selection, preset and export keys, `unsaved` for
+the save prompt or `preferences` for list and form controls. When no menu
+label or key matches, the menu searches action descriptions too, so `magnify` finds the loupe
+and `dng jpg` finds RAW export. Emptying the query restores the whole list.
+In help, `Ctrl+n/p`
 or the up/down arrows scroll. In the menu, use `Ctrl+n/p` or the arrows
 to focus a result, then `j/k` to move and `Enter` to run it. While typing,
 `j/k` are ordinary letters. `Esc` dismisses the window or menu.
@@ -181,7 +215,7 @@ the table in `shortcuts.c` binds is not written here.
 | `Shift+h` / `Shift+l`, `Shift+Left` / `Shift+Right` | pan left / right (large) |
 | `v`            | toggle mark on the highlighted / current image |
 | `Shift+v`      | range-mark from last mark to current (says so when there is no mark to start from) |
-| `Ctrl+a`       | mark all images |
+| `Ctrl+a`       | mark all images in the current listing, respecting the filename filter |
 | `y` / `Ctrl+c` | copy image (or the marked images) to clipboard |
 | `g` / `Home`   | first image |
 | `Shift+g` / `End` | last image |
@@ -197,6 +231,7 @@ the table in `shortcuts.c` binds is not written here.
 | `Space`        | hold to compare original vs modified (large, enhance; a colour-managed preview compares against the managed original) |
 | `f` / `F11`    | toggle fullscreen |
 | `s` / `Ctrl+s` | save an edited copy (GEGL); no auto-save |
+| `Ctrl+e` | export marked DNG and RAF images to JPEG, or the current RAW with no marks ([Batch JPEG export](#batch-jpeg-export), LibRaw and GEGL) |
 | `Shift+s` / `F5` | start / stop slideshow (large view; any navigation key, a swipe and a navigate-mode wheel notch stop it) |
 | `i`            | show / hide the info card (hides itself after 5 s; follows `h` / `l` while it is up) |
 | `/`            | filter the open folder by image name. A prompt replaces the header title (placeholder "Image names"). Type fragments of the names to keep: case does not matter, and several words keep a file whose name contains any of them. `Enter` (or clicking away) keeps the filter and closes the prompt; `Esc` clears it. Folders stay listed. While a filter is on the title shows `· /query`, and `/` again reopens the prompt with that text selected. Opening another folder clears it. A folder where nothing matches says so, and `Esc` (prompt already closed) clears the filter before it clears marks |
@@ -220,9 +255,9 @@ the table in `shortcuts.c` binds is not written here.
 | `Shift+u` / `Ctrl+Shift+z` | redo the edit step undone last (edit panel open, large view only; elsewhere nothing) |
 | `o` / `Ctrl+o` | open image dialog (image filter) |
 | `Shift+o` / `Ctrl+Shift+o` | open folder dialog |
-| `Backspace` / `Alt+Up` | large view, one step per press: stop slideshow → cancel tool → close the visible edit panel (keeps edits) → leave fullscreen → grid (keeps marks and cursor); in the grid, up to the parent folder, bounded by the folder that was opened. Never clears marks or quits; navigating away from an unsaved edit still prompts Save/Discard/Cancel |
+| `Backspace` / `Alt+Up` | large view, one step per press: close loupe → stop slideshow → cancel tool → close the visible edit panel (keeps edits) → leave fullscreen → grid (keeps marks and cursor); in the grid, up to the parent folder, bounded by the folder that was opened. Never clears marks or quits; navigating away from an unsaved edit still prompts Save/Discard/Cancel |
 | `,` / `Ctrl+,` | preferences (destinations, editors, scripts, presets, sort, …) |
-| `F10`          | main menu: every action that needs no mode, each labelled with its keys (the edit entries only in a build with GEGL) |
+| `F10`          | search the main menu by action or key (the edit entries only in a build with GEGL) |
 | `?` / `F1`     | shortcuts overlay |
 | `q` | quit |
 
@@ -233,8 +268,11 @@ fullscreen, clears an applied filter or marks, returns to the grid, then
 goes up one folder per press. It stops at the folder you opened.
 `Backspace` keeps marks. Use `q` or close the window to quit.
 
-Hold `Space` to compare at the current zoom and pan, including through the
-loupe. The loupe requests a more detailed edit preview where available
+Press `z` to magnify part of a photo, opening the selected image from
+the grid if needed. Click or drag over the detail, or use `Alt+h/j/k/l`
+to move the loupe. Hold `Space` to compare through the loupe without
+losing zoom or pan. Press `z` or `Esc` to close it. The loupe requests a
+more detailed edit preview where available
 (up to 4096 pixels on the long side). Export uses full resolution.
 Opening crop or straighten closes the loupe so the tool owns the drag.
 
@@ -257,8 +295,9 @@ and each owns them only while it is on screen:
 | **Straighten** | the straighten tool is up | `h`/`l` (and `-`/`+`) nudge ½° · `a` auto-crop · `Enter` apply · `Esc` cancel |
 
 A tool's keys win over the panel's, which win over the global table; a key
-a mode does not own keeps its global meaning (`h` is "previous image" again
-the moment a tool ends). While a mode is active a **key-hint bar** runs
+none of those modes owns keeps its global meaning. After a tool ends,
+`h` adjusts preset strength until the panel closes.
+While a mode is active a **key-hint bar** runs
 along the bottom of the large view listing exactly that mode's live keys,
 e.g.
 
@@ -299,9 +338,9 @@ pans); elsewhere it is ignored, so `Shift+Enter` applies a crop and
   it stops a running slideshow and goes through the Save/Discard/Cancel
   prompt (the slideshow stop is new with zb2; before it a notch turned the
   page under a running slideshow and left it running).
-- **Click-drag** — pan when zoomed in.
+- **Click-drag** — pan when zoomed in, or position the active loupe.
 - **Double-click** — toggle fit ↔ 100% (large view; not while the crop or
-  straighten tool is up, where the canvas is the tool's).
+  straighten tool or the loupe owns the canvas).
 - **Middle-click** — toggle mark on a grid cell (grid view) / toggle
   fullscreen (large view: the way out of fullscreen without a keyboard).
 - **Touch** (large view; zb2, decision #48). None of these touches the
@@ -341,13 +380,13 @@ pans); elsewhere it is ignored, so `Shift+Enter` applies a crop and
     `h`: a dirty enhance preview raises the Save/Discard/Cancel prompt
     first. It is **refused** while the picture is zoomed wider than the
     window (the same finger is panning it — zoom out or `0` first) and
-    while a crop / straighten tool is up (the tool owns every drag, and a
-    navigation would abandon it). A flick whose finger was already down
+    while the loupe, crop or straighten tool owns the drag. A flick
+    whose finger was already down
     when a running slideshow stepped to the next picture turns **no** page
     when it lands (it was aimed at the picture the slideshow replaced;
     turning again would skip one); the slideshow keeps running, and the
     next flick navigates and stops it as usual. Touch only: a mouse drag
-    still only pans.
+    pans or moves the active loupe or tool.
   - **Two-finger tap** — toggle the info card (`i`). Both fingers down and
     the first one up within 250 ms, the midpoint moving ≤ 20 px and the
     finger distance changing ≤ 10 %; whatever tiny zoom the fingers caused
@@ -409,7 +448,7 @@ data over another's picture) and comes back for the new image, so `i` once
 and then `h` / `l` compares a burst. A status line ("Trashed …", "Cannot
 show …") replaces the card.
 
-Small card, top-left or bottom-right:
+The card at the top left shows these details where available.
 - dimensions, format, file size (the filename is in the window title)
 - EXIF: camera, lens, focal length, aperture, shutter, ISO, date taken,
   orientation (auto-applied on load)
@@ -459,12 +498,10 @@ in the same background task as the EXIF text, only once `i` is pressed. The
 binning itself is subsampled to at most 512×512 pixels, so that part costs
 the same for a 100-megapixel photo as for a small one; the pixels are read
 straight out of the decoded texture's own memory (no copy, whatever the
-size). Only a texture in a layout the binner cannot read (16-bit, float —
-nothing the loader produces today) is converted through a transient copy,
-which is capped at 32 megapixels (128 MiB) and skipped, plot-free, above
-that or when the copy cannot be allocated. Navigating away hides the card
-(and its plot) with the previous file; `i` on the new image shows the new
-image's histogram.
+size). A texture in a layout the binner cannot read needs a temporary
+copy. Above 32 megapixels (128 MiB), or if that copy cannot be allocated,
+the card shows the metadata alone. While the card is up, moving to a new
+image updates the histogram as soon as the new texture is available.
 
 ## Grid view behavior
 
@@ -477,10 +514,10 @@ image's histogram.
   up. The **Hide trashed items** preference leaves them out from the start.
 - `h`/`l`/`j`/`k`, arrow keys, `g`/`G`, and click all move the cursor: `h`/`l` prev/next cell, `j`/`k` row
   down/up. `Enter` opens large; `d`/`D` work here too.
-- Re-sorting (name / capture time / size) reflows the grid and keeps the
+- Re-sorting (name / modification time / size) reflows the grid and keeps the
   current image visible.
 - **Resizable thumbnails**: `+`/`-` grow/shrink the thumbnails, and the grid
-  auto-reflows (GtkFlowBox/GtkGridView) to fit the window — more columns when
+  auto-reflows (GtkFlowBox) to fit the window — more columns when
   small, fewer when large. Size persists in GSettings (`thumbnail-size`) and
   is restored on next launch; `0` resets to default.
 - Marks: `v` toggles the mark of the current cell (an accent frame and
@@ -616,9 +653,8 @@ image's histogram.
   no second window, no popover. The image keeps the whole viewer. It is the
   **one home of every edit**, compact enough that all eight built-in
   presets show without scrolling in a 1280×800 window (your own presets
-  add rows below them, and the preset list scrolls), and every button in
-  it shows its key (read from `shortcuts.c`'s table, like the hint bar) —
-  and every panel key has a button. Top to bottom:
+  add rows below them, and the preset list scrolls). The controls appear
+  in this order, with shortcuts on the buttons.
   - **Title row** — just *Edit* (the window title already names the file)
     and a flat close button `a/Esc ✕` (tooltip "Close (a/Esc)").
   - **Original** — a small reference thumbnail beside "Original · hold
@@ -627,9 +663,8 @@ image's histogram.
   - **Presets** — one **row card** per preset: the eight built-ins, then
     **your own** from Preferences in their Preferences order (ai2), at
     most 32 rows in all (24 of yours; Preferences refuses more). The first
-    eight rows carry their digit (`1`–`8`); a row past them shows its name
-    alone. Each row: a
-    small preview thumbnail of that preset applied alone, `1  Auto-fix`,
+    eight rows carry their digit (`1`–`8`). User presets show a `j/k · Enter`
+    badge. Each row shows a thumbnail of the preset applied alone, its name,
     its **strength** when it has one to tune (`+0.5`, `1.3`; 8i2), and a
     check mark. An enabled preset's row is **highlighted and checked**; the
     **selected** row (`j`/`k`, a digit, a click) wears a **ring**, a
@@ -678,8 +713,8 @@ image's histogram.
    ━━━━━━━━━━━━━━━━━━━●━━━━━━━          ... and its slider
    …
   [thumb] 8  Denoise          4
-  [thumb] Film look               ✓   <- your own: no digit, j/k + Enter
-  [thumb] Punch           1.3         <- ... tunable like a built-in
+  [thumb] Film look  j/k · Enter  ✓
+  [thumb] Punch  j/k · Enter  1.3
   TRANSFORM
   [✂ c] [⟳ r] [↶ [] [↷ ]]
   Unsaved edits · original kept
@@ -826,24 +861,23 @@ image's histogram.
   worker); the UI stays responsive while GEGL processes, and a newer
   toggle/navigation/discard supersedes a still-in-flight one (last-write-wins
   — its result is dropped when it lands).
-- **`s` / `Ctrl+S`** (or the panel's *Save copy* button, or menu *Save
+- **`s` / `Ctrl+s`** (or the panel's *Save copy* button, or menu *Save
   edited copy*) writes the enhanced result to `<name>-enhanced.<ext>`, or
   `<name>-enhanced-1.<ext>`, `-2`, … if that name is already taken (same
   collision convention as the move popup) — the **original is never
-  touched**. ggaze **never auto-saves**: an enhance preview is a live overlay
-  only. A successful save marks the preview **saved**: it stays on screen
-  (pressing `s` again exports another, separately-numbered copy), but it is
-  no longer dirty, so moving on does not prompt. What was saved is the exact
-  (presets, transform) combination: any change makes the preview unsaved,
-  and coming back to exactly that combination — a preset toggled off and
-  on, a tool cancelled back to it — makes it saved again, because that is
-  what the file on disk holds.
+  touched**. JPEG, PNG and WebP keep their extension. DNG and RAF produce
+  a JPEG, as in `IMG_0001.DNG` → `IMG_0001-enhanced.jpg`. ggaze **never
+  auto-saves**. After a successful save, the preview stays on screen and
+  moving on no longer prompts. Press `s` again to export another numbered
+  copy. Changing the enabled presets, their strengths or the transform
+  makes the preview unsaved. Returning to the exact combination on disk
+  restores the saved state.
 - **Dirty state + prompt on navigate:** an active enhance preview that has
   not been exported since its last change is "dirty". Navigating to another image (`h`/`l`/`g`/`G`/scroll),
   picking a different image in the grid (double-click/Enter, middle-click
   mark, `j`/`k` cursor move, or toggling back to large on another cell),
   trashing/deleting/moving the current file (`d`/`D`/`m`), opening a
-  different file/folder (`o`, drag-and-drop, File→Open), or quitting —
+  different file/folder (`o`, drag-and-drop, `F10` → Open image), or quitting —
   either via `q` **or** the window manager's close button / Alt+F4 —
   with a dirty preview prompts **Save** (export the copy, then proceed),
   **Discard** (drop the preview, proceed), or **Cancel** (stay). If the
@@ -875,9 +909,8 @@ image's histogram.
   modality is input-only, so the slideshow timer and the folder's file monitor
   keep running behind the dialog. They can move to the next image, and — via
   the rescan the monitor triggers — **prune marks** whose file has left the
-  folder. `d`/`D`/`m` therefore capture their targets at key-press time, and
-  for `D`/`m` — the two that consult the marks at all — the whole target set
-  including the marks-vs-current decision: `D` with one file marked
+  folder. `d`/`D`/`m` therefore capture the whole target set at key-press time,
+  including the choice of marks or current image. `D` with one file marked
   deletes that file or nothing, never "whatever is current now because the
   mark disappeared", and three marks still ask the >1-mark confirmation even
   if two of them vanish while the prompt is up. Answering Discard can never
@@ -888,14 +921,11 @@ image's histogram.
   unseen. If the preview itself is
   gone by the time Save is pressed, ggaze reports "nothing to save" and still
   performs the action rather than silently doing neither.
-- GEGL runs only when a preset is active or on export; the fast decode path
-  is unchanged, and enhance is **not** applied during `h`/`l` scrubbing (only
-  when settled on an image). If the build has no GEGL, `a`, `c`, `r`, `[`,
-  `]`, `s` and `x` (and the menu's *Undo edit* / *Redo edit*) show a "GEGL
-  not built in" status message instead of opening anything (the digits,
-  which belong to the panel, do nothing; `u` / `Ctrl+z` are the file undo
-  as ever). See
-  [gegl.md](gegl.md).
+- Browsing uses the ordinary image loader. GEGL renders the edit previews,
+  preset cards and exports. Without GEGL, the menu and `?` omit editing
+  actions. Pressing `a`, `c`, `r`, `[`, `]`, `s` or `x` reports that editing
+  is unavailable. Digits do nothing and `u` / `Ctrl+z` undo file operations.
+  See [gegl.md](gegl.md).
 
 ## Crop, straighten & rotate tools (GEGL)
 
@@ -1004,34 +1034,33 @@ While a tool is up the key-hint bar under the image lists its keys.
   decide whether to `s` save. Only meaningful when a preview (enhance / crop /
   straighten / rotate) is active; otherwise original == modified, no-op.
 - Large view only. Works with or without the edit panel open; the panel's
-  key-hint bar names it. GUI: menu *Show original* (toggle) for mouse users.
+  key-hint bar names it. The comparison preserves zoom, pan and loupe position.
 - A preview rendered from a scaled copy (8l2) is compared with that copy
   itself — the same resolution and the same (colour-managed or not)
   decode — so the before/after differs only by the edit, not by
   sharpness.
 - On an animated GIF/WebP the modified image is a still of the first frame;
-  holding `Space` shows the original animation (from its first frame).
+  a full-size comparison can replay the original animation, while a
+  scaled comparison uses the unedited first frame.
 
 ## Hotkey visibility
 
 Hotkeys are not hidden — each is printed on the element it triggers:
 
-- **Menu items** show their key right-aligned, e.g. `Copy   Ctrl+c`,
-  `Move …   m`, `Open in …   e`, `Scripts …   !`, `Edit panel   a`,
-  `Crop   c`, `Straighten   r`, `Rotate left   [`, `Rotate right   ]`,
-  `Save edited copy   s`, `Revert all edits   x` (short labels; `?` keeps
-  the long descriptions),
-  `Show original (hold)   Space`, `Slideshow   S`, `Trash   d`, `Delete   D`,
-  `Preferences …   ,`, `Fullscreen   f`.
+- **Menu items** show their keys beside the action name. For example,
+  *Copy* lists `y` and `Ctrl+c`, and *Save edited copy* lists `s` and
+  `Ctrl+s`. The `?` help gives longer descriptions.
 - **Header-bar buttons** show a key beside the icon and all bindings
   in the tooltip.
 - In the unsaved edit dialog use `Alt+c` to cancel, `Alt+d` to discard
   or `Alt+s` to save a copy. Confirmation dialogs show `Alt+d` for delete
   and `Alt+e` for empty trash.
 - In Preferences use `Ctrl+1` for General and `Ctrl+2` for Commands.
-  `Alt+1` through `Alt+4` add a destination, program, script or preset.
+  In Commands, `Alt+1` through `Alt+3` add a destination, program or script.
+  With GEGL, `Alt+4` adds a preset.
   Focus an entry and use `Alt+e` to edit, `Alt+k` or `Alt+j` to move it
-  or `Alt+r` to remove it. Enter confirms an entry and Esc cancels.
+  or `Alt+r` to remove it. In the form use `Alt+n` for the name and the
+  displayed shortcut for the value. `Enter` confirms and `Esc` cancels.
 - **Popup** entries (move / open-in / scripts) and the edit panel's
   preset cards lead with the hotkey: `1  irregular ninja`, `1  GIMP`,
   `1  usbimport`, `1  Auto-fix`; the panel's other buttons carry a key
@@ -1039,21 +1068,14 @@ Hotkeys are not hidden — each is printed on the element it triggers:
 - **Key-hint bar**: while the edit panel or a tool is active, a bar under
   the image lists that mode's live keys (see "Edit modes and the key-hint
   bar").
-- **Shortcuts overlay** (`?`) lists everything in one place.
-
-If an element has no direct key, it lives in the `F10` menu (navigable with
-arrows + `Enter` and mnemonic underlines).
+- **Shortcuts overlay** (`?`) includes the viewer, editing tools, RAW
+  workflow, search controls, dialogs and Preferences. Dialog-specific
+  shortcuts only apply in their own dialog.
 
 ## Reachability (keyboard + GUI)
 
-Every action is reachable **two ways**:
-
-- **By keyboard** — a direct hotkey, or via the `F10` menu (arrows + `Enter`).
-- **By mouse/GUI** — a header-bar button for the common ones, or an entry in
-  the `F10` app menu for the rest.
-
-So the keyboard alone, or the mouse alone, can reach everything. Header-bar
-buttons and their hotkeys:
+Use the keyboard or click a header button or menu item. The header shows
+these shortcuts.
 
 | Element            | Hotkey        |
 |--------------------|---------------|
@@ -1066,9 +1088,10 @@ buttons and their hotkeys:
 
 App menu (via `F10`) items — each reachable by arrows + `Enter` and by
 click, each labelled with its keys, in six sections: Open image, Open
-folder, Refresh folder, Back / parent folder · Copy, Move, Open in external
-program, Run script, Edit panel, Crop, Straighten, Rotate left / right, Save
-edited copy, Revert all edits, Undo / Redo edit · Trash, Delete permanently,
+folder, Export RAW to JPEG, Refresh folder, Back / parent folder · Copy,
+Move, Open in external program, Run script, Edit panel, Crop, Straighten,
+Rotate left / right, Save edited copy, Revert all edits, Undo / Redo edit
+· Trash, Delete permanently,
 Undo, Empty Trash · First / Last image, Mark / unmark, Mark range, Mark all
 · Toggle large / grid, Filter by name, Fullscreen, Slideshow, Info overlay,
 Loupe, Zoom in / out,
@@ -1086,7 +1109,7 @@ The UI explains itself; the manual is a bonus, not a requirement.
 - Hotkeys are printed on their elements (see Hotkey visibility).
 - A tooltip on every header-bar button (name + keys); every menu item
   carries its keys in its label.
-- `?` opens a shortcuts overlay listing every action and its key.
+- `?` opens searchable shortcut help. Dialogs show their local shortcuts.
 - The header shows `n / total` + filename (+ `N marked` when marks exist);
   the grid greys out trashed/deleted items and frames marked ones; the move
   popup shows each destination's hotkey and the count being moved ("Move 3
@@ -1104,8 +1127,8 @@ If a user can't tell what a key or button does by looking, that's a bug.
   means it for each of them: `u u u` brings the three back one by one,
   newest first, each named in the status line.
 - `D` permanently deletes (unlinks) — fast path for obvious garbage; **no
-  undo**, so the toast warns and the grid badge marks it. Deleting **>1 marked**
-  image asks for a confirm dialog first. Only pressing **Delete** on that
+  undo**. ggaze asks before deleting multiple marked images or one marked
+  image other than the current one. Only pressing **Delete** on that
   dialog deletes: Cancel, `Esc`, closing the dialog and a window teardown
   underneath it all mean *no*, and nothing is touched. While the dialog is up
   the window itself refuses to close (Alt+F4 / the WM button are not input

@@ -43,7 +43,7 @@ _install::deps() {
       gtk4-devel glib2-devel libadwaita-devel gdk-pixbuf2-devel
       libexif-devel libjpeg-turbo-devel
       # optional backends (auto-detected by meson)
-      gegl04-devel babl-devel libjxl-devel libheif-devel libavif-devel
+      gegl04-devel babl-devel LibRaw-devel libjxl-devel libheif-devel libavif-devel
       desktop-file-utils
    )
 

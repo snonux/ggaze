@@ -4,10 +4,10 @@
 #   minimal  every optional backend disabled (jpeg included: only then is
 #            GGAZE_HAVE_ANY_BACKEND 0 and the loader's #else branches
 #            compiled at all); the plain GdkPixbuf viewer.
-#   full     gegl, jxl, avif, heif and jpeg all `enabled`, not `auto`: a
+#   full     raw, gegl, jxl, avif, heif and jpeg all `enabled`, not `auto`: a
 #            missing -devel package then fails `meson setup` instead of
 #            quietly building a smaller ggaze. This is the only place the
-#            three src/loader/backends/{jxl,avif,heif}.c and their unit
+#            src/loader/backends/{jxl,avif,heif,raw}.c and full decoder
 #            suites are compiled. libjpeg-turbo-devel: colour-managed JPEGs
 #            on the enhance path need the libjpeg check pass
 #            (loader/intact.c). lcms2-devel: the enhancer opens CMYK
@@ -32,7 +32,7 @@
 #   asan       minimal features under AddressSanitizer + UBSan.
 #   asan-gegl  full features under AddressSanitizer + UBSan: the GEGL edit
 #              code, loader/intact.c (setjmp/longjmp around libjpeg) and the
-#              four optional decode backends. The local leak check
+#              five optional decode backends. The local leak check
 #              (AGENTS.md, "Memory") is this build with the features left
 #              on `auto`.
 #
@@ -88,27 +88,27 @@
 matrix:
   include:
     - LANE: minimal
-      MESON_OPTS: "-Dgegl=disabled -Djxl=disabled -Davif=disabled -Dheif=disabled -Djpeg=disabled"
+      MESON_OPTS: "-Draw=disabled -Dgegl=disabled -Djxl=disabled -Davif=disabled -Dheif=disabled -Djpeg=disabled"
       TEST_TIMEOUT_MULT: "3"
       G_DEBUG: ""
       ASAN_OPTIONS: ""
     - LANE: gegl
-      MESON_OPTS: "-Dgegl=enabled -Djxl=enabled -Davif=enabled -Dheif=enabled -Djpeg=enabled"
+      MESON_OPTS: "-Draw=enabled -Dgegl=enabled -Djxl=enabled -Davif=enabled -Dheif=enabled -Djpeg=enabled"
       TEST_TIMEOUT_MULT: "3"
       G_DEBUG: ""
       ASAN_OPTIONS: ""
     - LANE: coverage
-      MESON_OPTS: "-Dgegl=enabled -Djxl=enabled -Davif=enabled -Dheif=enabled -Djpeg=enabled -Db_coverage=true"
+      MESON_OPTS: "-Draw=enabled -Dgegl=enabled -Djxl=enabled -Davif=enabled -Dheif=enabled -Djpeg=enabled -Db_coverage=true"
       TEST_TIMEOUT_MULT: "4"
       G_DEBUG: ""
       ASAN_OPTIONS: ""
     - LANE: asan
-      MESON_OPTS: "-Dgegl=disabled -Djxl=disabled -Davif=disabled -Dheif=disabled -Djpeg=disabled -Db_sanitize=address,undefined"
+      MESON_OPTS: "-Draw=disabled -Dgegl=disabled -Djxl=disabled -Davif=disabled -Dheif=disabled -Djpeg=disabled -Db_sanitize=address,undefined"
       TEST_TIMEOUT_MULT: "4"
       G_DEBUG: "gc-friendly"
       ASAN_OPTIONS: "detect_leaks=1:abort_on_error=1"
     - LANE: asan-gegl
-      MESON_OPTS: "-Dgegl=enabled -Djxl=enabled -Davif=enabled -Dheif=enabled -Djpeg=enabled -Db_sanitize=address,undefined -Dc_link_args=-Wl,--no-as-needed,-lgomp,--as-needed"
+      MESON_OPTS: "-Draw=enabled -Dgegl=enabled -Djxl=enabled -Davif=enabled -Dheif=enabled -Djpeg=enabled -Db_sanitize=address,undefined -Dc_link_args=-Wl,--no-as-needed,-lgomp,--as-needed"
       TEST_TIMEOUT_MULT: "4"
       G_DEBUG: "gc-friendly"
       ASAN_OPTIONS: "detect_leaks=1:abort_on_error=1"
@@ -152,7 +152,7 @@ steps:
           gegl|coverage|asan-gegl)
             dnf install -y --setopt=install_weak_deps=False \
               gegl04-devel babl-devel lcms2-devel libjpeg-turbo-devel \
-              libjxl-devel libavif-devel libheif-devel
+              LibRaw-devel libjxl-devel libavif-devel libheif-devel
             dnf install -y --setopt=install_weak_deps=False \
               https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-40.noarch.rpm
             dnf install -y --setopt=install_weak_deps=False libheif-freeworld

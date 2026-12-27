@@ -34,7 +34,7 @@
       <key name="sort" enum="org.buetow.ggaze.sort">
          <default>'name'</default>
          <summary>Sort order</summary>
-         <description>Sort the folder by name, EXIF capture time, or size.</description>
+         <description>Sort the folder by name, file modification time, or size.</description>
       </key>
 
       <key name="wrap" type="b">

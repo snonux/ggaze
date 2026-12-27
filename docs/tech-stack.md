@@ -5,16 +5,16 @@
 | Concern        | Choice                                    | Notes                                   |
 |----------------|-------------------------------------------|-----------------------------------------|
 | Language       | C (C11)                                   | `-Wall -Wextra`, no glib-style boilerplate beyond what GTK needs |
-| UI toolkit    | GTK4                                      | custom viewer widget; `GtkDropTarget` for file/folder drops |
+| UI toolkit    | GTK4 ≥ 4.10                               | custom viewer widget; `GtkDropTarget` for file/folder drops |
 | Native look   | libadwaita (decided)                     | GNOME styling; see decision #29 |
-| Object/async  | GLib / GObject / GTask                    | bundled with GTK                         |
-| Config        | GSettings + Gio                           | schema `org.buetow.ggaze` *(placeholder)* |
-| Build          | Meson + Ninja                             | GNOME/Fedora standard                    |
+| Object/async  | GLib / GObject / GTask                    | GLib and GIO ≥ 2.74                         |
+| Config        | GSettings + Gio                           | schema `org.buetow.ggaze` |
+| Build          | Meson ≥ 1.1 + Ninja                             | GNOME/Fedora standard                    |
 | Packaging     | RPM (Fedora)                              | AppStream metainfo                       |
 | Conventions   | c-best-practices skill                   | see [coding-conventions.md](coding-conventions.md) |
 | Image proc.  | GEGL + babl *(optional, feature-gated)* | quick enhance, color mgmt, export copy; see [gegl.md](gegl.md) |
 | Clipboard    | GdkClipboard + GdkContentProvider        | `image/png` (pixels) and `text/uri-list` (files) for `Ctrl+c` |
-://| Folder watch | GFileMonitor (GIO)                       | live auto-refresh of the current dir (external adds/deletes) |
+| Folder watch | GFileMonitor (GIO)                       | live auto-refresh of the current dir (external adds/deletes) |
 | Testing      | `meson test` + gcov/gcovr                 | ≥80% per plain-C module, gated in CI; see Testing below |
 | Quality audit | `auditing-code-quality` skill            | at milestones (C: c-best-practices + find-code-bugs + SOLID + beyond-SOLID) |
 
@@ -26,24 +26,34 @@ fallback for anything common it already supports.
 - **GdkPixbuf** (fallback) — PNG, JPEG, GIF, WebP, TIFF, ICO. Animated
   GIF/WebP play in the large view (task yb2, decision #46; see "Animated
   GIF / WebP" below); everything else sees their first frame.
-- **libjpeg-turbo** (optional, direct) — faster JPEG + progressive first-scan
-  low-res preview.
+- **libjpeg-turbo** (optional, direct) — 1/8-scale JPEG preview.
 - **libjxl** — JPEG XL.
 - **libavif** — AVIF.
 - **libheif** — HEIF / HEIC (and AVIF via libheif if libavif absent).
-- **GEGL loaders** (optional, if GEGL enabled) — `gegl:jpg/png/tiff/webp/…-load`
-  can augment the enhance/export path and bring ICC-aware decode; JXL/AVIF/HEIF
-  still need their own libs.
-- **EXIF orientation** — every backend honors the EXIF Orientation tag so the
-  decoded texture is upright (GdkPixbuf: `gdk_pixbuf_apply_embedded_orientation`;
-  others read the tag via libexif and rotate/flip). Manual rotate/straighten
-  compose on top.
+- **LibRaw** (optional, ≥ 0.21, Fedora `LibRaw-devel`) — `-Draw=auto`
+  detects `libraw`. Use `enabled` to require it or `disabled` to
+  omit it. DNG (Ricoh GR IV) and RAF (Fujifilm X100V) are the target
+  formats. Camera support depends on the LibRaw version.
+  The thumbnail path prefers an embedded preview. Full development
+  uses camera white balance and 16-bit sRGB output. GEGL is optional for
+  viewing. With GEGL, saving edits to `shot.DNG` or `shot.RAF` creates
+  `shot-enhanced.jpg` beside it, with collision suffixing.
+- **GEGL loaders** (optional) — ICC-aware PNG and JPEG decode on the edit
+  path for eligible files. See [gegl.md](gegl.md).
+- **Orientation** — decoders return upright pixels before manual transforms.
 
-Each backend behind a `GgazeLoaderBackend` struct:
-`gboolean (*can_load)(const guint8 *head, gsize len);`
-`GdkTexture *(*load)(GFile *file, GCancellable *, GError **);`
-Backends compiled in conditionally via meson `feature` options so a minimal
-build (GdkPixbuf only) is possible.
+RAW dispatch precedes the regular backend table. A RAF signature routes
+directly to the RAW path. For a TIFF signature the loader also checks for
+a DNG or RAF suffix. A JPEG with a DNG suffix still follows the JPEG path.
+LibRaw opens local paths. It reads the active area and camera crop before
+development, then ggaze applies the crop to the upright RGB output. The
+X100V’s standard RAF needs a correction for LibRaw 0.22.3’s shortened
+inset. The output is 6240×4160 for that RAF and 6192×4128 for the GR IV
+DNG tested. Portrait orientation swaps those dimensions.
+
+The backend contract in [loader.h](../src/loader/loader.h) includes
+`can_load`, `load` and optional `load_progressive`. Meson feature options
+allow a GdkPixbuf-only build.
 
 ### The decode gate (task tb2)
 
@@ -82,7 +92,7 @@ first 64 bytes of one open. Where the gated bytes are the decoded bytes the
 guarantee is exact: `loader_load()`'s pixbuf backend loads the whole file
 once and gates *that* buffer before the `GdkPixbufLoader` sees it -- with
 `loader_sniff_bytes_for_fallback()`, which is the gate plus the dispatch
-rule: bytes that a format-specific backend of the build claims are refused
+rule: bytes that a table-dispatched backend of the build claims are refused
 (`G_IO_ERROR_BUSY`, "<format> file changed while loading; try again" --
 a status-line message, and a code a caller could tell from the gate's
 `INVALID_DATA`/`NOT_SUPPORTED` and the backends' generic `FAILED`; no
@@ -386,15 +396,16 @@ do. The GIF path is covered on every lane.
 
 ## Progressive preview (low-res first)
 
-For large/slow images, ggaze shows a quick low-res or progressive scan before
-the full frame is decoded. Concretely: the libjpeg-turbo backend yields a
-downscaled scan after reading only the header + a few MCU rows; the loader API
-streams a low-res `GdkTexture` first, then replaces it.
+On a visible JPEG load the optional direct backend decodes the image at
+1/8 scale with libjpeg-turbo, applies orientation and emits a partial texture.
+GdkPixbuf supplies the full-resolution image. Prefetch and synchronous loads
+skip the partial frame.
 
 ## Thumbnail cache
 
 - freedesktop Thumbnail Managing Standard: `~/.cache/thumbnails/normal`
-  (128×128) and `large` (256×256); shared with other compliant apps.
+  (128×128), `large` (256×256) and `x-large` (512×512) under the user
+  cache directory. Visible cells take priority over background prefetch.
 - Store PNG with `Thumb::URI`, `Thumb::MTime`, `Thumb::Size` keys, the way
   the standard says to write one: into a temp file in the bucket directory,
   mode 0600, renamed over the entry when complete (a second window or
@@ -424,14 +435,16 @@ streams a low-res `GdkTexture` first, then replaces it.
 
 ## Settings keys (GSettings schema `org.buetow.ggaze`)
 
-- `sort`            — enum: name / capture-time / size
+- `sort`            — enum: name / capture-time / size. The historical
+  `capture-time` key value sorts by filesystem modification time.
 - `wrap`            — bool: wrap at folder ends
 - `background`      — enum: black / dark / grey / checker
 - `scroll-behavior` — enum: zoom / pan-when-zoomed / navigate
 - `slideshow-delay` — double (seconds)
 - `thumbnail-size` — int: grid thumbnail pixel size (resizable via `+`/`-`)
 - `hide-trashed`    — bool
-- `hide-raw-sidecars` — bool: do not list a RAW file that has a JPEG twin
+- `hide-raw-sidecars` — bool: hide RAW files with JPEG twins by default.
+  An explicit DNG or RAF open reveals pairs for that folder session.
 - `enhance-preview-thumbnails` — bool: preview thumbnails on the edit
   panel's preset cards
 - `window-geometry` — `(iiib)` (width, height, fullscreen, maximized): the
@@ -441,17 +454,17 @@ streams a low-res `GdkTexture` first, then replaces it.
   `m` move popup. List order determines auto-assigned hotkeys (`1`, `2`, …).
   Edited via the Preferences dialog (`,`) or `gsettings`.
 - `editors`          — `a(ss)`: ordered array of `(name, command)` pairs for
-  the `e` open-in-external popup. Commands use freedesktop `Exec` placeholders
+  the `e` open-in-external popup. Commands use a file placeholder
   (`%f` = current file path); e.g. `gimp %f`, `identify %f`. Launched detached
   via `GSubprocess` (GLib), so ggaze stays responsive.
 - `scripts`          — `a(ss)`: ordered array of `(name, command)` pairs for
   the `!` run-script popup. Run **asynchronously** through `/bin/sh -c`
   (pipes/redirection/`~/` work). Placeholders: `%f` = current image path,
-  `%d` = current folder (paths single-quoted against injection). On exit,
+  `%d` = current folder (paths passed as shell positional arguments). On exit,
   ggaze rescans the directory.
 - `enhance-presets` — `a(ss)`: ordered array of `(name, gegl-graph)` pairs
-  for the `a` enhance popup (GEGL only). Order = auto-assigned hotkey order.
-  Ships with built-in defaults.
+  for the `a` edit panel (GEGL only). Up to 24 user presets follow the eight
+  built-ins, which always have the digit keys.
 
 ## External deps
 
@@ -461,11 +474,8 @@ behind libadwaita and without libexif.)
 
 ## Testing
 
-- Unit tests for the plain-C modules — `navigator`, `detect`, `thumbnail`,
-  `mover`, `opener`, `runner`, `enhancer`, `trash`, `settings` (no GTK/display
-  needed); run with `meson test`.
-- **Coverage target ≥80%** on those modules, measured with `gcov`/`gcovr` and gated per module in CI (`build-aux/coverage-gate.sh`, AGENTS.md "The coverage gate")
-  (`meson setup -Db_coverage=true && meson test && ninja -C build coverage`).
-  A coverage gate in CI rejects drops below 80%.
-- GTK-side: `gtk-test`-style smoke tests where useful; mostly manual.
-- A small `tests/fixtures/` image set covering each supported format.
+Run both Meson tracks. Unit tests run without a display. Integration tests
+drive real GTK, including clipboard providers, in a private Xvfb session.
+The coverage lane combines both tracks and enforces ≥80% line coverage for
+each listed plain-C module with gcov/gcovr and `build-aux/coverage-gate.sh`.
+Use the [build and test commands](../AGENTS.md#build--test--coverage).

@@ -1,11 +1,11 @@
 Name:    ggaze
-Version: 0.2.4
+Version: 0.3.0
 Release: 1%{?dist}
 Summary: Fast native image viewer for culling camera shoots
 
 License: GPL-3.0-or-later
 URL:     https://codeberg.org/snonux/ggaze
-# The release tags are v-prefixed (v0.2.4).
+# The release tags are v-prefixed (v0.3.0).
 Source0: %{url}/archive/v%{version}.tar.gz
 
 BuildRequires: meson ninja-build gcc
@@ -16,7 +16,7 @@ BuildRequires: gtk4-devel glib2-devel libadwaita-devel gdk-pixbuf2-devel
 BuildRequires: libexif-devel libjpeg-turbo-devel
 # Optional (built if available):
 BuildRequires: gegl04-devel babl-devel lcms2-devel
-BuildRequires: libjxl-devel libheif-devel
+BuildRequires: LibRaw-devel libjxl-devel libheif-devel
 # BuildRequires: libavif-devel  # uncomment when available
 
 Requires: gtk4 glib2 libadwaita gdk-pixbuf2 libexif libjpeg-turbo
@@ -31,7 +31,7 @@ on. No library, no database, no sidecars.
 %setup -q
 
 %build
-%meson -Dgegl=auto -Djxl=auto -Davif=auto -Dheif=auto
+%meson -Draw=enabled -Dgegl=auto -Djxl=auto -Davif=auto -Dheif=auto
 %meson_build
 
 %install
@@ -50,6 +50,10 @@ on. No library, no database, no sidecars.
 %license LICENSE
 
 %changelog
+* Sun Dec 27 2026 ggaze contributors <paul@buetow.org> - 0.3.0-1
+- Develop DNG and RAF photos with LibRaw and export JPEGs individually or in batches
+- Show paired RAW files when opened directly and correct the sort label
+
 * Sun Dec 27 2026 ggaze contributors <paul@buetow.org> - 0.2.4-1
 - Add a movable loupe, keep zoom while comparing and prioritize visible thumbnails
 - Show dialog and button shortcuts, fix list reordering and make Escape go back
@@ -75,5 +79,5 @@ on. No library, no database, no sidecars.
 - Animated GIF/WebP playback, touch gestures (pinch, swipe, two-finger tap)
 - CI builds on fedora:40; make install / make update
 
-* Sat Jul 12 2026 ggaze contributors <paul@buetow.org> - 0.1.0-1
+* Sun Jul 12 2026 ggaze contributors <paul@buetow.org> - 0.1.0-1
 - Initial RPM package

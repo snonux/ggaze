@@ -415,7 +415,37 @@ test_fuzzy_search(void) {
    g_assert_null(find_visible(p_root, GTK_TYPE_LABEL, "General"));
    gtk_editable_set_text(p_query, "ctrl+r");
    g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "Files"));
+   gtk_editable_set_text(p_query, "magnify");
+   g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "z"));
+   gtk_editable_set_text(p_query, "menu next");
+   g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "Ctrl+n / Down"));
+   gtk_editable_set_text(p_query, "preferences move down");
+   g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "Alt+j"));
+   gtk_editable_set_text(p_query, "raw sidecar");
+#if GGAZE_HAVE_RAW
+   g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, ","));
+#else
+   g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "No matches"));
+#endif
+   gtk_editable_set_text(p_query, "batch raw");
+#if GGAZE_HAVE_RAW && GGAZE_HAVE_GEGL
+   g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "Ctrl+e"));
+   g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "Ctrl+a"));
+   g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "Alt+p"));
+   g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "Enter"));
+   g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "Esc"));
+   gtk_editable_set_text(p_query, "raf prst alt+p");
+   g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "Alt+p"));
+   g_assert_null(find_visible(p_root, GTK_TYPE_LABEL, "Ctrl+e"));
+   g_assert_null(shortcuts_global_action(GDK_KEY_p, GDK_ALT_MASK));
+#else
+   g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "No matches"));
+#endif
 #if GGAZE_HAVE_GEGL
+   gtk_editable_set_text(p_query, "zoom original");
+   g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "Space"));
+   gtk_editable_set_text(p_query, "unsaved discard");
+   g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "Alt+d"));
    gtk_editable_set_text(p_query, "crp mv rect");
    g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "Move the rectangle"));
 #endif
@@ -433,6 +463,16 @@ test_fuzzy_search(void) {
    p_root            = gtk_popover_get_child(p_pop);
    p_entry           = find_visible(p_root, GTK_TYPE_SEARCH_ENTRY, NULL);
    g_assert_nonnull(p_entry);
+   gtk_editable_set_text(GTK_EDITABLE(p_entry), "magnify");
+   g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "4× loupe"));
+   gtk_editable_set_text(GTK_EDITABLE(p_entry), "batch dng jpg");
+#if GGAZE_HAVE_RAW && GGAZE_HAVE_GEGL
+   g_assert_nonnull(
+      find_visible(p_root, GTK_TYPE_LABEL, "Export RAW to JPEG…"));
+   g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "Ctrl+e"));
+#else
+   g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "No matches"));
+#endif
    gtk_editable_set_text(GTK_EDITABLE(p_entry), "kyb shrt");
    g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "Keyboard shortcuts"));
    g_assert_null(find_visible(p_root, GTK_TYPE_LABEL, "Quit"));
@@ -449,13 +489,6 @@ count_help_rows(GtkWidget *p_root) {
    return (u_n);
 }
 
-#if !GGAZE_HAVE_GEGL
-/* The help rows of the three edit groups, which a build without GEGL
- * leaves out: Edit panel 18 (a, 1-8, s, Space; c, r, [, ], x; undo, redo;
- * the seven card rows) + Crop tool 6 + Straighten tool 5. */
-#define HELP_ROWS_EDIT 29
-#endif
-
 /* TRUE iff the help under p_root has a group titled c_title. */
 static gboolean
 help_has_group(GtkWidget *p_root, const char *c_title) {
@@ -467,31 +500,24 @@ static void
 test_help_window_from_table(void) {
    GtkWindow *p_w = GTK_WINDOW(shortcuts_build_help(NULL));
    g_assert_true(gtk_window_get_modal(p_w));
-   /* Merged rows: the SHORTCUTS[] rows collapse by shared title within a
-    * group (each action's vi-style and traditional keys, and enhance 1..8,
-    * become one row each), plus the help-only rows (hold-Space and the
-    * modal tool keys). Keep in step with the table: 38 before wb2 (the
-    * Enhance group's a, 1-8, s, Space among them) + 6i2's regrouping: the
-    * Edit panel group gains c, r, [, ], x (+5), the Crop tool group has
-    * move / grow / shrink / aspect / apply / cancel (6) and the
-    * Straighten tool group ccw / cw / auto-crop / apply / cancel (5)
-    * = 54, + 7i2's edit undo (u, Ctrl+z) and redo (U, Ctrl+Shift+Z)
-    * rows in the Edit panel group (+2) = 56, + 8i2's card rows (select
-    * next / previous, toggle the selected, strength down / up, five
-    * steps down / up: +7) = 63, + Backspace (parent folder) = 64, + Page
-    * Up / Page Down (rows of their own since they page the grid) and
-    * Shift+Up / Shift+Down (extend the marks) = 68, + Ctrl+r (refresh)
-    * = 69, + Filter by name (`/`, the View group) = 70, plus About and five
-    * loupe actions = 76. */
+   /* Base actions (47), search (6), confirmations and About (6),
+    * Preferences (19), plus the optional groups below. */
+   guint u_rows = 47 + 6 + 6 + 19;
+#if GGAZE_HAVE_RAW
+   u_rows += 2; /* open and reveal pairs */
+#if GGAZE_HAVE_GEGL
+   u_rows += 7; /* single save and six batch keys */
+#endif
+#endif
+#if GGAZE_HAVE_GEGL
+   u_rows += 29 + 3 + 2; /* edit and tools, save prompt, preset settings */
+#endif
+   g_assert_cmpuint(count_help_rows(GTK_WIDGET(p_w)), ==, u_rows);
    g_assert_true(help_has_group(GTK_WIDGET(p_w), "Navigation"));
    g_assert_true(help_has_group(GTK_WIDGET(p_w), "General"));
 #if GGAZE_HAVE_GEGL
-   g_assert_cmpint(count_help_rows(GTK_WIDGET(p_w)), ==, 76);
    g_assert_true(help_has_group(GTK_WIDGET(p_w), "Edit panel"));
 #else
-   /* uo4: a build without GEGL does not document the edit panel and the
-    * two tools it cannot offer -- three groups, HELP_ROWS_EDIT rows. */
-   g_assert_cmpint(count_help_rows(GTK_WIDGET(p_w)), ==, 76 - HELP_ROWS_EDIT);
    g_assert_false(help_has_group(GTK_WIDGET(p_w), "Edit panel"));
    g_assert_false(help_has_group(GTK_WIDGET(p_w), "Crop tool (c)"));
 #endif

@@ -17,9 +17,15 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *:*/
 
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE /* renameat2 */
+#endif
+
 #include "enhancer.h"
 
 #include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
 #include <math.h>
 #include <unistd.h> /* W_OK */
 
@@ -55,7 +61,6 @@
 #if GGAZE_HAVE_JPEG
 #include <jpeglib.h>
 #include <setjmp.h>
-#include <stdio.h>
 #endif
 
 /* Test seam (enhancer-gegl.h): an op name to treat as not installed. */
@@ -459,8 +464,8 @@ _ext_supported(const char *c_ext) {
  * export ends (_export_thread releases it) and every probe skips it.
  * Nothing is created on disk for it: a placeholder file would be a broken
  * image in the folder for as long as the export runs, the very thing the
- * temp file avoids. Per process is enough, ggaze being single-instance:
- * every window of the session shares this table. Keys are URIs (owned). */
+ * temp file avoids. The final no-replace rename also protects files
+ * created by other processes in the meantime. Keys are URIs (owned). */
 static GMutex      m_reserved;
 static GHashTable *p_reserved = NULL;
 
@@ -514,7 +519,9 @@ _dest_for(GFile *p_src, gboolean b_reserve) {
    char       *c_stem = NULL;
    const char *c_ext  = NULL;
    pathutil_split_ext(c_base, &c_stem, &c_ext);
-   if (!_ext_supported(c_ext)) {
+   if (loader_raw_name(c_base)) {
+      c_ext = ".jpg";
+   } else if (!_ext_supported(c_ext)) {
       /* An unsupported source extension is part of the stem ("a.tiff" ->
        * "a.tiff-enhanced.jpg"), so nothing about the original name is lost. */
       g_free(c_stem);
@@ -1082,7 +1089,7 @@ enhancer_apply(GeglBuffer *p_in, const EnhancerPreset *p_preset,
  * until the whole file exists: every format is written to a hidden sibling
  * temp file (the same folder, so the final rename is atomic and needs no
  * space of its own; the navigator lists no dotfile), checked there, and
- * renamed over the destination. On any failure the temp file is unlinked,
+ * renamed into place. On any failure the temp file is unlinked,
  * the destination is left as it was, and the GError says what the OS
  * said.
  *
@@ -1660,12 +1667,32 @@ _temp_sibling(const char *c_path) {
    return (c_tmp);
 }
 
+/* A reserved name was free when Save was pressed. Only an atomic
+ * no-replace operation can guarantee another writer did not win the
+ * race while we were rendering. Explicit, unreserved destinations
+ * retain the low-level API's replace semantics. */
+static int
+_publish(const char *c_tmp, const char *c_path, gboolean b_reserved) {
+   if (!b_reserved) {
+      return (g_rename(c_tmp, c_path));
+   }
+#if defined(__linux__) && defined(RENAME_NOREPLACE)
+   return (renameat2(AT_FDCWD, c_tmp, AT_FDCWD, c_path, RENAME_NOREPLACE));
+#else
+   if (link(c_tmp, c_path) != 0) {
+      return (-1);
+   }
+   g_unlink(c_tmp);
+   return (0);
+#endif
+}
+
 /* Write p_buf with saver c_op to a temp file beside c_path and rename it
  * into place. TRUE iff c_path is now the whole new file; otherwise the
  * temp file is gone, c_path is untouched and p_err names the cause. */
 static gboolean
 _write_export(GeglBuffer *p_buf, const char *c_op, const char *c_path,
-              GError **p_err) {
+              gboolean b_reserved, GError **p_err) {
    if (!_dest_writable(c_path, p_err)) {
       return (FALSE);
    }
@@ -1673,7 +1700,7 @@ _write_export(GeglBuffer *p_buf, const char *c_op, const char *c_path,
    gboolean b_ok  = c_op == SAVER_JPEG
                        ? _save_jpeg(p_buf, c_tmp, p_err)
                        : _save_via_gegl(p_buf, c_op, c_tmp, p_err);
-   if (b_ok && g_rename(c_tmp, c_path) != 0) {
+   if (b_ok && _publish(c_tmp, c_path, b_reserved) != 0) {
       _set_errno_error(p_err, "cannot put the export in place", errno);
       b_ok = FALSE;
    }
@@ -1702,7 +1729,10 @@ _save_buffer(GeglBuffer *p_buf, GFile *p_out, GError **p_err) {
                   "enhancer: unsupported export extension");
       return (FALSE);
    }
-   gboolean b_ok = _write_export(p_buf, c_op, c_path, p_err);
+   g_mutex_lock(&m_reserved);
+   gboolean b_reserved = _dest_reserved(p_out, NULL);
+   g_mutex_unlock(&m_reserved);
+   gboolean b_ok = _write_export(p_buf, c_op, c_path, b_reserved, p_err);
    g_free(c_path);
    return (b_ok);
 }
@@ -1779,8 +1809,15 @@ _export_thread(GTask *p_task, gpointer p_src, gpointer p_task_data,
    GeglBuffer *p_buf = enhancer_load(p_req->p_src, &p_err);
    gboolean    b_ok  = FALSE;
    if (p_buf != NULL) {
-      b_ok = enhancer_export_chain(p_buf, p_req->p_presets, p_req->u_mask,
-                                   &p_req->t_xf, p_req->p_out, &p_err);
+      /* Developing a RAW is a useful export on its own. In that case
+       * encode the 16-bit source directly, without an empty edit chain. */
+      if (p_req->u_mask == 0 && transform_is_identity(&p_req->t_xf) &&
+          loader_raw_name(g_file_peek_path(p_req->p_src))) {
+         b_ok = _save_buffer(p_buf, p_req->p_out, &p_err);
+      } else {
+         b_ok = enhancer_export_chain(p_buf, p_req->p_presets, p_req->u_mask,
+                                      &p_req->t_xf, p_req->p_out, &p_err);
+      }
       g_object_unref(p_buf);
    }
    enhancer_export_release_dest(p_req->p_out);
@@ -1838,8 +1875,8 @@ enhancer_export_chain_finish(GAsyncResult *p_res, GError **p_err) {
 
 /* --- load ------------------------------------------------------------------
  *
- * Two paths, one result: an upright RGBA8 GeglBuffer whose babl format
- * carries the image's colour space.
+ * Both paths give an upright GeglBuffer whose babl format carries the
+ * colour space. RAW uses RGB16 and other images use RGBA8.
  *
  * The MANAGED path (decision #45) is for a local PNG or JPEG that embeds
  * an ICC profile babl parses to a space other than sRGB. It decodes
@@ -1918,7 +1955,7 @@ enhancer_export_chain_finish(GAsyncResult *p_res, GError **p_err) {
 /* The loader path (section comment above): ggaze's own loader, so the EXIF
  * Orientation every backend honors (decision #26) is applied, pixels
  * copied into a GeglBuffer tagged sRGB (these decoders make no other
- * promise). The pixels are read in an EXPLICIT R8G8B8A8 layout through a
+ * promise). Except for native RGB16, pixels use explicit R8G8B8A8 via a
  * texture downloader, which converts whatever memory format the texture
  * has: gdk_texture_download() hands back GDK_MEMORY_DEFAULT --
  * premultiplied B8G8R8A8 on a little-endian host -- and copying that into
@@ -1938,21 +1975,17 @@ enhancer_priv_load_via_loader(GFile *p_file, GCancellable *p_cancel,
    return (p_buf);
 }
 
-/* p_tex's pixels as an sRGB "R'G'B'A u8" buffer at d_scale (section
- * comment above: an explicit R8G8B8A8 download). At 1 they are copied
- * into a tiled buffer, as the loader path always did. Below 1 the
- * download -- the texture's own bytes when it already is R8G8B8A8, which
- * every loader backend produces -- is wrapped as a linear buffer, no
- * copy, and only the scaled result is kept (enhancer_priv_downscale):
- * a 64 MP decode is scaled in ~0.26 s instead of copied (~0.1 s) and then
- * scaled (~0.37 s). */
+/* Keep LibRaw's 16-bit samples through the GEGL input. Other textures
+ * use straight RGBA8. Wrap scaled inputs without a full-size copy. */
 GeglBuffer *
 enhancer_priv_buffer_from_texture(GdkTexture *p_tex, gdouble d_scale) {
-   const Babl           *p_fmt = babl_format("R'G'B'A u8");
-   GeglRectangle         rect  = {0, 0, gdk_texture_get_width(p_tex),
-                                  gdk_texture_get_height(p_tex)};
-   GdkTextureDownloader *p_dl  = gdk_texture_downloader_new(p_tex);
-   gdk_texture_downloader_set_format(p_dl, GDK_MEMORY_R8G8B8A8);
+   gboolean      b_raw = gdk_texture_get_format(p_tex) == GDK_MEMORY_R16G16B16;
+   const Babl   *p_fmt = babl_format(b_raw ? "R'G'B' u16" : "R'G'B'A u8");
+   GeglRectangle rect  = {0, 0, gdk_texture_get_width(p_tex),
+                          gdk_texture_get_height(p_tex)};
+   GdkTextureDownloader *p_dl = gdk_texture_downloader_new(p_tex);
+   gdk_texture_downloader_set_format(p_dl, b_raw ? GDK_MEMORY_R16G16B16
+                                                 : GDK_MEMORY_R8G8B8A8);
    gsize   u_stride = 0;
    GBytes *p_bytes  = gdk_texture_downloader_download_bytes(p_dl, &u_stride);
    gdk_texture_downloader_free(p_dl);

@@ -28,6 +28,7 @@
 #include "delete-confirm.h"
 #include "fileops.h"
 #include "info-overlay.h"
+#include "loader/loader.h"
 #include "logical-size.h"
 #include "mover.h"
 #include "navigator.h"
@@ -51,6 +52,9 @@
 #include "enhance-ui.h"
 #include "enhancer.h"
 #include "enhancer-gegl.h"
+#if GGAZE_HAVE_RAW
+#include "raw-export.h"
+#endif
 #include "tool-ctrl.h"
 #include "transform.h"
 #endif
@@ -126,6 +130,7 @@ struct _GgazeWindow {
                                    * crossing into magnification, not per step */
    guint u_load_count;            /* _load_current runs with a navigator so
                                    * far (a test seam: an open is one load) */
+   GtkWindow     *p_batch;        /* weak, modal RAW export dialog */
    DeleteConfirm *p_delete_confirm; /* bulk-delete confirm flow
                                      * (captured targets + outstanding
                                      * dialog + folder-identity re-check). */
@@ -429,9 +434,9 @@ _delete_confirm_outstanding(GgazeWindow *p_win) {
  * third flag. */
 static gboolean
 _modal_dialog_outstanding(GgazeWindow *p_win) {
-   return (save_gate_outstanding(p_win->p_save_gate) ||
-           _delete_confirm_outstanding(p_win) ||
-           p_win->u_empty_trash_asking > 0);
+   return (
+      p_win->p_batch != NULL || save_gate_outstanding(p_win->p_save_gate) ||
+      _delete_confirm_outstanding(p_win) || p_win->u_empty_trash_asking > 0);
 }
 
 /* Select gate installed on every grid (ggaze_grid_set_select_func, wired in
@@ -979,7 +984,8 @@ _on_close_request(GtkWindow *p_gtk_win, gpointer p_data) {
        !ggaze_window_enhance_is_dirty(p_win)) {
       return (GDK_EVENT_PROPAGATE); /* nothing to protect: allow the close */
    }
-   if (_delete_confirm_outstanding(p_win) || p_win->u_empty_trash_asking > 0) {
+   if (p_win->p_batch != NULL || _delete_confirm_outstanding(p_win) ||
+       p_win->u_empty_trash_asking > 0) {
       /* Answer the confirm first (no queue here). The Empty Trash question
        * counts too: the window used to close under it and leave a dialog
        * about a window that was gone. */
@@ -1020,6 +1026,10 @@ _action_open(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    GtkFileFilter *p_images = gtk_file_filter_new();
    gtk_file_filter_set_name(p_images, "Images");
    gtk_file_filter_add_mime_type(p_images, "image/*");
+#if GGAZE_HAVE_RAW
+   gtk_file_filter_add_suffix(p_images, "dng");
+   gtk_file_filter_add_suffix(p_images, "raf");
+#endif
    GtkFileFilter *p_all = gtk_file_filter_new();
    gtk_file_filter_set_name(p_all, "All files");
    gtk_file_filter_add_pattern(p_all, "*");
@@ -2167,6 +2177,29 @@ _action_enhance_save(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    }
    enhance_ctrl_save_async(p_win->p_enhance_ctrl, NULL, NULL);
 }
+
+#if GGAZE_HAVE_RAW
+static void
+_action_raw_export(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
+   (void)p_a;
+   (void)p_v;
+   GgazeWindow *p_win = GGAZE_WINDOW(p_data);
+   if (!_require_folder(p_win) || _modal_dialog_outstanding(p_win)) {
+      return;
+   }
+   GList *p_files = _capture_targets(p_win);
+   p_win->p_batch =
+      raw_export_new(GTK_WINDOW(p_win), p_files, p_win->p_enhance_ctrl);
+   g_list_free_full(p_files, g_object_unref);
+   if (p_win->p_batch == NULL) {
+      _show_status(p_win, "Select a DNG or RAF to export as JPEG");
+      return;
+   }
+   g_object_add_weak_pointer(G_OBJECT(p_win->p_batch),
+                             (gpointer *)&p_win->p_batch);
+   gtk_window_present(p_win->p_batch);
+}
+#endif
 
 /* --- Tool controller host ops + the c / r / [ / ] actions ---------------- *
  * The crop and straighten tools (tool-ctrl.h) reach the window for the
@@ -3572,6 +3605,9 @@ static const GActionEntry ACTIONS[] = {
    {.name = "about", .activate = _action_about},
    {.name = "preferences", .activate = _action_preferences},
    {.name = "enhance", .activate = _action_enhance},
+#if GGAZE_HAVE_RAW && GGAZE_HAVE_GEGL
+   {.name = "raw-export", .activate = _action_raw_export},
+#endif
    {.name = "enhance-save", .activate = _action_enhance_save},
    {.name = "edit-revert", .activate = _action_edit_revert},
    {.name = "edit-undo", .activate = _action_edit_undo},
@@ -4252,6 +4288,12 @@ ggaze_window_dispose(GObject *p_obj) {
    popup_list_delete(&p_win->p_open_ext_pop);
    popup_list_delete(&p_win->p_run_script_pop);
    popup_list_delete(&p_win->p_move_pop);
+   if (p_win->p_batch != NULL) {
+      g_object_remove_weak_pointer(G_OBJECT(p_win->p_batch),
+                                   (gpointer *)&p_win->p_batch);
+      gtk_window_destroy(p_win->p_batch);
+      p_win->p_batch = NULL;
+   }
    _delete_confirm_dispose(p_win);
    save_gate_dispose(p_win->p_save_gate);
 #if GGAZE_HAVE_GEGL
@@ -4903,6 +4945,9 @@ typedef struct {
 static const MenuEntry _MENU_FILES[] = {
    {"win.open", "Open image"},
    {"win.open-folder", "Open folder"},
+#if GGAZE_HAVE_RAW && GGAZE_HAVE_GEGL
+   {"win.raw-export", "Export RAW to JPEG…"},
+#endif
    {"win.refresh", "Refresh folder"},
    {"win.parent-folder", "Back / parent folder"},
    {NULL, NULL},
@@ -5037,8 +5082,11 @@ _build_main_menu(GgazeWindow *p_win) {
          const char *c_action = p_e->c_action;
          const char *c_label  = shortcuts_label_for_action(c_action);
          char       *c_keys   = shortcuts_keys_for_action(c_action);
-         GtkWidget  *p_item   = search_list_row(
-            "", c_label != NULL ? c_label : p_e->c_fallback, c_keys, c_action);
+         /* Search the full help text too, e.g. "magnify" or "DNG". */
+         const char *c_help = shortcuts_title_for_action(c_action);
+         GtkWidget  *p_item = search_list_row(
+            c_help != NULL ? c_help : "",
+            c_label != NULL ? c_label : p_e->c_fallback, c_keys, c_action);
          gtk_box_append(GTK_BOX(p_section), p_item);
          g_free(c_keys);
       }
@@ -5464,6 +5512,18 @@ _open_rebuild(GgazeWindow *p_win, GFile *p_dir, GFile *p_start) {
    gboolean  b_hide_raw;
    gboolean  b_hide_trashed;
    _open_read_prefs(p_win, &e_sort, &b_wrap, &b_hide_raw, &b_hide_trashed);
+#if GGAZE_HAVE_RAW
+   /* Opening a RAW explicitly must reach it even beside a JPEG twin.
+    * Only this navigator sees the override. */
+   if (p_start != NULL && b_hide_raw) {
+      char *c_name = g_file_get_basename(p_start);
+      if (loader_raw_name(c_name) && c_name[0] != '.' &&
+          g_file_query_exists(p_start, NULL)) {
+         b_hide_raw = FALSE;
+      }
+      g_free(c_name);
+   }
+#endif
    _open_build_navigator(p_win, p_dir, p_start, e_sort, b_wrap, b_hide_raw);
 #if GGAZE_HAVE_GEGL
    _edit_state_nav_changed(p_win);

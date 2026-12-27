@@ -17,7 +17,11 @@
 #include <libexif/exif-format.h>
 #include <libexif/exif-tag.h>
 
+#include "ggaze-config.h"
 #include "icc.h"
+#if GGAZE_HAVE_RAW
+#include "loader/backends/raw.h"
+#endif
 #include "loader/loader.h"
 
 static char *
@@ -198,6 +202,14 @@ info_new(GFile *p_file) {
 
    GgazeInfo *p_info = g_new0(GgazeInfo, 1);
    _fill_file_info(p_info, p_file);
+#if GGAZE_HAVE_RAW
+   if (loader_raw_name(c_path) &&
+       raw_read_info(p_file, &p_info->i_width, &p_info->i_height, p_info)) {
+      p_info->e_icc = GGAZE_ICC_UNINSPECTED;
+      g_free(c_path);
+      return (p_info);
+   }
+#endif
    _fill_dims(p_info, p_file);
    _fill_exif(p_info, c_path);
    _fill_colorspace(p_info, p_file);

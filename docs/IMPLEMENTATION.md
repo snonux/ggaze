@@ -1,8 +1,10 @@
 # ggaze — Implementation Plan
 
-The engineering execution layer between the design docs and the first line of
-code. The design is locked in via the decisions log in [PLAN.md](PLAN.md);
-this page says *how* we build it, in what order, and what "done" means.
+Phase 0 through M10 record the original milestone plan, acceptance targets
+and subsequent engineering notes. Earlier review entries retain the bindings
+and behavior of their time. See [PLAN.md](PLAN.md) for current decisions,
+[AGENTS.md](../AGENTS.md) for build commands and
+[tests/meson.build](../tests/meson.build) for the complete test inventory.
 
 ## Guiding principles
 
@@ -13,9 +15,8 @@ this page says *how* we build it, in what order, and what "done" means.
    natural rather than retrofit.
 3. **Conventions are build-time enforced**, not just documented: a `clang-format`
    CI gate + an ASan/UBSan build lane are worth more than a doc page.
-4. **Optional features are off by default in CI** (`gegl`, `jxl`, `avif`,
-   `heif`), with one CI lane that builds `gegl=enabled` so it never silently
-   bit-rots.
+4. **Optional features** default to `auto`. CI tests both minimal and
+   full builds. Explicit feature settings keep the lanes reproducible.
 
 ## Two test tracks (mandatory)
 
@@ -25,7 +26,7 @@ ggaze has **two complementary test tracks**. Both run under `meson test`.
 
 - Target the **plain-C modules** (`detect`, `navigator`, `thumbnail`,
   `trash`, `mover`, `opener`, `runner`, `enhancer`, `info`, `histogram`,
-  `texturecache`, `clipboard` helpers, `gesture-math`, `icc` + `streamread`,
+  `texturecache`, `gesture-math`, `icc` + `streamread`,
   `preview-scale`, `logical-size`, and in the GEGL lane `loader/intact`).
   No GTK display needed.
 - GLib `GTest` framework; per-module `a(ss)`/path/EXIF fixtures.
@@ -116,14 +117,14 @@ to learn, so they are written down here:
 
 | Suite | Lands at | Verifies |
 |-------|----------|----------|
-| `test_open_and_show.c` | M1 | CLI file arg → window → viewer has a non-null `GdkTexture` of the right size + upright orientation. gd2: a multi-file open whose first file is not first-sorted lands in the grid with that file loaded exactly once (`ggaze_window_load_count`), the cursor placed before the `changed` handler exists; review round: the first entry decides the folder — a folder first opens that folder (its first image, no status line), an empty folder shows the empty state after one ask, and a missing / non-image / hidden-RAW-sidecar first entry opens its folder on the first-sorted image (title `plain.jpg · 1/3`) with the status line saying why (the RAW wording names the preference, `navigator_is_raw_name`). Temp folders come down through `tests/helpers/temp_dir.h`, which asserts the rmdir. |
+| `test_open_and_show.c` | M1 | CLI file arg → window → viewer has a non-null `GdkTexture` of the right size + upright orientation. gd2: a multi-file open whose first file is not first-sorted lands in the grid with that file loaded exactly once (`ggaze_window_load_count`), the cursor placed before the `changed` handler exists; review round: the first entry decides the folder — a folder first opens that folder (its first image, no status line), an empty folder shows the empty state after one ask, and a missing or non-image first entry opens its folder on the first-sorted image with a status message. Temp folders come down through `tests/helpers/temp_dir.h`, which asserts the rmdir. |
 | `test_walk_folder.c` | M2 | Folder arg → navigator listing; `h`/`l` action changes current; `GFileMonitor` add/delete propagates to navigator; wrap at ends. |
 | `test_responsive_nav.c` | M3 | Rapid `next` ×10: only the last `GdkTexture` is shown (last-write-wins invariant), UI thread not blocked (measured via a main-loop timer). |
 | `test_gestures.c` | M1 (zb2) | Touch on a presented window, driven through the viewer's public gesture bodies (GTK4 cannot synthesise touch) and the controllers' own signals: a pinch zooms about its midpoint and pans with it (the image pixel under the fingers stays under them; a constant-distance two-finger move pans) with the wheel's clamp and NaN / Inf / zero / negative-scale / non-finite-midpoint guards; the real GtkGestureZoom handlers ("begin" / "scale-changed" / "end" zoom about the widget centre, a quick "begin" + "end" toggles the card, a "cancel" in between does not) and GtkGestureSwipe "swipe" handler (touch-only; a laid-down leftward path navigates; the same path spoiled by a pinch does not; no point, no navigation); a pinch takes a one-finger tool drag away (CANCEL where the finger was) and a pan drag, swallowing the rest, and a tap after it sends the tool a REVERT (a real pinch does not); an unmap mid-drag CANCELs the tool drag and a new texture mid-pan ends the pan, the rest of the drag reaching nobody and a pinch after it starting afresh; a two-finger pan (scale ~1.01) over a fitted picture keeps it fitted, also after a pinch out and back, so a swipe still navigates; leaving that fit detent is continuous at both edges (the first frame past it is the fit zoom, 2× the edge scale is 2× fit), while a pinch that began zoomed has no detent; re-entering the detent after moving the picture along its letterbox keeps that position (no snap back to the begin pan) and then holds it still; a 32768 × 16 panorama that fits below 2 % is never enlarged by `-`, a wheel notch (the real scroll handler) or a pinch in, fitted or not; pinching out at the 6400 % ceiling still pans with the midpoint; a two-finger tap toggles the info card on and off and leaves a fitted view fitted, restores the view from before the first finger's drag (its jitter undone), a moving / pinching / > 250 ms one, one whose first finger wandered, a touchpad pinch and one cut short by a new texture or an unmap do not; a swipe and a navigate-mode wheel notch (the real scroll handler) stop a running slideshow; a leftward swipe shows the next file and a rightward one the previous, while vertical, tiny and zero-velocity swipes, a swipe with a tool overlay installed and one over a picture zoomed wider than the window navigate nowhere (zoomed but narrower: it does); a slideshow step while a finger is down spoils that swipe (no navigation when it lands), the next finger swiping as ever. `test_enhance_flow.c` adds the GEGL halves: a swipe away from a dirty preview prompts (Cancel stays, Discard moves) and the crop tool refuses a swipe until `Esc`. |
 | `test_progressive_jpeg.c` | M6 | A progressive JPEG fires the partial-texture callback at increasing resolution before the final. |
 | `test_grid_cull.c` | M7 | Grid view shows N cells; `d` bins one into `.Trash`, cell dims; `u` restores; counter reflects remaining; `Enter`→large on the right cell. |
 | `test_move_undo.c` | M8 | Mark 3 → `m`→dest2 → files gone from folder, present in dest; `u` moves back; collision suffixing. |
-| `test_runner_rescan.c` | M8 | `!` runs a script that writes a file into the dir; on exit the navigator rescans and the new file appears; injection-guard filename is single-quoted. |
+| `test_runner_rescan.c` | M8 | `!` runs a script that writes a file into the dir; on exit the navigator rescans and the new file appears; filename reaches the script as a single argument. |
 | `test_enhance_flow.c` | M9 (gated on `gegl`) | `a`→preset applies a preview off-thread (texture differs from raw); toggle-off restores the original; hold-`Space` compares and restores (incl. the flag not sticking when the mask is cleared mid-hold); `s` writes a collision-safe `-enhanced[-n].<ext>` with the original byte-identical; a dirty preview blocks grid selection and native window close behind the Save/Discard/Cancel prompt — and the prompt itself is **answered** (`tests/helpers/gtk_helpers.h`): Cancel keeps the preview and releases the continuation, Discard/Save apply the deferred grid select / open / move, a **failed** Save (read-only folder) keeps the preview and aborts the continuation, repeated close-requests do not stack dialogs, and `t` `t` keeps a dirty preview on screen. wb2: the `c`/`R`/`[`/`]` tools on a generated 400×300 PNG — quarter turns wrap to the original and export the turned copy, a turn composes with a preset and is gated by the prompt, crop keys / aspect presets / drags commit on `Enter` and `Esc` restores, straighten nudges and the horizon drag level live with auto-crop on and off, a tool refuses the other tool and the turns, `Enter` is refused while the base preview renders, a crop turns with the image, navigation / leaving the large view abandon a tool; review round: re-opening the crop tool keeps the applied crop as work (`s` in the tool exports it, navigation prompts), a tool cancelled back to the saved state stays saved, a drag END without BEGIN levels nothing, twenty rapid nudges cost at most two renders (`enhance_ctrl_get_render_count`; since 8l2 often one: the first render waits for the preview source and starts with the latest state), a crop follows a straighten (kept whole and re-centred, never dropped — see the third round), and the tools' capture-phase key controller stops `h` only while a tool is active (emitted on the controller; the shortcut's action navigates otherwise); second round: a discard (the Original card, `0` with the panel open) ends a straighten tool and a crop tool with its turn before the reset, the crop tool passes foreign keys (`q`/`s`/`?`/`t`/Space) while its base is unknown, a crop drag is ignored while the shown texture is not the base; third round: a horizon drag END is refused while a render is pending (twenty fast nudges) and while `Space` holds the original, then accepted on the landed render, the crop tool waits for the *exact* render (`]` `]` then `c`, a same-size preset toggled under the tool) before drawing/dragging/`Enter`, the gate's Discard and the slideshow tick end a straighten tool in a one-file folder (no navigation could have), a failed render (the enhancer's render-failure seam since 8l2; it used to be the file made unreadable, which the preview source no longer reads) ends the tool, and a crop pushed outside the view is kept and comes back by nudging or `Esc`; fourth round: a refused crop-drag BEGIN grabs nothing (the next accepted UPDATE cannot continue a stale gesture), the crop overlay survives a `touch` of the file with its cache entry evicted (the controller remembers the original's identity — no texture-cache lookup per frame or pointer motion), leaving the large view restores a nudged straighten like `Esc` without pulling the large view back, `c` over a crop pushed outside the view starts from the whole base, a held `Space` refuses the crop tool's `Enter`/drag with "Release Space first", and a same-file rewrite with another size re-bases the crop tool after the rescan; fifth round: a same-file reload without a rescan (the file touched, a preset discarded: a new texture object) refreshes the remembered original — `c` + `Enter` and a horizon drag at 0° are accepted on it (identity learned at the window's texture choke point, not once from the cache), the touch subtest reloads under the open tool to tell "refreshed" from "remembered", a rewrite under an active preset re-renders it at the new size (the `-enhanced` copy's rescan does not: render count) and hold-`Space` compares against the new original, and a crop tool open through a rewrite is laid out and drawn on the new base with no key pressed (`ggaze_window_tool_crop_rect`); sixth round: opening a first-sorted file in another folder (no "changed" is ever emitted for it) ends the crop tool and drops A's *saved* turn — B's own decode on screen, no rectangle, `s` has nothing to save — the gate's Save before such an open exports A and then shows B clean, a rewrite that keeps the cache stamp (200x150 over 400x300) no longer reaches the preview, which renders the decode on screen since 8l2 -- the crop tool stays on the 400x300 base the render shows, and a folder's first rescan after an open is a same-file event (tool, rectangle and base stay, no render); gd2: a multi-file open with the panel up and a start file that is not first-sorted re-points the panel at it with one preview batch and one load (`enhance_ctrl_get_preview_count`, `ggaze_window_load_count`), no render; zb2: a touch swipe away from a dirty preview raises the prompt (Cancel keeps file and preview, Discard moves on) and is refused while the crop tool is up, navigating again once `Esc` ended it; review: a pinch landing on a straighten horizon drag with (1, 1) px of jitter levels nothing (no render, no angle; a stray END sent to the tool afterwards neither, which proves the line was dropped), and one landing on a crop corner drag keeps the rectangle as dragged before it (`Enter` crops 300×200); a two-finger tap whose first finger jittered a crop corner leaves the rectangle as it was (`ggaze_window_tool_crop_rect`); third review: a `set_texture(NULL)` mid straighten drag drops the line (a stray END then levels nothing) and mid crop drag lets go of the corner (a CANCEL and REVERT with no texture put the rectangle back; a stray UPDATE after does not resize it); xb2: a red/blue-swapped-profile PNG previews blue under a preset (managed) and its `s` copy carries the source ICC profile byte for byte; 6i2 (decision #49): the digits are inert with the panel closed (the capture-phase router passes them on, no global binding) and toggle a preset with it open, `c`/`r`/`[`/`]` open the panel first (from the grid too), `Esc` closes the panel and keeps the edit through large → grid and back, `0` only zooms, `x` explains itself with the panel closed and reverts with it open (ending a straighten / crop tool first, via the panel's Revert button too), every crop side grows with `Shift` and shrinks with `Ctrl`, `a` cycles the crop aspect without shrinking the rectangle and toggles the straighten auto-crop, the panel's buttons show their keys and Save its target file, and the key-hint bar follows the mode (panel, crop, straighten, grid, closed); 6i2 review: Caps Lock keys through the router (`L`+Lock moves the crop rectangle, `Shift+h`+Lock grows it, `A`+Lock is the aspect key and leaves the panel open), the panel hidden beside the grid is no key mode (a digit is nobody's, `x` and a direct `win.enhance-N` explain themselves, `Esc` skips it to the grid chain), closing the panel under a tool (its close button, `win.enhance`) cancels the tool, the first `a` in a fresh crop tool is 1:1 (visible) and the status names the next lock, and at 1280x800 all eight preset rows fit without scrolling (7i2: the Undo / Redo row too; 8i2: with a tunable card selected, its slider too, mapped and non-focusable); 7i2 (decision #50): through the edit-key router with the panel open, `u` undoes and `U` redoes a preset toggle (status "Undid: Auto-fix on", the original back and clean, the title without it; "Nothing to undo" / "Nothing to redo" at the ends), `U`+Lock is undo and `Shift+u`+Lock redo, `Ctrl+z` / `Ctrl+Shift+Z` and the panel's Undo / Redo buttons do the same, a card click is a step like its digit, the buttons are insensitive exactly when there is nothing to undo / redo and a new step drops the redo; each quarter turn is a step (180 → 90 → 0 and back), a crop applied with `Enter` and a straighten applied with `Enter` are one step each (texture size and title follow the render), `x` is a step (`u` brings the preset and the turn back together); `u` under the straighten tool is refused with "Finish the current tool first" and the tool stays, and a preset toggled under it undoes back to the angle the tool started from (clean, no "0.5°"); stepping back onto the state `s` wrote is clean again ("Saved as"), off it dirty; a navigation, the gate's Discard and the slideshow's silent discard (one-file folder, so no navigation could have) clear the history; with the panel closed the router leaves `u` / `Ctrl+z` to the global table and `win.undo` restores a trashed file (the panel's `u` never does), and the menu's *Undo edit* then only says where it works; 8i2 (decision #51): `j`/`k` move the selection ring (stopping at the ends, `J`+Lock is `j`, no render, no edit), a digit selects its row, `Enter` / keypad Enter toggle the selected preset, the hint bar lists "j/k select · Enter toggle · h/l strength"; `l` on Brightness turns it on at +0.6 (card label, slider, title, status), `h`/`H`+Lock step down one, `Shift+l` five, back at the default the title drops the value, and the range end says so; Auto-fix and Warm refuse `h`/`l` with a status line (no render, no step); a run of five `l` costs at most two renders and undoes as one step to the clean original, redoes as one, and another card's run is a step of its own; a slider drag (three values, snapped) selects its row, turns the preset on and undoes as one step; `s` after a strength change exports a copy that differs from the default's, and a strength moved back onto the saved value is clean again; `x` resets the strengths (undoably) and navigation resets them while the selection stays; review: a Preferences change (the background) keeps a tuned, saved strength (card, slider, title, render count, clean), the card keys (`j`/`k`/`Shift+H`/`Shift+L`) do not reach the panel under the straighten tool while a digit still does, the arrows are not the panel's (`←` navigates with it open, strengths untouched), `Shift+Enter` / `Shift+Esc` / `Shift`+keypad Enter apply and cancel the crop and straighten tools, a tuned preset switched off is saved again, a save and a panel close end the strength run (undo stops at the saved / closed-on value), and the slider's own scroll controller is off (the wheel scrolls the cards). ai2: two user presets (one tunable, one plain) are rows 9 and 10 after the built-ins, named without a digit, reached by `j`, toggled by `Enter`, tuned by `l` and the slider, in the title, saved / dirty and undo; `9` is not the panel's and the hint bar still says `1–8 presets`; 25 user presets make 32 rows (the 25th ignored) that scroll at 1280x800 while Transform and the Actions stay on screen, `j` to the last row scrolls it into view and `k` back to the first; a Preferences add / reorder that keeps the enabled presets in order renders nothing and stays saved with the state and selection on their presets' new rows and undo still walking the old steps, a swap of two enabled presets renders (counted) and forgets the saved copy, a graph edited in place keeps its preset on, and a removed enabled preset goes with the undo step that only toggled it. 8l2 (decision #53): with the preview source capped at 100 px (`enhance_ctrl_set_preview_cap`) a 400x300 picture previews from a 100x75 texture that stands for 400x300 (`logical-size.h`) -- the viewer's fit, rectangle and tool geometry are the full decode's, a second preset reuses the source (`enhance_ctrl_get_source_count`), `0` shows it magnified at one image pixel per widget pixel, hold-`Space` shows the source itself (not brightened, no managed fetch); the crop drags of `crop_drag_resizes_and_moves` give the same rectangle on the 400x300 base and a preview standing for 300x200, the straighten horizon drag the same 10 degrees; `s` writes a full-resolution copy byte-identical to `enhancer_export_chain` of the file (a turn + Sharpen); the card batch starts only after a pending preview lands (`enhance_ctrl_get_thumb_launch_count`, the render-delay seam), also when the panel reopens under a render pending on a landed source; a render held past 300 ms shows the *Rendering…* pill and *· rendering…* on the state line, gone when it lands and at once when `x` supersedes it (`ggaze_window_enhance_busy_shown`); a source that cannot be built (the file rewritten to garbage under a preview) discards the preview with nothing left pending. The texture wait of every subtest also waits for the card batch (`ggaze_window_enhance_is_settled`: it holds a window ref the refcount checks would read as a leak). `test_settings_ui.c` (GEGL builds): at 24 presets the editor's Add is insensitive with the reason, and a stored 25th is listed as *Ignored*. `test_keymodes.c` (unit, every lane) pins the table's modes: which key is whose in which mode, the Shift / Ctrl / Caps Lock matching (7i2: `u` / `Ctrl+z` / `U` / `Ctrl+Shift+Z` in the panel alone, `u` the global file undo elsewhere; 8i2: the card keys `j`/`k`/`Enter`/`h`/`l`, `Shift` five steps, Caps Lock not Shift, the arrows NOT the panel's, and the same keys global outside the panel; Shift on a key that prints nothing counts only against a Shift twin: global `Shift+Left` pans, `Shift+Enter` / `Shift+Esc` apply / cancel both tools), the three hint lines word for word, the preset digits trimmed to the preset count (`1–N`, `1/2`, `1 preset`, none) and the menu's short labels. `test_viewload.c` counts a JPEG's low-res partial through `show_partial` (never `show_texture`; `>= 1` only with the direct JPEG backend) and none for a PNG, and what is left shown is the cached full decode. `test_window.c` (both lanes) covers the GEGL-disabled keys; `test_viewer.c` pins the pan re-base when an overlay leaves mid-drag. |
 | `test_grid_select_gate.c` | M9 | `gridview.c` routes every selection through the installed `GgazeGridSelectFunc` instead of `navigator_set_current_file` — a refusing gate blocks the change, an allowing one lets it through, and with **no** gate (or after uninstalling one) it falls back to `navigator_set_current_file` itself. No GEGL/window/dialog involved, so it runs in the minimal lane too. |
 | `test_clipboard.c` / `test_copy.c` | M8 | `Ctrl+c` with no marks → `image/png` on `GdkClipboard`; with marks → `text/uri-list`; paste back into a fake target. |
@@ -155,15 +156,25 @@ to learn, so they are written down here:
   (sanitizer lanes, `GGAZE_TEST_TIMEOUT_SCALE`) — the replacement for any
   "N iterations of a 1 ms sleep, then assert" wait, which a loaded lane
   outlives (`test_thumbnail`'s queue drain read 23 == 24 once that way).
-- `tests/fixtures/` — curated images per format + a rotated-EXIF JPEG +
-  progressive JPEG + RAW+JPEG pair + an injection-hostile filename (`;rm -rf /`).
+- `tests/fixtures/` includes EXIF-rotated and progressive JPEGs, animated
+  images, profile samples and a synthetic Bayer DNG. With LibRaw enabled,
+  `test_loader_raw.c` checks the DNG and a malformed RAF. Its optional
+  camera test expects copies named `ricoh.DNG` and `fuji.RAF` in the
+  directory named by `GGAZE_RAW_SAMPLES`. It skips when the variable is unset.
+  Use full-size landscape files with embedded previews and capture dates.
+  The disabled build checks for a clear unsupported-format error. With
+  GEGL and LibRaw enabled, `/enhance_flow/raw_export` opens a paired DNG,
+  checks orientation and exposure, applies Brightness and verifies the JPEG
+  and both untouched originals. `batch_raw` covers mark-all, cancellation,
+  mixed formats, failures and filename conflicts. `batch_stop` applies
+  the active preset, stops after one file and checks the unsaved edit.
 - CI runs **both tracks on all five lanes** (`.woodpecker/ci.yml`): each of
   `minimal`, `gegl`, `coverage`, `asan` and `asan-gegl` is one build, runs
   `meson test -C build --suite unit` and then the integration suite under
   `xvfb-run -a` on a named 1280x1024 screen. `minimal` and `asan` build with
   every optional backend disabled; `gegl`, `coverage` and `asan-gegl` force
-  gegl, jxl, avif, heif and jpeg `enabled`, which is where the GEGL-gated
-  suites and the three `loader_{jxl,avif,heif}` suites are compiled and run
+  gegl, jxl, avif, heif, jpeg and raw `enabled`, which is where the GEGL-gated
+  suites and `loader_{jxl,avif,heif}` run alongside the enabled RAW tests
   (HEIC decode needs RPM Fusion's `libheif-freeworld`: Fedora's libheif has
   no HEVC decoder). `gegl` also builds `jpeg=disabled` a second time for its
   unit suite; `coverage` ends with the coverage gate; the two `asan` lanes
@@ -316,8 +327,8 @@ green (empty suites); CI builds the matrix; `clang-format --dry-run` clean.
 ## M2 — Walk the directory
 
 **Deliverables**
-- `src/navigator.c/.h` — plain-C; dir listing, MIME filter, sort (name default;
-  time/size stubs), current index, mark set, rescan; hide RAW sidecars by
+- `src/navigator.c/.h` — plain-C; dir listing, extension filter, sort (name by
+  default, modification time or size), current index, mark set, rescan; hide RAW sidecars by
   default (decision #33). `GFileMonitor` debounced 250 ms (decision AA);
   nearest-fallback on current removal.
 - `src/window.c` — `h`/`l`/`←`/`→` → nav → load → viewer; header subtitle
@@ -341,7 +352,7 @@ external `touch` appears in ~250 ms; counter updates.
 **Deliverables**
 - `loader_load_async` + `_finish` via `GTask`; keep a sync worker for tests.
 - `src/texturecache.c/.h` — bounded LRU (cap 4) of `GFile → GdkTexture`;
-  prefetch next+prev on current change.
+  prefetch next+prev on current change, skipping DNG and RAF.
 - Window enforces: one `GCancellable`, drop results whose path ≠ current.
 
 **Tests**
@@ -349,7 +360,7 @@ external `touch` appears in ~250 ms; counter updates.
   1×1 so no display).
 - Integration: `test_responsive_nav.c` (last-write-wins + non-blocking UI).
 
-**Acceptance:** rapid `jjjjjj` never blocks; visible texture matches current;
+**Acceptance:** rapid `llllll` never blocks; visible texture matches current;
 bounded memory.
 
 ---
@@ -357,9 +368,8 @@ bounded memory.
 ## M4 — Fullscreen + slideshow + info
 
 **Deliverables**
-- Fullscreen (`f`, auto-hide header); `Esc` contextual back
-  (marks → fs → large → grid → quit).
-- Slideshow (`S`), configurable delay; pause on manual key.
+- Fullscreen (`f`). `Esc` steps back to the starting folder and `q` quits.
+- Slideshow (`S` or `F5`) with configurable delay. Navigation stops it.
 - `src/info.c/.h` — plain-C EXIF gather via `libexif`; rendered as viewer
   overlay.
 - `src/histogram.c/.h` (task 0c2, landed after M9) — plain-C RGB/luminance
@@ -395,6 +405,9 @@ bounded memory.
 **Deliverables**
 - `src/loader/backends/jxl.c`, `avif.c`, `heif.c` behind meson features;
   register into the dispatcher.
+- Later addition (decision #64) — LibRaw ≥ 0.21 (`libraw`) is an
+  independent `raw` feature. Check both the scaled thumbnail and full
+  development paths in `test_loader_raw.c`.
 - Animated GIF/WebP playback (task yb2, decision #46) — done. Not a
   `GdkPaintable` after all: the pixbuf backend decodes a multi-frame
   GIF/WebP as a `GdkPixbufAnimation`, walks its frames on the worker into
@@ -518,28 +531,27 @@ animation is one cache entry like any still).
 ## M7 — Thumbnail cache + grid view
 
 **Deliverables**
-- `src/thumbnail.c/.h` — freedesktop TMS `~/.cache/thumbnails/{normal,large}`
-  + custom bucket for 64–512 (decision T); mtime verify; thread-safe worker;
-  `thumbnail_get_async`.
-- `src/gridview.c/.h` — `GgazeGrid` over navigator `GListModel`; lazy cell
-  decode; `+`/`-` resize → `thumbnail-size`; reflow; mark badges; dim
-  trashed/deleted; `Enter`/double-click → large; cursor sync both ways.
-- `src/trash.c/.h` — `.Trash` bin (lazy, collision suffix), restore-last,
-  permanent delete.
-- Window: `d`/`D`/`u`; `d` advances; `D` on **>1 marked** asks a confirm dialog; counter = remaining; `t` toggle.
+- `src/thumbnail.c/.h` — freedesktop TMS buckets `normal`, `large` and
+  `x-large`. Validate source metadata before reusing a thumbnail.
+- `src/gridview.c/.h` — a `GtkFlowBox` reconciled with the navigator.
+  Prioritize visible pictures and folder previews over prefetch. Persist
+  the `+`/`-` size, mark selected cells and dim removed entries.
+- `src/trash.c/.h` — local `.Trash` with collision suffixing, undo by
+  batch and permanent deletion.
+- `D` prompts for several targets or one mark away from the current image.
 - That confirm dialog deletes on the **Delete** button alone. Every other
   outcome — Cancel, a dismissal (`Esc` / closing the dialog), and the
   dispose-time cancel — is a *no*. How each one is *reported* changed when
   `aw0` gave the dialog a cancel button, and this list said otherwise until
-  `dw0`: because `_delete_confirm_ask` calls
+  `dw0`: because `delete_confirm_ask` calls
   `gtk_alert_dialog_set_cancel_button(p_dlg, 0)`, a dismissal now comes back
   as that button's **index `0`**, not as `-1` plus a `GError` — GTK's
   `response_cb` returns `cancel_return` whenever one is set and only raises
   `GTK_DIALOG_ERROR_DISMISSED` when none is
   (`gtk/gtkalertdialog.c:616-623`). Only the dispose-time cancel still
   reports `-1` plus a `GError` (`G_IO_ERROR_CANCELLED`), and `-1` read as a
-  `gboolean` is `TRUE` — the misread `aw0` fixed. `src/window.c`'s
-  `_delete_confirm_answered_yes` is the authority and carries the full
+  `gboolean` is `TRUE` — the misread `aw0` fixed. `src/delete-confirm.c`'s
+  `_answered_yes` is the authority and carries the full
   argument for why the error check stays anyway. A native window close is
   refused while the dialog is up, the same way it is behind the
   Save/Discard/Cancel prompt.
@@ -562,28 +574,21 @@ animation is one cache entry like any still).
   suffix); undo move-back; acts on marks-or-current.
 - `src/opener.c/.h` — `editors` `a(ss)`; `%f` expand; detached `GSubprocess`;
   acts on original file (decision #38).
-- `src/runner.c/.h` — `scripts` `a(ss)`; `/bin/sh -c`, single-quoted `%f`/`%d`
-  (decision S); `wait_async`; rescan + toast on done.
-- `src/clipboard.c/.h` — copies the **displayed** image (modified if a
-  preview is active, else original) as `image/png` (decode in `GTask`) /
-  marked files as `text/uri-list`; union provider for one file (decision V).
-- Popover pattern for move/open/scripts: `(hotkey, label)`
-  rows + a capture-phase key controller firing on digit/letter, Esc cancels.
-  In practice this landed as one popover built per action in `window.c`
-  (`_action_open_external`/`_action_run_script`/`_action_move`), sharing only
-  the two small hotkey-mapping helpers (`_popup_hotkey_char`,
-  `_popup_key_to_index`) rather than a separate reusable `ggaze_popup` widget
-  — simpler for four call sites and consistent with how `e`/`!` were already
-  built before `m` (move) landed.
-- Unified one-level undo `u` (decision P).
+- `src/runner.c/.h` — pass paths as positional arguments to `/bin/sh -c`
+  for `%f`/`%d`. Wait asynchronously and rescan the same folder on exit.
+- `src/clipboard.c/.h` — offer marked files as URIs and text. With no
+  marks, encode the displayed texture as PNG.
+- `src/popup_list.c/.h` shares row labels, hotkeys and keyboard handling
+  across move, open externally and run script.
+- File undo (`u`) covers 64 trash batches and one move per folder session.
 - Mark UI: `v`/`V`/`Ctrl+a`/`Esc`; header subtitle shows `N marked`; grid
   check-badges + large-view indicator.
-- Preferences dialog (`,`): `AdwPreferencesWindow` editing ordered `a(ss)`
+- Preferences dialog (`,`): `AdwPreferencesDialog` editing ordered `a(ss)`
   lists + sort/background/scroll/slideshow/hide-trashed.
 
 **Tests**
 - Unit: `test_mover.c`, `test_opener.c` (`true`/`false` commands, weird
-  filenames), `test_runner.c` (injection guard, exit status), `test_clipboard.c`.
+  filenames), `test_runner.c` (injection guard, exit status).
 - Integration: `test_move_undo.c`, `test_runner_rescan.c`, `test_clipboard.c` / `test_copy.c`.
 
 **Acceptance:** full culling workflow works keyboard-only.
@@ -608,22 +613,14 @@ color management on the enhance/export path is done (xb2, decision #45; see
 
 **Deliverables**
 - `meson` `gegl` feature; `src/enhancer.c/.h` plain-C.
-- `enhancer_get_presets` (built-in programmatic / user `gegl-graph` text,
-  decision #34); `enhancer_apply_chain_async` runs `enhancer_load` +
-  `enhancer_apply_chain` + `enhancer_buffer_to_texture` in a `GTask` worker
-  (off the GTK main thread); `enhancer_export_chain` → `<stem>-enhanced.<ext>`
-  same dir, collision-suffixed `-1`, `-2`, … (mirrors `mover.c`'s move
-  collision suffixing); defaults to the original format (JPEG quality 95).
-- Window: `a` opens a `GtkPopover` (same pattern as `m`/`e`/`!`, sharing their
-  `_popup_hotkey_char`/`_popup_key_to_index` helpers) listing presets;
-  presets are **layered** (multiple toggle on/off independently, composing
-  in the preview graph) rather than single-select, and the popover does not
-  close on a row click/hotkey (only `Esc`/outside-click/re-press `a`) so
-  combinations can be compared. `0` (row or hotkey) resets to the original.
-- Viewer: preset chain active → `enhancer_apply_chain_async` → swap in the
-  resulting `GdkTexture`; last-write-wins via a generation counter (a newer
-  apply/discard/navigation supersedes a still-in-flight one). Not applied
-  during `h`/`l` scrubbing.
+- `a` opens the edit panel. Its presets stack and support adjustable
+  strengths where the graph has a strength placeholder. `x` reverts.
+- `enhancer_source_render_async` renders the current chain on a scaled
+  source in a worker. A newer edit or navigation supersedes old results.
+- `enhancer_export_chain_async` applies the chain at full resolution and
+  saves a collision-safe copy beside the original. PNG, JPEG and WebP
+  retain their format. Other formats export as JPEG. DNG and RAF both use
+  `<stem>-enhanced.jpg`.
 - Crop/straighten/rotate 90° (wb2): one plain-C `Transform`
   (`transform.{c,h}`, with the crop rectangle rules in `croprect.{c,h}`)
   that the enhancer appends after the presets in decision #35's order, for
@@ -648,11 +645,9 @@ color management on the enhance/export path is done (xb2, decision #45; see
   rather than `gridview.c` calling `navigator_set_current_file` directly),
   `d`/`D`/`m`/`o`(open), and quit — both the `q` action **and** the native
   `close-request` (WM close button / Alt+F4) — with dirty →
-  Save/Discard/Cancel (decisions #34/#18); `s` exports but does
-  **not** clear dirty (pressing it again exports another numbered copy of
-  the same still-active preview); toggling every preset off, `0`, or `Esc`
-  (popover closed) discards directly. Slideshow auto-advance discards
-  silently instead of blocking on an unanswerable prompt.
+  Save/Discard/Cancel (decisions #34/#18). A successful save records the
+  exported state as clean and keeps the preview. Closing the panel keeps
+  edits. Slideshow auto-advance discards silently.
 - Hold-`Space` compare (decision #23/#24): swaps to the cached original
   texture while held, restores the cached modified one on release — no GEGL
   recompute either way. For a colour-managed preview the original held up is
@@ -815,9 +810,9 @@ color management on the enhance/export path is done (xb2, decision #45; see
   `test_window.c::test_enhance_a_is_safe_with_and_without_gegl`
   (always built, both lanes) covers the GEGL-disabled safety message.
 
-**Acceptance:** `a` popover (layered, async apply); `s` copy
+**Acceptance:** `a` edit panel (layered, async apply); `s` copy
 (collision-safe); hold-`Space`; dirty prompt across navigate/trash/delete/
-move/open/quit; minimal build reports "Editing is not available in this build" cleanly. `c`/`R`/
+move/open/quit; minimal build reports "Editing is not available in this build" cleanly. `c`/`r`/
 `[`/`]` landed with wb2 and ICC with xb2.
 
 ---
@@ -854,7 +849,7 @@ audit findings resolved; lifecycle integration green.
   `gegl:op` exists at M9 via a `gegl_operations` introspection test.
 - **Memory:** bounded texture LRU from M3; two ASan/UBSan lanes in CI — `asan`
   (every optional backend disabled) and `asan-gegl` (gegl, jxl, avif, heif
-  and jpeg forced on: the GEGL edit code, `loader/intact.c`'s
+  jpeg and raw forced on: the GEGL edit code, `loader/intact.c`'s
   setjmp/longjmp around libjpeg and the decode backends). Both run the unit
   and the integration track under `ASAN_OPTIONS=detect_leaks=1:abort_on_error=1
   G_DEBUG=gc-friendly`, i.e. the suite half of the leak pass below on every
@@ -886,7 +881,7 @@ audit findings resolved; lifecycle integration green.
     have a matching `type_delete` and every `GTask`/`GSubprocess`/
     `GFileMonitor`/`GdkTexture` must be unreffed;
   - Run a scripted session (the elevator-pitch workflow from PLAN.md) under
-    ASan — open a folder, walk, `d`/`u`, mark, `m`, `e`, `!`, `a`, `s`, quit —
+    ASan — open a folder, walk, `d`/`u`, mark, `m`, `e`, `!`, `a`, `1`, `s`, quit —
     and assert no leak at exit;
   - `valgrind --leak-check=full --error-exitcode=1` on a representative subset
     where ASan is unavailable, as a cross-check (the GEGL build is no longer
@@ -898,7 +893,7 @@ audit findings resolved; lifecycle integration green.
   whole codebase at once; catching them right after each feature keeps the
   cost local and keeps the `_new`/`_delete` discipline honest as the tree grows.
 
-## Suggested execution order
+## Original execution order
 
 Phase 0 → M0 → M1 → M2 → M3 → **M7** → M4 → M5 → M6 → M8 → M9 → M10.
 

@@ -76,21 +76,24 @@ test_rgba8_bins_each_channel(void) {
  * GDK 4.14, where they exist) X8-padded variants included. */
 static void
 test_layouts_agree(void) {
-   const guint8 c_rgb[12]  = {255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255};
-   const guint8 c_bgr[12]  = {0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255};
-   const guint8 c_bgra[16] = {0,   0, 255, 255, 0,   255, 0,   255,
-                              255, 0, 0,   255, 255, 255, 255, 255};
-   const guint8 c_argb[16] = {255, 255, 0, 0,   255, 0,   255, 0,
-                              255, 0,   0, 255, 255, 255, 255, 255};
-   const guint8 c_abgr[16] = {255, 0,   0, 255, 255, 0,   255, 0,
-                              255, 255, 0, 0,   255, 255, 255, 255};
-   Histogram   *p_ref =
+   const guint8  c_rgb[12]  = {255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255};
+   const guint16 c_raw[12]  = {0xff00, 0, 0,      0,      0xff00, 0,
+                               0,      0, 0xff00, 0xff00, 0xff00, 0xff00};
+   const guint8  c_bgr[12]  = {0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255};
+   const guint8  c_bgra[16] = {0,   0, 255, 255, 0,   255, 0,   255,
+                               255, 0, 0,   255, 255, 255, 255, 255};
+   const guint8  c_argb[16] = {255, 255, 0, 0,   255, 0,   255, 0,
+                               255, 0,   0, 255, 255, 255, 255, 255};
+   const guint8  c_abgr[16] = {255, 0,   0, 255, 255, 0,   255, 0,
+                               255, 255, 0, 0,   255, 255, 255, 255};
+   Histogram    *p_ref =
       histogram_new_from_pixels(RGBA_2X2, 2, 2, 8, GDK_MEMORY_R8G8B8A8, 1);
    struct {
       const guint8   *p_px;
       gsize           u_stride;
       GdkMemoryFormat e_fmt;
    } a_cases[] = {
+      {(const guint8 *)c_raw, 12, GDK_MEMORY_R16G16B16},
       {c_rgb, 6, GDK_MEMORY_R8G8B8},
       {c_bgr, 6, GDK_MEMORY_B8G8R8},
       {c_bgra, 8, GDK_MEMORY_B8G8R8A8},
@@ -178,7 +181,7 @@ test_rejects_bad_input(void) {
    /* stride shorter than one row of pixels */
    g_assert_null(
       histogram_new_from_pixels(RGBA_2X2, 2, 2, 7, GDK_MEMORY_R8G8B8A8, 1));
-   /* layouts the binner does not read: float and 16-bit */
+   /* layouts the binner does not read: float and 16-bit RGBA */
    g_assert_null(histogram_new_from_pixels(RGBA_2X2, 1, 1, 16,
                                            GDK_MEMORY_R32G32B32A32_FLOAT, 1));
    g_assert_null(

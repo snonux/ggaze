@@ -209,7 +209,12 @@ _prefetch(ViewLoad *p_vl) {
       if (i_j < 0 || i_j >= (gint)u_n) {
          continue;
       }
-      GFile       *p_file = navigator_get_file(p_vl->p_nav, (guint)i_j);
+      GFile *p_file = navigator_get_file(p_vl->p_nav, (guint)i_j);
+      /* Do not queue costly sensor development ahead of the visible
+       * load. RAWs supply a quick preview as soon as they are opened. */
+      if (p_file != NULL && loader_raw_name(g_file_peek_path(p_file))) {
+         continue;
+      }
       TextureStamp t_stamp;
       if (p_file != NULL &&
           texturecache_lookup(p_vl->p_cache, p_file, &t_stamp) == NULL) {

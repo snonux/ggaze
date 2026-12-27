@@ -5,12 +5,18 @@
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
   <name>ggaze</name>
+  <developer id="org.buetow">
+    <name>ggaze contributors</name>
+  </developer>
   <summary>Fast native image viewer for culling camera shoots</summary>
   <description>
     <p>ggaze (GTK Gaze) is a small, fast, native image viewer for Fedora
     Linux. It opens a folder of pictures, shows a thumbnail grid, and lets
     you flip through the shoot with vi-style keys, check EXIF, trash rejects,
     and move on — no library, no database, no sidecars.</p>
+    <p>With LibRaw and GEGL enabled, open DNG and RAF photos, adjust
+    brightness, crop or straighten the picture and save a separate JPEG
+    alongside the original.</p>
   </description>
   <launchable type="desktop-id">org.buetow.ggaze.desktop</launchable>
   <url type="homepage">https://codeberg.org/snonux/ggaze</url>
@@ -35,6 +41,14 @@
   </recommends>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.3.0" date="2026-12-27">
+      <description>
+        <p>Browse Ricoh GR IV DNG and Fujifilm X100V RAF photos with
+        embedded previews. Open a RAW directly to see it alongside its
+        JPEG twin. Edit the developed image or press Ctrl+E to export
+        a selection as JPEGs with optional shared presets.</p>
+      </description>
+    </release>
     <release version="0.2.4" date="2026-12-27">
       <description>
         <p>Press z for a movable 4× loupe and hold Space to compare

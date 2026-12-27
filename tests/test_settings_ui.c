@@ -392,6 +392,39 @@ find_row(GtkWidget *p_root, const char *c_title) {
    return (NULL);
 }
 
+/* The stored nick predates the label correction. Navigation sorts on
+ * the file's modification time, so that is what the row must offer. */
+static void
+test_prefs_sort_time_label(void) {
+   Settings  *p_cfg = settings_new();
+   GSettings *p_gs  = settings_get_gsettings(p_cfg);
+   g_assert_true(g_settings_set_string(p_gs, "sort", "capture-time"));
+   AdwPreferencesDialog *p_dlg       = prefs_build_dialog(p_cfg);
+   GgazeWindow          *p_win       = new_window();
+   gboolean              b_finalized = FALSE;
+   g_object_weak_ref(G_OBJECT(p_dlg), note_finalized, &b_finalized);
+   adw_dialog_present(ADW_DIALOG(p_dlg), GTK_WIDGET(p_win));
+   ggtest_drain_main(200);
+   AdwComboRow *p_row =
+      ADW_COMBO_ROW(find_row(GTK_WIDGET(p_dlg), "Sort order"));
+   g_assert_nonnull(p_row);
+   GtkStringObject *p_item = adw_combo_row_get_selected_item(p_row);
+   g_assert_cmpstr(gtk_string_object_get_string(p_item), ==,
+                   "Modification time");
+
+   adw_combo_row_set_selected(p_row, GGAZE_SORT_SIZE);
+   g_assert_cmpint(settings_get_sort(p_cfg), ==, GGAZE_SORT_SIZE);
+   adw_combo_row_set_selected(p_row, GGAZE_SORT_TIME);
+   char *c_nick = g_settings_get_string(p_gs, "sort");
+   g_assert_cmpstr(c_nick, ==, "capture-time");
+   g_free(c_nick);
+   adw_dialog_close(ADW_DIALOG(p_dlg));
+   g_assert_true(wait_for_finalized(&b_finalized));
+   destroy_window_and_wait(p_win);
+   g_settings_reset(p_gs, "sort");
+   settings_delete(p_cfg);
+}
+
 /* The first button under p_root whose tooltip starts with c_tip. */
 static GtkWidget *
 find_tip_button(GtkWidget *p_root, const char *c_tip) {
@@ -750,6 +783,8 @@ main(int i_argc, char **c_argv) {
                    test_open_applies_sort_setting);
    g_test_add_func("/settings/prefs_dialog_constructs",
                    test_prefs_dialog_constructs);
+   g_test_add_func("/settings/prefs_sort_time_label",
+                   test_prefs_sort_time_label);
    g_test_add_func("/settings/window_size_is_remembered",
                    test_window_size_is_remembered);
    g_test_add_func("/settings/prefs_row_title_is_plain_text",

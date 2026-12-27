@@ -6,7 +6,7 @@
 # backends behind meson feature options, and the generated config header.
 
 project('ggaze', 'c',
-   version : '0.2.4',
+   version : '0.3.0',
    license : 'GPL-3.0-or-later',
    meson_version : '>= 1.1',
    default_options : [
@@ -37,6 +37,7 @@ m_dep = cc.find_library('m', required : false)
 
 # --- Optional backends (feature: auto/disabled/enabled). See meson_options.txt.
 gegl_dep    = dependency('gegl-0.4', required : get_option('gegl'))
+raw_dep     = dependency('libraw', version : '>= 0.21', required : get_option('raw'))
 jxl_dep     = dependency('libjxl',   required : get_option('jxl'))
 avif_dep    = dependency('libavif',  required : get_option('avif'))
 heif_dep    = dependency('libheif',  required : get_option('heif'))
@@ -49,6 +50,7 @@ conf = configuration_data()
 conf.set_quoted('GGAZE_VERSION', meson.project_version())
 conf.set_quoted('GGAZE_APP_ID', 'org.buetow.ggaze')
 conf.set('GGAZE_HAVE_GEGL', gegl_dep.found() ? 1 : 0)
+conf.set('GGAZE_HAVE_RAW', raw_dep.found() ? 1 : 0)
 conf.set('GGAZE_HAVE_JXL',  jxl_dep.found()  ? 1 : 0)
 conf.set('GGAZE_HAVE_AVIF', avif_dep.found() ? 1 : 0)
 conf.set('GGAZE_HAVE_HEIF', heif_dep.found() ? 1 : 0)
@@ -117,6 +119,13 @@ ggaze_src = files(
 ggaze_c_args = []
 ggaze_extra_deps = []
 
+if raw_dep.found()
+   ggaze_src += files('src/loader/backends/raw.c')
+   ggaze_extra_deps += raw_dep
+   if gegl_dep.found()
+      ggaze_src += files('src/raw-export.c')
+   endif
+endif
 if jxl_dep.found()
    ggaze_src += files('src/loader/backends/jxl.c')
    ggaze_extra_deps += jxl_dep

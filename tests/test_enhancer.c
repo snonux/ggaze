@@ -1559,6 +1559,40 @@ _fixture_copy(const char *c_name, char **pc_dir) {
    return (p_to);
 }
 
+/* Another program creates the planned file after ggaze reserves its
+ * name but before the JPEG reaches disk. Keep that file byte for byte. */
+static void
+test_reserved_collision(void) {
+   char  *c_dir = NULL;
+   GFile *p_src = _fixture_copy("plain.jpg", &c_dir);
+   GFile *p_out = enhancer_export_reserve_dest(p_src);
+   g_assert_true(
+      g_file_set_contents(g_file_peek_path(p_out), "keep", -1, NULL));
+   Enhancer   *p_e = enhancer_new();
+   _ExportWait t_w = {.p_loop = g_main_loop_new(NULL, FALSE)};
+   enhancer_export_chain_async(p_src, enhancer_get_presets(p_e),
+                               GGAZE_ENHANCE_BIT(1), NULL, p_out, NULL,
+                               _export_done, &t_w);
+   g_main_loop_run(t_w.p_loop);
+   g_assert_false(t_w.b_ok);
+   g_assert_error(t_w.p_err, G_IO_ERROR, G_IO_ERROR_EXISTS);
+   g_clear_error(&t_w.p_err);
+   char *c_data = NULL;
+   gsize u_len  = 0;
+   g_assert_true(
+      g_file_load_contents(p_out, NULL, &c_data, &u_len, NULL, NULL));
+   g_assert_cmpmem(c_data, u_len, "keep", 4);
+   g_free(c_data);
+   g_main_loop_unref(t_w.p_loop);
+   enhancer_delete(p_e);
+   g_assert_true(g_file_delete(p_src, NULL, NULL));
+   g_assert_true(g_file_delete(p_out, NULL, NULL));
+   g_object_unref(p_src);
+   g_object_unref(p_out);
+   g_assert_cmpint(g_rmdir(c_dir), ==, 0);
+   g_free(c_dir);
+}
+
 /* /enhancer/export_async_releases_its_name (0o4): the worker gives the
  * reserved name back when it ends -- after a write (the file itself holds
  * the name then: remove it and the name is free), and after a failure
@@ -2326,6 +2360,7 @@ main(int argc, char **argv) {
    g_test_add_func("/enhancer/preview_orientation", test_preview_orientation);
    g_test_add_func("/enhancer/user_graph_presets", test_user_graph_presets);
    g_test_add_func("/enhancer/export_dest_for", test_export_dest_for);
+   g_test_add_func("/enhancer/reserved_collision", test_reserved_collision);
    g_test_add_func("/enhancer/export_dest_reserved", test_export_dest_reserved);
    g_test_add_func("/enhancer/export_async_releases_its_name",
                    test_export_async_releases_its_name);

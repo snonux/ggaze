@@ -1,10 +1,8 @@
 # Coding Conventions
 
-ggaze follows the **c-best-practices** skill
-(`~/.agents/skills/c-best-practices/SKILL.md`). That skill and its references
-are authoritative; this page summarizes the conventions as they apply to
-ggaze so contributors don't have to context-switch. When in doubt, the skill
-wins.
+ggaze follows the **c-best-practices** skill listed in [AGENTS.md](../AGENTS.md).
+That skill and its references are authoritative. This page summarizes the
+conventions as they apply to ggaze.
 
 ## Source style
 
@@ -47,8 +45,8 @@ their bare module name.
 
 ## Module layout (one module per file pair)
 
-Every module is a `foo.h` + `foo.c` pair named after its main type. Related
-types (element, iterator, state) live in the same pair, not split out.
+Most modules use a `foo.h` + `foo.c` pair named after their main type.
+Related types (element, iterator, state) live in the same pair, not split out.
 
 ```
 navigator.h / navigator.c   → Navigator
@@ -70,7 +68,7 @@ The full, current list is the module map in `AGENTS.md`.
 
 ### Lifecycle: `_new` / `_delete`
 
-Every concrete type gets `Type *type_new(...)` and `void type_delete(Type *p)`.
+Each plain-C object gets `Type *type_new(...)` and `void type_delete(Type *p)`.
 Pair every `_new` with a `_delete`; never leave allocation unbalanced.
 
 ```c
@@ -120,8 +118,8 @@ trivial access (the structs are opaque outside their `.c`).
   plus a `GError **` (loader, file I/O, the edit engine), following GLib's
   conventions; what the user is told is a status line built from the
   error's message.
-- Decoders return `NULL` + set `GError **` on failure; the window shows a
-  placeholder and advances — never crash on a bad file.
+- Decoders return `NULL` + set `GError **` on failure; the window shows an
+  error for the current file and leaves navigation available.
 
 ## Globals
 
@@ -133,10 +131,10 @@ owns it. No module reaches into another's globals — go through accessors.
 GTK/GObject types (`GgazeWindow`, `GgazeViewer`, `GgazeGrid`) use `G_DEFINE_TYPE`
 and GObject conventions (constructed/dispose) for the GObject side; the
 `_new`/`_delete` skill pattern still applies to the plain-C modules
-(`Navigator`, `Trash`, `Mover`, `Opener`, `Runner`, `Enhancer`, `Thumbnail`,
+(`Trash`, `Mover`, `Opener`, `Runner`, `Enhancer`, `Thumbnail`,
 `TextureCache`, `FileOps`, ...) that have no GObject parent.
-Keep the two worlds clean: plain-C modules own no GtkWidget and are unit-testable
-without a display.
+Plain-C modules own no GtkWidget. The clipboard providers require a display
+for testing, so their tests run in the integration track.
 
 ## Testing
 

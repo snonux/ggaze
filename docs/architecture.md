@@ -27,16 +27,15 @@ together.
   sorted first — gd2). Because the first entry now goes through the same
   `_open_resolve_target` / `_report_open_target` as a single-file open, it
   decides the folder the same way: a folder first opens that folder itself
-  (the old path opened its parent), and a missing, non-image or hidden-RAW
-  first entry opens its folder on the first-sorted image with the status
-  line saying why (the old path reported the folder, never the entry, so
-  it stayed silent). The remaining entries only ask for the grid.
+  and a missing or non-image first entry opens its folder on the
+  first-sorted image with a status message. An explicit DNG or RAF open
+  reveals RAW pairs in the new navigator for this folder session without
+  changing Preferences. The remaining entries only ask for the grid.
 - **window** — owns the two view modes (**grid** and **large**) in a
   `GtkStack`, the header bar, and the info overlay. Routes actions to
-  navigator/loader/viewer/gridview; manages fullscreen state. Keeps the
-  navigator cursor in sync so switching grid↔large preserves position. Tracks
-  the enhance "dirty" flag and gates navigation on it (prompt
-  Save/Discard/Cancel when an un-exported enhance preview is active). Routes
+  the navigator, `viewload`, viewer and grid. The enhance controller
+  tracks unsaved changes and `save-gate` prompts Save/Discard/Cancel
+  before navigation away from a dirty preview. The window routes
   the `c`/`r`/`[`/`]` tool actions to `tool-ctrl` / `enhance-ctrl` (opening
   the edit panel first) and hands every key press to `edit-mode` first,
   which offers it to the active tool, then to the open panel, ahead of the
@@ -44,16 +43,15 @@ together.
   `edit-mode`'s key-hint bar under the large view. Has a
   `GtkDropTarget` accepting dropped files/folders (open them).
 - **viewer** — the *large* view. Pure display widget. Takes a `GdkTexture`
-  (or `GtkSnapshot` paintable). Owns zoom level, pan offset, fit mode. Draws
+  and owns zoom, pan, fit mode and the movable 4× loupe (`z`). Draws
   via GTK4 render nodes. Every geometry is in IMAGE pixels: a texture that
   stands for a larger image (`logical-size.h`: the enhance preview renders
   a scaled-down copy, 8l2) is laid out, zoomed and reported to the tool
   overlay at the image's size and drawn stretched over it; its
   "zoom-changed" signal and texel scale let the window say when such a
-  preview is shown magnified. Holds both the raw and GEGL-processed textures;
-  `Space` swaps to the raw (compare) while held. Emits "needs-next" when nearing
-  the end of a preloaded set. **Plays an animated GIF/WebP** (yb2): the
-  texture it is given is that file's first frame with the other frames
+  preview is shown magnified. The enhance controller switches the
+  displayed texture while `Space` is held, preserving zoom and pan.
+  **Plays an animated GIF/WebP** (yb2): the texture it is given is that file's first frame with the other frames
   attached as textures of their own (`loader/animation.h`, decoded by the
   loader's worker), and the viewer alone steps through them — a tick
   callback on the frame clock picks the frame due at the clamped delay
@@ -89,10 +87,13 @@ together.
   prefetched. Only an earlier visible picture can hold up painting, so a
   scroll past a slow thumbnail releases the new page immediately.
 - **loader** — runs decode in a `GTask` thread, returns a `GdkTexture` on the
-  main thread. Format detection by content sniffing. **Applies EXIF
-  Orientation** so the texture is upright (GdkPixbuf path:
-  `gdk_pixbuf_apply_embedded_orientation`; other backends read the EXIF tag and
-  rotate/flip). Backend selected at build time via meson `feature` options.
+  main thread. Format-specific backends are selected at build time.
+  The optional LibRaw backend develops DNG and RAF into 16-bit sRGB
+  and prefers embedded previews for thumbnails. Decoders apply orientation
+  before the viewer or edit tools see the pixels. The loader sends the
+  embedded JPEG as a temporary view only. It caches the developed texture.
+  RAW textures use six bytes per pixel, about 149 MiB for a 6240×4160 RAF.
+  The histogram reads the high byte of each channel directly.
   **Decode gate** (tb2): before any decoder — including the path-taking
   gdk-pixbuf calls the thumbnail (`loader_load_pixbuf_scaled`) and info
   (`loader_peek_dimensions`) paths make — every entry point sniffs the first
@@ -123,8 +124,9 @@ together.
   missing or unreadable file fails the thumbnail path as a `G_IO_ERROR`
   from the sniff, no longer as gdk-pixbuf's `G_FILE_ERROR`.
   Details in [tech-stack.md](tech-stack.md) "The decode gate".
-- **navigator** — given a starting file, lists the parent directory, filters
-  to image MIME types, sorts (name/time/size), exposes `current/prev/next`.
+- **navigator** — lists the current directory by image extension, hides
+  RAW twins when requested, sorts by name, modification time or size
+  and exposes `current/prev/next`.
   A name filter (`navigator_set_name_filter`, the window's `/`) narrows
   that public listing to image basenames: shown indexes into the full file
   list, which the monitor still diffs unchanged. Sub-folders are not
@@ -173,44 +175,26 @@ together.
   performs `g_file_move` for a set of `GFile*` into a chosen destination, with
   collision suffixing. Records the last move (paths + dest) so `u` can move
   them back. Exposes `mover_get_dests` (ordered, for the popup + hotkey
-  assignment) and `mover_move(GList *paths, MoverDest *dest, GError **)`.
-- **opener** — owns the configured external-program list (loaded from
-  settings). Expands `%f` in the command and launches it
-  detached via `GSubprocess` (`g_subprocess_new`). Exposes
-  `opener_get_progs` (ordered, for the popup + hotkey assignment) and
-  `opener_launch(GFile *file, OpenerProg *prog, GError **)`. Owns no GTK
-  state; the window owns the popup.
-- **runner** — owns the configured shell-script list (loaded from settings).
-  Expands `%f` (current image) and `%d` (current folder) in the command and
-  runs it **asynchronously** via `/bin/sh -c` (`GSubprocess` with
-  `g_subprocess_wait_async`); substituted paths are single-quoted to prevent
-  shell injection. Exposes `runner_get_scripts` (ordered, for the popup +
-  hotkey assignment) and `runner_run(GFile *file, GFile *dir,
-  RunnerScript *script, GAsyncReadyCallback on_done, GError **)`. On
-  completion the window calls `navigator_rescan()` (scripts may mutate the
-  folder) and shows a toast with the exit status. Owns no GTK state.
-- **enhancer** *(optional, if GEGL is enabled)* — owns the enhance-preset list
-  (loaded from settings). Builds a GEGL op graph for a preset and applies it
-  to a `GeglBuffer` in a `GTask` thread: `enhancer_get_presets`,
-  `enhancer_apply(GeglBuffer *in, EnhancerPreset *, GError **) → GeglBuffer*`,
-  `enhancer_export(GeglBuffer *in, EnhancerPreset *, GFile *out, GError **)`.
-  The window imports the decoded image into a `GeglBuffer` when a preset is
-  active and renders the result back to a `GdkTexture`. The crop/straighten/
-  rotate tools add `gegl:rotate`/`gegl:crop` to the same graph via the
-  enhancer, from one plain-C `Transform` (decision #35 order). GEGL also
-  backs color-managed decode/export (decision #45): a PNG/JPEG with a
-  non-sRGB profile decodes through GEGL's ICC-aware loaders when the
-  loader's gate and `loader/intact.c` vouch for it (anything else takes the
-  loader path, as before), the chain runs in the image's space, the preview
-  and the hold-`Space` original are converted to sRGB, and the PNG/JPEG
-  savers keep the profile. Owns no GTK state. The live preview (8l2,
-  decision #53) does not run on the full image: `enhancer-preview.c`
-  builds a per-image SOURCE (the decode scaled to ~1.5x the view's fit
-  size; the viewer's own decode is reused when the loader path applies)
-  and renders the chain on it with the transform and the presets' pixel
-  lengths scaled to it (`transform_scale`, `preview-scale.h`), returning a
-  texture tagged with the export's size (`logical-size.h`); the export
-  alone decodes and runs at full resolution.
+  assignment). Destinations, programs and scripts use `SettingsPair`.
+- **opener** — `opener_get_progs` supplies the configured programs.
+  `opener_launch` constructs an argument vector for `GSubprocess`,
+  expanding `%f` to the current file's path.
+- **runner** — `runner_get_scripts` supplies the configured commands.
+  `runner_run` runs one asynchronously via `/bin/sh -c`, with the paths
+  for `%f` and `%d` passed as positional arguments. The window reports
+  completion and rescans the folder if it is still open.
+- **enhancer** *(optional, if GEGL is enabled)* — builds the GEGL graph
+  from active presets and strengths, then applies the quarter turns,
+  straightening and crop in one `Transform` (decision #35).
+  PNG/JPEG files with eligible non-sRGB profiles use GEGL's ICC-aware
+  loaders after the loader gate and `loader/intact.c` checks (decision #45).
+  The chain runs in the image's space, converts the preview and comparison
+  to sRGB and preserves the profile on PNG/JPEG export.
+  `enhancer-preview.c` builds a source per image at about 1.5× the view's
+  fit size, reusing the viewer's decode when possible. It scales transforms
+  and preset pixel lengths to that source (`transform_scale`,
+  `preview-scale.h`) and tags the result with the export dimensions
+  (`logical-size.h`). Export runs the chain at full resolution.
 - **icc** — plain C: the embedded ICC profile of a PNG (iCCP) or JPEG (APP2
   ICC_PROFILE) and its `desc` name, for the info card's colour-space line in
   every build (no GEGL, no babl). **streamread** holds the bounded stream
@@ -229,8 +213,9 @@ together.
   Thumbnail Managing Standard; shared so multiple windows don't re-decode.
   Also feeds the gridview cells.
 - **settings** — wraps a `GSettings` schema: sort order, wrap, background
-  colour, scroll behavior (zoom vs navigate), slideshow delay,
-  `thumbnail-size` (grid thumbnail pixel size), hide-trashed toggle,
+  colour, scroll behavior (zoom, pan when zoomed or navigate), slideshow delay,
+  `thumbnail-size` (grid thumbnail pixel size), hide-trashed and
+  hide-raw-sidecars toggles,
   `destinations` — an ordered `a(ss)` array of `(name, path)` pairs
   used by the move popup, and `editors` — an ordered `a(ss)` array of
   `(name, command)` pairs used by the `e` open-in popup (`%f` = current path),
@@ -243,15 +228,18 @@ together.
   is row order, the digits `1`-`8` being the built-ins' and the user rows
   reached with `j` / `k`.
 
+The `shortcuts` table supplies bindings, menu labels, help text and
+mode-specific key hints. `search-list` handles fuzzy filtering in the
+`F10` menu and `?` keyboard help.
+
 ## Data flow (next image, large view)
 
 ```
 key 'l' → window action "next"
         → navigator.next() → path2
-        → loader.load(path2, cancellable)        [thread]
-        → GdkTexture ready                       [main thread]
-        → viewer.set_texture(texture)
-        → thumbnail.ensure(path2)                [background]
+        → viewload_load_current → cache hit or loader_load_async [worker]
+        → current request still valid? → viewer receives texture [main]
+        → prefetch neighbours
 ```
 
 ## Data flow (grid ↔ large)
@@ -268,7 +256,8 @@ large Esc / Backspace     → window.set_view(GRID)
 
 ```
 key 'd' → trash.bin(path)   → mv path → <dir>/.Trash/<name>  (undoable)
-key 'D' → trash.delete(path) → unlink(path)                  (not undoable)
+key 'D' → confirm multiple files or a single mark away from current
+        → permanent deletion (no undo)
        → navigator_mark_removed(path) → dims the entry (stays listed) and
          clears its mark → emits 'changed'
        → gridview dims the cell; large view advances to next
@@ -278,9 +267,9 @@ key 'D' → trash.delete(path) → unlink(path)                  (not undoable)
 
 ```
 key 'm' → window shows move popup (GtkPopover)
-        → mover_get_dests() → [ {"irregular ninja", ~/…}, {"alt …", …}, … ]
+        → mover_get_dests(mover) → configured destinations
         → popup assigns hotkeys 1..9,0,a.. by list order
-key '2' → mover_move(marked_paths, dests[1], &err)
+key '2' → mover_move(mover, marked_paths, dests[1], &err)
         → g_file_move each (rename/copy+delete), collision-suffix
         → navigator_mark_removed(each) → dims the entries (mirrors trash;
           stays listed) and clears their marks → emits 'changed'
@@ -300,7 +289,7 @@ no marks? → move acts on navigator.current instead
 
 ```
 key 'e' → window shows open-in popup (GtkPopover)
-        → opener_get_progs() → [ {"GIMP", "gimp %f"}, {"identify", …}, … ]
+        → opener_get_progs(opener) → [ {"GIMP", "gimp %f"}, {"identify", …}, … ]
         → popup assigns hotkeys 1..9,0,a.. by list order
 key '2' → opener_launch(current_path, progs[1], &err)
         → expand %f → argv; g_subprocess_new (detached)
@@ -311,13 +300,13 @@ key '2' → opener_launch(current_path, progs[1], &err)
 
 ```
 key '!' → window shows scripts popup (GtkPopover)
-        → runner_get_scripts() → [ {"usbimport", "~/scripts/usbimport %d"}, … ]
+        → runner_get_scripts(runner) → [ {"usbimport", "~/scripts/usbimport %d"}, … ]
         → popup assigns hotkeys 1..9,0,a.. by list order
-key '1' → runner_run(current_path, dir, scripts[0], on_done, &err)
-        → expand %f/%d (single-quoted) → /bin/sh -c "<cmd>"
-        → g_subprocess_wait_async; ggaze stays responsive; toast: "running…"
+key '1' → runner_run(runner, current_path, dir, scripts[0], on_done, data, &err)
+        → /bin/sh -c with %f and %d mapped to positional arguments
+        → g_subprocess_wait_check_async → status while running
 on done → navigator_rescan() (scripts may add/remove files)
-        → toast: "usbimport finished (exit 0)" or error
+        → status with exit code or error
 
    Folder-identity safety (mirrors eu0): the completion callback captures the
    folder the script ran against at launch time and rescans ONLY if the window
@@ -332,7 +321,7 @@ on done → navigator_rescan() (scripts may add/remove files)
 
 ```
 key 'a' → enhance side panel appended beside the large view (in-window)
-        → enhancer_get_presets() → [ {"Auto-fix", "stretch-contrast|color-enhance"}, … ]
+        → enhancer_get_presets(enhancer) → [ {"Auto-fix", "gegl:stretch-contrast"}, … ]
         → one card per preset, hotkeys 1..8 by list order; a thumbnail batch
           asked for (it runs on the preview source, after any pending
           preview)
@@ -342,11 +331,11 @@ key '1' → the image's preview SOURCE, built once per image  [GTask thread]
         → the chain on the source, transform + pixel lengths scaled
           [GTask thread] → GdkTexture standing for the export's size
           → viewer (non-destructive); pending > 300 ms: "Rendering…"
-        → toggle off on second press; Esc closes the panel, then discards
+        → second press toggles off. In the panel, x reverts and Esc closes it.
 key 's' → decode the file, the chain at full resolution, save [GTask thread]
         → on success the preview is SAVED: still shown, no longer dirty
-        → writes IMG_0001-enhanced.<ext> via GEGL saver; original untouched
-        → does NOT clear the dirty flag (press again → another numbered copy)
+        → writes IMG_0001-enhanced.<ext> beside the source; original untouched
+        → a later export uses a new name on collision
 navigate with dirty preview → prompt: Save (export) / Discard / Cancel
         (all nav paths incl. grid/thumbnail selection, plus quit via 'q' or
          the WM close button; slideshow auto-advance discards silently)
@@ -356,7 +345,7 @@ GEGL disabled? → 'a' shows "Editing is not available in this build" toast
 ## Data flow (copy to clipboard)
 
 ```
-Ctrl+c → ggaze_window_get_copy_provider(win)
+y / Ctrl+c → ggaze_window_get_copy_provider(win)
          marks?    clipboard_build_uri_provider(marked_files) [text/uri-list + text/plain]
          no marks? clipboard_build_texture_provider(viewer texture) [image/png]
        → gdk_clipboard_set_content (main thread)
@@ -364,17 +353,34 @@ Ctrl+c → ggaze_window_get_copy_provider(win)
                  preview "Copied edited preview (W×H) — s saves full size"
 ```
 
-Prefetch: when `navigator.current` changes, schedule `loader.load` for the
-*next* and *previous* paths into a small (2–3 slot) texture cache so navigation
-feels instant.
+When the current image loads, ggaze prefetches its neighbours into a
+four-entry texture cache. It skips DNG and RAF neighbours so background
+sensor development cannot delay the next visible photo. Grid thumbnails
+still use the camera preview when available.
+
+### Batch RAW export
+
+`Ctrl+e` captures the marked files or current image once. The modal
+`raw-export` dialog keeps local DNG and RAF paths and a snapshot of the
+resolved preset graphs. The user can opt into those presets. Each worker
+gets one image, an identity transform and its own reserved JPEG name.
+An empty preset mask writes the developed buffer directly. Completions
+update the progress bar and start the next file on the main thread.
+Stopping lets the current file finish. A failed file increments the
+failure count and the final dialog shows the first error. No batch action
+changes the edit controller’s saved flag.
 
 ## Concurrency model
 
 - Only the main thread touches GTK widgets.
 - Decode happens in `GTask` worker threads (one at a time per load, with a
-  `GCancellable` so a rapid `jjjj` cancels stale work).
-- Thumbnail I/O on a low-priority thread or `GThreadPool`.
-- A bounded LRU of decoded `GdkTexture`s (e.g. 4) to bound memory on large
+  `GCancellable` so a rapid `llll` cancels stale work).
+- LibRaw sessions share a mutex on worker threads. ggaze links the same
+  `libraw` variant as Fedora’s GEGL RAW module. Mixing it with `libraw_r`
+  caused file identification failures after GEGL initialization. The lock
+  is released before JPEG preview decoding and the progress callback.
+- Thumbnail I/O runs on a bounded `GThreadPool`.
+- A bounded LRU of decoded `GdkTexture`s (cap 4) to bound memory on large
   folders / huge images. Every entry carries the file's stamp (mtime to
   the nanosecond where the filesystem records it, byte count, inode) as
   the cache miss read it BEFORE the decode started, and a `get` re-checks

@@ -15,9 +15,9 @@ pictures are procedurally generated; `docs/screenshots/make-screenshots.sh`
 re-renders them and re-takes both shots under Xvfb.*
 
 > **Status:** usable for its core job (browse, cull, move, open externally,
-> run scripts, quick GEGL enhance, crop / straighten / rotate 90°). Animated
-> GIF/WebP play in the large view; thumbnails and everything else use the
-> first frame.
+> run scripts, quick GEGL enhance, crop / straighten / rotate 90°). Optional
+> LibRaw support opens camera RAW files. Animated GIF/WebP play in the large
+> view when the decoder supplies frames. Thumbnails use the first frame.
 
 ## Quick start
 
@@ -33,6 +33,7 @@ onto the window) opens the first file's folder in the grid with that file
 selected — the first entry decides the folder, the rest only ask for the
 grid.
 
+The grid gives visible photos and folder previews priority as you scroll.
 For a first pass through a shoot, use `h/j/k/l` to move around the grid,
 `g` and `G` to jump to the beginning and end, and `/` to filter by filename.
 Open a photo with `Enter`. Press `a` to edit, `j/k` to select a preset,
@@ -41,8 +42,9 @@ Hold `Space` to compare with the original. Press `s` to save a full-size
 edited copy. Left and Right still browse photos with the panel open.
 
 **Find a shortcut** with `?` or `F1`. Type a few letters, such as `prvimg`
-for Previous image, or `crp mv rect` for moving a crop rectangle. **Find an
-action** with `F10`. Type to narrow the menu, press `Ctrl+n` or `↓` to focus
+for Previous image, `magnify` for the loupe or `batch raw` for the whole
+JPEG export workflow. The help includes dialog keys. Try `unsaved` for
+Save, Discard and Cancel. **Find an action** with `F10`. Type to narrow the menu, press `Ctrl+n` or `↓` to focus
 a result and `Enter` to run it. `Esc` closes the menu or help.
 
 | Key | Action |
@@ -54,6 +56,7 @@ a result and `Enter` to run it. `Esc` closes the menu or help.
 | `Space` | hold to see the original at the same zoom and pan, release to see your edit |
 | `Alt+s`, `Alt+d`, `Alt+c` | save, discard or cancel in the unsaved edits dialog |
 | `v`, `Shift+v`, `Ctrl+a` | mark, range-mark, mark all |
+| `Ctrl+e` | export marked DNG and RAF photos to JPEG (LibRaw and GEGL) |
 | `d` / `Delete` | trash the marked images (else the current one) to `.Trash`; `u` undoes it |
 | `Shift+d` | delete permanently (asks first, unless it is just the image on screen) |
 | `m` | move the marked images → destination popup (`1`, `2`, …); `u` undoes it |
@@ -61,15 +64,54 @@ a result and `Enter` to run it. `Esc` closes the menu or help.
 | `+` / `-`, `0` | zoom in / out (thumbnail size in the grid), fit ↔ 100% |
 | `a` | the edit panel (with GEGL): presets, crop (`c`), straighten (`r`), rotate (`[` `]`); `s` saves an edited copy, the original is never modified |
 | `f`, `Shift+s` | fullscreen, slideshow |
-| `?` | **the full, always-current key table** |
+| `?` | search shortcuts for the viewer, editor, menus and dialogs |
 
 On a touchscreen: pinch to zoom, swipe left / right for the next / previous
 image, tap with two fingers for the info card. With a mouse: double-click
 toggles fit ↔ 100%, middle-click toggles fullscreen.
 
-The whole key table with every detail, and the mouse / touch gestures:
-`docs/ui-and-interactions.md` (and `man ggaze`, whose key section is
-generated from the program's own table).
+See the [interaction guide](docs/ui-and-interactions.md) for all shortcuts
+and gestures. The key section in `man ggaze` comes from the program's own
+shortcut table.
+
+## Working with camera RAW files
+
+With LibRaw enabled, open a local Ricoh GR IV `.DNG` or Fujifilm X100V
+`.RAF` just like a JPEG. ggaze requires LibRaw 0.21 or newer. Both cameras
+were tested with 0.22.3. Camera support can vary with the installed version.
+The grid can use the camera's embedded preview. The large view develops
+the RAW image to 16-bit sRGB with camera white balance, so its colours
+may differ from the thumbnail. Camera film simulations stay in the
+embedded preview. Full development can take a few seconds.
+
+If you shoot RAW+JPEG, ggaze shows the JPEG by default when both files
+have the same name apart from the extension. Opening a DNG or RAF directly
+reveals pairs for that folder session. To show both files by default,
+press `,` and turn off **General → Hide RAW sidecars**.
+Moving, trashing or deleting the JPEG leaves its hidden RAW twin alone.
+With GEGL enabled, `a` opens the usual edit panel and `s` saves a separate
+JPEG beside the original, for example `IMG_0001-enhanced.jpg`. The copy
+uses the full developed resolution unless you crop it. It does not carry
+over the camera’s EXIF metadata.
+
+### Export a whole shoot to JPEG
+
+1. Reveal any hidden RAW files as described above. Press `Ctrl+a` to mark
+   all images in the current listing, or use `v` and `Shift+v` to pick a
+   few. You can filter by filename with `/` before marking.
+2. Press `Ctrl+e` or choose **Export RAW to JPEG…** from `F10`. ggaze
+   skips everything except DNG and RAF files. With no marks, it uses the
+   current RAW photo.
+3. By default, ggaze develops each photo without edits. If you have
+   presets enabled, press `Alt+p` to apply them at their current strengths
+   to every photo. Press `Enter` to export in the current sort order.
+   ggaze saves full-size JPEGs beside the originals.
+
+The dialog shows progress and the result. `Esc` cancels before the start,
+stops after the current photo while running, or closes the result. Existing
+files stay intact. If `IMG_0001-enhanced.jpg` exists, ggaze tries
+`IMG_0001-enhanced-1.jpg` and so on. Batch export requires LibRaw and GEGL.
+Use `s` to save the current edit including any crop, rotation or straightening.
 
 ## Install
 
@@ -95,7 +137,7 @@ make uninstall                    # remove what the last install put in place
 ```
 
 `make` alone just builds (`build-release/`), `make test` runs the unit tests.
-Optional backends (GEGL, JPEG XL, AVIF, HEIF, libjpeg) are used when their
+Optional backends (GEGL, JPEG XL, AVIF, HEIF, libjpeg, LibRaw) are used when their
 `-devel` packages are installed; override with e.g.
 `make install MESON_OPTS="-Dgegl=disabled"`. With the `~/.local` prefix,
 make sure `~/.local/bin` is on your `PATH`; the desktop entry, icon, man page
@@ -106,31 +148,33 @@ and GSettings schema land under `~/.local/share`.
 ```sh
 meson setup build
 ninja -C build
-meson test -C build          # all tests
 meson test -C build --suite unit
-meson test -C build --suite integration
+env -u WAYLAND_DISPLAY XDG_RUNTIME_DIR=$(mktemp -d) \
+  xvfb-run -a -s "-screen 0 1280x1024x24" meson test -C build --suite integration
 ```
 
 A minimal build (GdkPixbuf-only, no GEGL, no libjpeg) is valid and fast,
 and is what the minimal CI lane builds:
 
 ```sh
-meson setup build -Dgegl=disabled -Djxl=disabled -Davif=disabled -Dheif=disabled -Djpeg=disabled
+meson setup build -Dgegl=disabled -Djxl=disabled -Davif=disabled -Dheif=disabled -Djpeg=disabled -Draw=disabled
 ```
 
 Enable optional backends with the matching feature option (`auto` by default):
 
 ```sh
-meson setup build -Dgegl=enabled
+meson setup build -Draw=enabled -Dgegl=enabled
 ```
 
 Coverage (every plain-C module ≥80% of its lines, gated in CI; needs
 `gcovr` and the full feature set — details in `AGENTS.md`):
 
 ```sh
-meson setup -Db_coverage=true build-cov
+meson setup build-cov -Db_coverage=true -Draw=enabled -Dgegl=enabled \
+  -Djxl=enabled -Davif=enabled -Dheif=enabled -Djpeg=enabled
 ninja -C build-cov
-meson test -C build-cov
+env -u WAYLAND_DISPLAY XDG_RUNTIME_DIR=$(mktemp -d) \
+  xvfb-run -a -s "-screen 0 1280x1024x24" meson test -C build-cov
 build-aux/coverage-gate.sh build-cov
 ```
 
@@ -145,6 +189,7 @@ meson ninja-build gcc pkgconf-pkg-config desktop-file-utils
 gtk4-devel glib2-devel libadwaita-devel gdk-pixbuf2-devel libexif-devel
 # optional (each a meson feature, `auto`: used when installed)
 libjpeg-turbo-devel                      # jpeg: fast JPEG decode, JPEG export
+LibRaw-devel                             # raw: camera RAW files (>= 0.21)
 libjxl-devel   libavif-devel   libheif-devel
 gegl04-devel babl-devel lcms2-devel      # gegl: the edit panel (lcms2 comes
                                          # with babl-devel; named for clarity)
@@ -165,7 +210,7 @@ The full design lives in `docs/`:
 - [`docs/ui-and-interactions.md`](docs/ui-and-interactions.md) — views, keybindings, gestures
 - [`docs/tech-stack.md`](docs/tech-stack.md) — libraries, decode backends, settings keys
 - [`docs/coding-conventions.md`](docs/coding-conventions.md) — C style
-- [`docs/gegl.md`](docs/gegl.md) — optional GEGL enhance plan
+- [`docs/gegl.md`](docs/gegl.md) — GEGL editing, previews and export
 - [`docs/open-questions.md`](docs/open-questions.md) — undecided items
 
 Contributing and agent workflow: see `AGENTS.md`.

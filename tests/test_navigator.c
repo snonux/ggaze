@@ -810,6 +810,13 @@ test_name_filter_marks(void) {
    navigator_mark_all(p_nav);
    g_assert_cmpuint(navigator_get_mark_count(p_nav), ==, 4);
    g_assert_true(navigator_is_marked(p_nav, p_hid));
+   GList *p_marks = navigator_get_marks(p_nav);
+   g_assert_cmpuint(g_list_length(p_marks), ==, 4);
+   g_assert_true(g_file_equal(p_marks->data, p_a1));
+   g_assert_true(g_file_equal(p_marks->next->data, p_a2));
+   g_assert_true(g_file_equal(p_marks->next->next->data, p_a3));
+   g_assert_true(g_file_equal(g_list_last(p_marks)->data, p_hid));
+   g_list_free_full(p_marks, g_object_unref);
 
    navigator_clear_marks(p_nav);
    navigator_set_name_filter(p_nav, "a1"); /* only a1.jpg is shown */

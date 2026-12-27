@@ -12,12 +12,12 @@ milestone in one place. Update it as we go.
 
 ## Elevator pitch
 
-`ggaze ~/Downloads/Camera/IMG_0001.jpg` opens the folder as a thumbnail grid,
-`Enter` drops into the large view, `h`/`l` (or `←`/`→`) scrubs through the shoot, `i` shows
-EXIF, `d` bins a reject into `.Trash` (undoable), `D` deletes it outright, `v` marks
-keepers, `m` then `1` ships them to "irregular ninja", `e` opens a keeper in GIMP,
-`!` runs `usbimport` to pull new shots, `a` previews a quick GEGL auto-fix, `Esc` returns to the grid, `q` quits.
-No library, no database, no sidecars.
+`ggaze ~/Downloads/Camera/` opens the grid. Press `Enter` for the large view,
+`h`/`l` to browse and `i` for EXIF. Bin rejects with `d`, undo with `u` and
+mark keepers with `v`. Configure destinations, programs and scripts in
+Preferences, then choose them with `m`, `e` and `!`. With GEGL enabled,
+press `a` then `1` to preview Auto-fix and `s` to save a copy. Close the panel
+with `Esc`, back out to the grid and press `q` to quit.
 
 ## Two views
 
@@ -37,7 +37,11 @@ the starting folder. `q` or closing the window quits.
 - `ggaze file.jpg` opens the file (large view, parent folder as navigator);
   `ggaze dir/` opens the folder in the grid.
 - Drag-and-drop a file or folder onto the window to open it.
-- `o` opens a file/folder dialog.
+- `o` opens the file chooser and `Shift+o` opens the folder chooser.
+- `/` filters image names in the current folder. By default, the grid hides
+  RAW files paired with JPEGs. Opening a DNG or RAF directly reveals pairs
+  for that folder session. With LibRaw and GEGL enabled, `Ctrl+e` exports
+  the marked RAW files to full-size JPEGs, or the current RAW with no marks.
 
 ## Folder monitoring
 
@@ -48,7 +52,8 @@ the starting folder. `q` or closing the window quits.
 ## Deletion model
 
 - `d` → move to `<folder>/.Trash/` (local, recoverable, undoable via `u`).
-- `D` → permanent delete (unlink, no undo).
+- `D` deletes permanently. Multiple targets or a target other than the
+  displayed image require confirmation.
 - `.Trash` lives with the shoot; empty it via the menu or from a shell.
 - Trashed/deleted items stay listed but dimmed (hide toggle in settings).
 
@@ -58,7 +63,8 @@ the starting folder. `q` or closing the window quits.
 - `m` → popup of **configured** destinations, each with an auto-assigned
   hotkey (`1`, `2`, …). Press the hotkey to move the marked set there.
 - Destinations = ordered `a(ss)` list of name → path pairs in GSettings.
-- `u` undoes the last `d` or `m`.
+- Outside the edit panel, `u` walks back up to 64 trash batches and the
+  most recent move in the current folder session.
 
 ## External programs
 
@@ -105,7 +111,8 @@ the starting folder. `q` or closing the window quits.
 
 ## Copy to clipboard
 
-- `Ctrl+c` / menu *Copy*: no marks → current image as PNG pixels; marks →
+- `y` / `Ctrl+c` / menu *Copy* copies the displayed texture as PNG pixels
+  (including a scaled edit preview when shown). With marks it copies the
   marked files as `text/uri-list`. Paste into Katogram/GIMP/file managers
   (like gthumb).
 
@@ -135,7 +142,7 @@ mouse — header-bar buttons for the common ones, the `F10` menu for the rest.
 | Async/objects| GLib / GObject / GTask          |
 | Config       | GSettings (`org.buetow.ggaze`) |
 | Build        | Meson + Ninja                   |
-| Decode       | GdkPixbuf fallback + libjxl/libavif/libheif (feature options) |
+| Decode       | GdkPixbuf fallback + optional libjpeg, libjxl, libavif, libheif and LibRaw |
 | Image proc.  | GEGL + babl (optional, feature-gated) — enhance, ICC, export copy |
 | Thumbnails   | freedesktop TMS, `~/.cache/thumbnails/` |
 | Packaging    | Fedora RPM + AppStream                  |
@@ -153,14 +160,15 @@ See [tech-stack.md](tech-stack.md).
 | M0  | Skeleton (app + empty window) | shipped (v0.1) | Meson, GtkApplication, file/folder arg, --version/--help |
 | M1  | Show one image (zoom/pan)    | shipped (v0.1) | custom viewer widget, GdkPixbuf backend, EXIF orientation on load |
 | M2  | Walk the directory          | shipped (v0.1) | navigator, `h`/`l` prev/next, folder arg + drag-drop open, `GFileMonitor` auto-refresh, wrap, header counter |
-| M3  | Responsive + prefetch       | shipped (v0.1) | GTask decode, 2–3 slot LRU, cancel-in-flight |
-| M4  | Fullscreen + slideshow + info | shipped (v0.1) | `f`, `s`, `i` EXIF overlay. Added later by task 0c2 (after M9; this row's status is not what changed): the `i` card also plots an RGB/luminance histogram of the displayed texture (`histogram.{c,h}` plain-C binner + `histogram-view.{c,h}` snapshot widget, gathered in the info overlay's GTask; plotted only when the texture provably belongs to the current file, and following the picture while the card is up) |
+| M3  | Responsive + prefetch       | shipped (v0.1) | GTask decode, four-entry LRU, cancel-in-flight |
+| M4  | Fullscreen + slideshow + info | shipped (v0.1) | `f` fullscreen, `Shift+s` / `F5` slideshow, `i` EXIF overlay. Added later by task 0c2 (after M9; this row's status is not what changed): the `i` card also plots an RGB/luminance histogram of the displayed texture (`histogram.{c,h}` plain-C binner + `histogram-view.{c,h}` snapshot widget, gathered in the info overlay's GTask; plotted only when the texture provably belongs to the current file, and following the picture while the card is up) |
 | M5  | Modern formats             | shipped (v0.1); animated GIF/WebP (yb2) | JXL/AVIF/HEIF backends, animated GIF/WebP: the loader returns the first frame with the other frames attached as owned textures (`loader/animation.{c,h}`: decoder-free probe, playback budget, delay clamp, frame store), the viewer alone plays them (decision #46) |
 | M6  | Progressive low-res preview | shipped (v0.1) | libjpeg-turbo early low-res scan |
 | M7  | Thumbnail cache + grid view | shipped (v0.1) | TMS cache + `gridview`, dim trashed items |
 | M8  | Selection, move, open-external & scripts | shipped (v0.1) | marks, `m`/`e`/`!` popups, `mover`/`opener`/`runner`, `Ctrl+c` clipboard, destinations+editors+scripts `a(ss)`, prefs |
 | M9  | GEGL quick-enhance, crop/straighten/rotate (optional) | enhance done (tu0); crop/straighten/rotate done (wb2); ICC done (xb2) | `enhancer`, `a` side panel (layered presets) + hold-`Space` compare + non-destructive async preview + `s` save copy (no auto-save, prompt on navigate/trash/delete/move/open/quit) done; `c` crop / `R` straighten / `[` `]` rotate 90° tools on the same preview graph (`croprect`, `transform`, `tool-ctrl`; decision #35 order) done; edit-UX redesign part 1 (6i2, decision #49: one edit panel, modal edit keys routed by `edit-mode`, `r` straighten, `x` revert, `Esc` never discards, key-hint bar) done; part 2 (7i2, decision #50: `u` / `U` undo / redo of edit steps in the panel, `edit-history`) done; part 3 (8i2, decision #51: adjustable preset strength -- `{s:…}` placeholders, `j`/`k` card selection, `h`/`l` and a slider, `preset-strength`) done; ICC colour management on the enhance/export path (decision #45: GEGL ICC-aware PNG/JPEG decode, preview converted to sRGB, profile kept on PNG/JPEG export) + the `i` card's colour-space line done (xb2); the live preview renders at display resolution (8l2, decision #53: a per-image scaled source, `preview-scale`, `logical-size`, cards after the preview, a *Rendering…* indicator) done |
 | M10 | Polish & packaging         | shipped (v0.2: RPM spec, man page, AppStream metainfo, Preferences); the coverage gate runs in CI's `coverage` lane (zo4) | AppStream, RPM, man page, settings, keyboard-completeness audit, ≥80% coverage gate |
+| M11 | Camera RAW | v0.3.0 | LibRaw DNG and RAF development, embedded previews, editing and batch JPEG export |
 
 ---
 
@@ -170,6 +178,8 @@ Decisions made during planning. Newest first.
 
 | # | Date       | Decision                                                                 | Rationale                         |
 |---|------------|--------------------------------------------------------------------------|-----------------------------------|
+| 65 | 2026-12-27 | `Ctrl+e` exports marked DNG and RAF files serially. Optionally apply current presets at their selected strengths. Keep crop and orientation edits local to the current photo. | Process a whole shoot with bounded working memory and preserve individual framing. |
+| 64 | 2026-12-27 | Optional LibRaw 0.21+ develops DNG and RAF into sRGB. Use embedded previews for thumbnails when available. Opening either format explicitly reveals RAW pairs in the current folder session. | Browse camera folders quickly, inspect individual RAW files and save GEGL edits as separate JPEGs. |
 | 63 | 2026-12-27 | Show shortcuts on controls. Keep `Esc` as Back and `q` as Quit. Prioritize visible thumbnails. Use `z` for the loupe and hold `Space` to compare at the current zoom. | Keep keyboard controls discoverable and the selected detail in view when judging edits. |
 | 62 | 2026-12-10 | **`/` filters the open folder by image name.** The prompt is a search entry in the header bar. A blank query shows every image; otherwise whitespace-separated fragments match a basename that contains any of them, case-insensitively (the names to keep, not a boolean expression). Sub-folders are not filtered, so browsing still works, and opening another folder drops the query. `Enter` and clicking away keep the filter and close the prompt; `Esc` clears it. With the prompt closed, `Esc` clears a filter that is still on, after slideshow / tool / panel / fullscreen and before marks. While the entry has the keyboard the window's shortcut controller is taken off, so a letter is text and not `l` (next). The filter is a view over the full listing: the monitor still diffs every file, a mark on a hidden file stays, and mark-all / range / extend only touch the files on screen (a range must not trash an image the filter hid). | Typing a few names is how a camera dump is narrowed without tags or a catalog; the listing, the cursor and the header count have to be the same set or `d` and `l` act on pictures the user cannot see. |
 | 61 | 2026-12-10 | **A folder cell previews an image from inside the folder.** The first image directly in it, in the grid's sort and with the same RAW-sidecar hiding, wins. When the folder has none, sub-folders are walked depth-first in name order (dot-folders skipped, a directory never entered twice) until one is found. The walk stops after 8 levels or 256 directories and the cell keeps the folder icon. The preview is that file's ordinary thumbnail, badged as a folder, and it does not hold up the image cells filling from the top. `..` stays an up icon. | A folder of folders otherwise reads as a row of identical icons; the picture you would see on opening it is the useful one, including when it sits a few folders down. |
@@ -234,28 +244,28 @@ Decisions made during planning. Newest first.
 | 2 | 2026-07-12 | Stack: C + GTK4, native Fedora/GNOME look.                               | User requirement.                 |
 | 1 | 2026-07-12 | Planning docs only first; no implementation yet.                         | Get the design straight first.    |
 
-Most open questions are now **decided** (see decisions #29–#38); remaining
-working Leans and per-milestone details live in
+For design questions and their current resolutions, see
 [open-questions.md](open-questions.md).
 
 ---
 
 ## Documents index
 
-- [README.md](README.md) — overview + working assumptions
+- [README.md](../README.md) — overview and installation
+- [IMPLEMENTATION.md](IMPLEMENTATION.md) — engineering plan and testing
 - [goals-and-scope.md](goals-and-scope.md) — goals, non-goals, target workflow
 - [architecture.md](architecture.md) — modules, data flow, concurrency
 - [ui-and-interactions.md](ui-and-interactions.md) — views, keybindings, gestures, grid
 - [tech-stack.md](tech-stack.md) — libraries, decode backends, deps
 - [coding-conventions.md](coding-conventions.md) — C style (c-best-practices skill)
 - [gegl.md](gegl.md) — GEGL quick-enhance & image-processing plan
-- [open-questions.md](open-questions.md) — undecided items
+- [open-questions.md](open-questions.md) — design questions and resolutions
 - `PLAN.md` — this file (tracker)
 
 ## How to use this file
 
 - Flip milestone **Status** as work starts/finishes.
-- Add a row to the **Decisions log** whenever something is settled (and move
-  the matching item out of `open-questions.md`).
+- Add a row to the **Decisions log** whenever something is settled (and update
+  the matching item in `open-questions.md`).
 - Keep the elevator pitch and tables in sync with the detail docs; if they
   disagree, the detail docs are authoritative and this file gets updated.

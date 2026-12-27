@@ -1604,12 +1604,17 @@ navigator_get_mark_count(Navigator *p_nav) {
 GList *
 navigator_get_marks(Navigator *p_nav) {
    g_return_val_if_fail(GGAZE_IS_NAVIGATOR(p_nav), NULL);
+   /* Snapshot in folder sort order so a stopped batch has a predictable
+    * last file. The filename filter does not clear earlier marks. */
    GList *p_out  = NULL;
-   GList *p_keys = g_hash_table_get_keys(p_nav->p_marks);
-   for (GList *p_it = p_keys; p_it != NULL; p_it = p_it->next) {
-      p_out = g_list_prepend(p_out, g_object_ref((GFile *)p_it->data));
+   guint  u_left = g_hash_table_size(p_nav->p_marks);
+   for (guint i = 0; u_left > 0 && i < p_nav->p_files->len; i++) {
+      GFile *p_file = g_ptr_array_index(p_nav->p_files, i);
+      if (navigator_is_marked(p_nav, p_file)) {
+         p_out = g_list_prepend(p_out, g_object_ref(p_file));
+         u_left--;
+      }
    }
-   g_list_free(p_keys);
    return (g_list_reverse(p_out));
 }
 

@@ -43,9 +43,13 @@ _enum_spec_free(gpointer p) {
    g_free(p_e);
 }
 
-/* "capture-time" -> "Capture time": the schema nick is the label's source. */
+/* Use the schema nick for labels except where an old setting name must
+ * survive for compatibility. The time sort uses the file's mtime. */
 static char *
 _label_from_nick(const char *c_nick) {
+   if (g_str_equal(c_nick, "capture-time")) {
+      return (g_strdup("Modification time"));
+   }
    char *c_lbl = g_strdup(c_nick);
    for (char *p = c_lbl; *p != '\0'; p++) {
       if (*p == '-') {

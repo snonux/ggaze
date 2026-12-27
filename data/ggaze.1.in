@@ -10,6 +10,9 @@ written in C with GTK4. It opens a file or folder, shows a thumbnail grid,
 and lets you flip through the shoot with vi-style keys, check EXIF, trash
 rejects, and move on. No library, no database, no sidecars.
 .PP
+With no arguments, a new window starts empty. Press \fBo\fR to open an
+image or \fBShift+o\fR to open a folder.
+.PP
 A single
 .I FILE
 opens in the large view with its folder as the navigator; a
@@ -20,11 +23,8 @@ arguments (or a multi-file drop onto the window) open the first one's
 folder in the grid with that file selected. The first argument decides the
 folder and the remaining ones are ignored beyond asking for the grid: a
 folder given first opens that folder itself, and a first argument that does
-not exist, is not an image, is a hidden dotfile (never listed), or is a RAW
-sidecar hidden by the
-.B Hide RAW sidecars
-preference opens its folder on the first image with the status line saying
-why. A single
+not exist, is not an image or is a hidden dotfile (never listed) opens
+its folder on the first image with the status line saying why. A single
 .I FILE
 in any of those cases is reported the same way.
 .SH OPTIONS
@@ -39,9 +39,41 @@ A running ggaze is reused: a second
 .B ggaze
 .I FILE
 hands the file to the window that is already open.
+.SH CAMERA RAW
+Builds with LibRaw support open DNG and RAF files from supported cameras.
+The grid can use an embedded camera preview. The large view develops
+the image using camera white balance and sRGB, so colours may differ.
+.PP
+By default, a JPEG hides a RAW file with the same base name. Opening a
+DNG or RAF directly shows the pairs for that folder session. To show
+them by default, turn off \fBHide RAW sidecars\fR in Preferences
+(\fB,\fR). Moving, trashing or deleting a JPEG leaves its hidden RAW
+twin alone.
+.PP
+With GEGL enabled, press \fBa\fR to edit and \fBs\fR to save a separate
+JPEG beside the original. For example, \fBIMG_0001.DNG\fR exports to
+\fBIMG_0001\-enhanced.jpg\fR. Existing files are preserved by adding
+a number to the new name.
+.SS Batch JPEG export
+With LibRaw and GEGL enabled, reveal any hidden RAW files before
+marking. Use \fBv\fR for one photo, \fBShift+v\fR for a range or
+\fBCtrl+a\fR for all images in the current listing.
+Press \fBCtrl+e\fR or choose \fBExport RAW to JPEG\fR in \fBF10\fR.
+Only marked DNG and RAF files are exported. With no marks, ggaze
+uses the current DNG or RAF.
+.PP
+The default is a full-size JPEG of each developed image beside its
+original, using the naming rule above. If any presets are enabled,
+\fBAlt+p\fR toggles \fBApply active presets\fR to use their current
+strengths across the batch. Crop, rotation and straightening are omitted.
+Press \fBs\fR separately to save the current edit.
+.PP
+Press \fBEnter\fR to start or \fBEsc\fR to cancel. The dialog shows
+progress and the result. During export \fBEsc\fR stops after the current
+file. Press \fBEsc\fR to close the result.
 .SH KEYBINDINGS
-Every key is listed here as the \fB?\fR help in ggaze lists it; this
-section is generated from the same table the program binds its keys from.
+The following viewer and editing shortcuts come from the same table as
+the \fB?\fR help. Dialogs display their own keys beside the controls.
 A capital letter is written as its Shift chord (\fBShift+g\fR is \fBG\fR).
 The keys of the edit panel and of the crop and straighten tools work only
 while that panel or tool is on screen; they are absent from a build

@@ -11,11 +11,42 @@ build skips it and ggaze stays a plain fast viewer.
 
 ## Scope stance
 
-ggaze is a *culling viewer*, not an editor. GEGL enhance is **opt-in and
-non-destructive**: a preset is applied as a live preview to help judge a
-keeper, and can be exported as a **copy** (the original file is never
-modified). No layers, masks, undo stacks, or sidecar `.gegl` state. Full
-editing remains a non-goal.
+ggaze previews edits live and exports a **copy**, keeping the original
+file intact. The edit panel remembers up to 64 steps for the current
+image (`u` to undo, `Shift+u` to redo). Layers, masks and saved editing
+sessions are outside its scope.
+
+### Editing a camera RAW file
+
+Build with both LibRaw and GEGL (`-Draw=enabled -Dgegl=enabled`). Open a
+supported DNG or RAF directly, or turn off **Hide RAW sidecars** in
+Preferences to browse RAW and JPEG pairs together. LibRaw develops the
+sensor data with camera white balance to 16-bit sRGB. ggaze disables
+LibRaw’s automatic brightening so a night scene stays dark. The camera
+preview used in the grid can have a different tone curve or film simulation.
+GEGL receives the developed pixels as `R'G'B' u16` and applies the same
+presets and transforms as for other photos.
+
+Use `z` to inspect a detail and hold `Space` to compare with the unedited
+development. Press `s` to save a full-resolution JPEG next to the RAW
+file. For instance, `DSCF0012.RAF` becomes `DSCF0012-enhanced.jpg` even
+if the camera also saved `DSCF0012.JPG`. Both originals stay intact.
+The preview, including its loupe, can be lower resolution than the export.
+
+### Batch JPEG export with presets
+
+Mark DNG or RAF photos with `v`, `Shift+v` or `Ctrl+a` and press `Ctrl+e`.
+The batch uses the full developed image for each file and starts with
+**Apply active presets** off. When a preset is enabled, `Alt+p` switches
+that option on. For example, to apply the same brightness adjustment to a
+shoot, mark the photos, open one with `Enter`, press `a` and `2`, adjust
+Brightness with `h` / `l`, then press `Ctrl+e`, `Alt+p` and `Enter`.
+
+With this option on, the batch uses each preset’s current strength. Cropping,
+rotation and straightening stay specific to the current photo. Exporting
+the batch leaves that photo's edit state unchanged. Save the individual
+edit with `s`. See [Batch JPEG export](ui-and-interactions.md#batch-jpeg-export)
+for selection rules, output names and cancellation.
 
 ## The quick-enhance feature
 
@@ -31,8 +62,8 @@ editing remains a non-goal.
   choices: a small, dim `Original` reference first (a picture, not a
   button), then one row card per preset — the eight built-ins, then the
   user's own `enhance-presets` in their order (ai2), 32 rows at most —
-  the first eight with their hotkey (`1`–`8`), the rows after them by
-  name alone (`j`/`k` + `Enter`; the list scrolls), highlighted and checked
+  the first eight with their hotkey (`1`–`8`), the rows after them with a
+  `j/k · Enter` badge. Each card is highlighted and checked
   while it is on, showing its **strength** when it has a tunable number
   (8i2, below); the selected card (`j`/`k`) wears a ring and shows its
   strength slider. By default each card carries a small preview thumbnail
@@ -52,7 +83,8 @@ editing remains a non-goal.
   untransformed original, and re-rendering every one of them on every nudge
   would cost more than it tells — the large view is where the composition
   is judged. Documented as a deliberate limit, not an oversight.
-- Selecting a preset toggles a **GEGL graph** on/off and re-renders the
+- Clicking a preset, pressing its digit or pressing `Enter` on the
+  selected card toggles a **GEGL graph** on/off and re-renders the
   viewer through the chain of every currently-enabled preset —
   non-destructively, and **layered**: multiple presets compose (e.g.
   Auto-fix + Sharpen at once). The large view is the one place that shows
@@ -128,11 +160,11 @@ alone took ~5 s), queued ahead of it. Now:
   full resolution (tests: `/enhance_flow/crop_on_a_scaled_preview`,
   `/enhance_flow/straighten_on_a_scaled_preview`).
 - **Zooming past the preview's resolution** shows the preview magnified
-  (1.5x fit is sharp; 100 % of a 64 MP photo is not) — no second render at
-  the zoom: every landed render resets the view to fit anyway, and a
-  full-resolution render at 100 % costs the seconds this change removed.
-  The export is the full-resolution result; a lazy detail render at deep
-  zoom is left open. So that the soft picture is not taken for the
+  (1.5x fit is sharp, 100 % of a 64 MP photo can be soft). Zooming alone
+  does not request another render. Opening the loupe requests a finer
+  source. New edit previews normally reset the view to fit, except while
+  using the loupe or comparing with `Space`. The export is the full-resolution
+  result. So that the soft picture is not taken for the
   result (Sharpen or Denoise judged at 100 %), an explicit zoom that
   crosses into magnifying the preview's own pixels (device pixels per
   texture pixel > 1, `ggaze_viewer_get_texel_scale`, watched through the
@@ -171,23 +203,21 @@ decodes the whole file through GEGL for its source — once per image.
   comes back with the large view. Its cards are not keyboard-focusable on
   purpose: a focused button activates on Space, the compare key.
 - **How to save is spelled out** on the panel: a state line reads
-  *"No edits yet"*, *"Unsaved edits — s saves a copy"* or
+  *"No edits yet"*, *"Unsaved edits · original kept"* or
   *"Saved as IMG_0001-enhanced.jpg"*, above a **Save copy** button (bound to
   the same action as `s`) that names the file the next save writes
   (*as IMG_0001-enhanced.jpg*); the key-hint bar under the image lists the
   panel's keys.
-- `s` / `Ctrl+S` (or the panel's *Save copy* button, or menu *Save enhanced
-  copy…*) writes the enhanced result to a new file, e.g.
+- `s` / `Ctrl+s` (or the panel's *Save copy* button, or menu *Save edited
+  copy*) writes the enhanced result to a new file, e.g.
   `IMG_0001-enhanced.jpg`, or `-enhanced-1.jpg`, `-2`, … if that name is
-  taken (same collision suffixing as the move popup), via a GEGL saver.
+  taken (same collision suffixing as the move popup).
   Original untouched. ggaze **never auto-saves** — the preview is a live
   overlay only. A successful save marks the preview **saved**: it stays on
   screen (pressing `s` again exports another numbered copy), but it is no
-  longer *dirty*, so moving on does not prompt for it. The saved thing is
-  the exact (mask, transform) pair the export wrote: any change makes the
-  preview unsaved, and landing back on that pair (a preset toggled off and
-  on again, a crop/straighten tool cancelled back to it) makes it saved
-  again — the file on disk is that state whichever way it was reached.
+  longer *dirty*, so moving on does not prompt for it. Changing the
+  enabled presets, strengths or transform marks the preview unsaved.
+  Returning to the exact state written to disk restores the saved state.
   Moving to another image (large-view keys/scroll **or** any
   grid/thumbnail selection), trashing/deleting/moving the current file,
   opening a different file/folder, or quitting (`q` **or** the window
@@ -208,15 +238,15 @@ decodes the whole file through GEGL for its source — once per image.
   prompt's own answer closes the window (a quit), where the queued request is
   discarded instead of being run against a window that is going away. The
   prompt's answer always applies to the image it was raised for: `d`/`D`/`m`
-  capture their targets at key-press time — for `D`/`m`, the two that consult
-  the marks at all, that includes the marks-vs-current decision itself —
+  capture their targets at key-press time, including the choice of marks
+  or current image,
   because the slideshow timer and the folder's GFileMonitor keep running
   behind an input-only modal grab and can both move navigator.current and
   prune marks out from under the dialog. A captured
   target that has since been removed is refused with a status line rather than
   acted on. A native close (Alt+F4 / the WM button) arriving while the prompt
   is up is **refused** — the check is on any modal dialog the window owns (the
-  Save prompt, or the `D` >1-mark delete confirm the prompt's own answer can
+  Save prompt, or the `D` delete confirmation the prompt's own answer can
   go on to raise), not just on the dirty mask, precisely because the timer and
   the monitor above can clear that mask behind the dialog — and a close
   refused by the *prompt* is queued behind it, so
@@ -244,7 +274,9 @@ decodes the whole file through GEGL for its source — once per image.
   (no prompt). Starting a slideshow over an unsaved edit prompts like any
   other way of leaving the image; its auto-advance discards a dirty preview
   silently instead of blocking on an unanswerable prompt.
-- Export format: defaults to the original extension (JPEG quality 95).
+- **Export format.** JPEG, PNG and WebP keep their extension. DNG and RAF
+  export as JPEG. Other unsupported extensions stay in the name, e.g.
+  `scan.tiff-enhanced.jpg`. JPEG quality is 95.
 - **A save while an export is still running gets its own file (0o4).** The
   export's file appears only when it is complete, so its name is *reserved*
   from the key press to the export's end (`enhancer_export_reserve_dest`,
@@ -274,7 +306,10 @@ decodes the whole file through GEGL for its source — once per image.
 - **A failed export leaves nothing behind (zn4).** Every format is written
   to a hidden temp file beside the destination (`.ggaze-save-XXXXXXXX.part`,
   which the navigator does not list), checked to be whole, and renamed into
-  place; on any failure the temp file is removed, the status line reads
+  place. For a reserved name, ggaze uses an atomic no-replace operation.
+  If a different writer has claimed it during rendering, that file stays
+  intact. The batch reports the failure and continues. On a single-save
+  failure the temp file is removed, the status line reads
   *Saving the copy failed:* with the OS's own reason (*No space left on
   device*), and the preview stays unsaved. PNG and WebP go through
   `gegl:png-save` / `gegl:webp-save`, which only log a failed write and used
@@ -402,16 +437,13 @@ decodes the whole file through GEGL for its source — once per image.
   the range. A malformed preset is kept (Preferences lists it) but is not
   tunable, and rendering it fails with the message instead of GEGL
   reading `{s:…` as 0.
-- GEGL runs **only** when a preset is active or on export. The default fast
-  decode path (GdkPixbuf / direct libs) is unchanged — the "fast" goal holds.
-- Enhance is **not** applied during `h`/`l` scrubbing — only when settled on an
-  image — so flipping stays instant.
+- Browsing uses the ordinary image loader. GEGL renders the edit previews,
+  preset cards and exports in the background.
 
-### Built-in preset ideas (real GEGL ops)
+### Early preset ideas
 
-Defaults ship with the first ~12; the rest are optional/artistic. Each is a
-one-shot GEGL graph applied as a non-destructive preview (`a` popup, `s` to
-save a copy).
+This design sketch predates the edit panel. The [built-in presets](#built-in-presets)
+section lists the eight presets that ship and their exact graph strings.
 
 | Preset        | Graph (ops)                                                |
 |---------------|-------------------------------------------------------------|
@@ -434,16 +466,14 @@ save a copy).
 | Vignette      | `gegl:vignette`                                           |
 | Softglow      | `gegl:softglow`                                           |
 
-**Tunable parameters:** every preset is a `gegl-graph` string in
-`enhance-presets` (`a(ss)`), so any number in it is editable in
-Preferences or via `gsettings`, and one of them per preset can be marked
-`{s:…}` for the panel's `h` / `l` and slider (above). The Curves preset
-uses a fixed curve shape (also editable in the graph text); a full
-interactive curve editor is out of scope — hand off to GIMP (`e`) for
-that.
+### Built-in presets
 
-The table above is ideas. **The built-in presets** that ship are graph
-strings too (`BUILTINS[]` in `enhancer.c`), run by the same parser as a
+The built-in rows are fixed. To customise one, add a preset in Preferences
+with a copy of its graph string and adjust the parameters. A single
+`{s:…}` placeholder gives the new preset a strength slider and `h` / `l`
+controls. The `enhance-presets` setting stores only your own presets.
+
+**The built-in presets** (`BUILTINS[]` in `enhancer.c`) use the same parser as a
 user's: whitespace-separated `gegl:op` names each followed by
 `prop=value` pairs. Each tunable default is the value the preset was
 built with before 8i2 (then programmatically, `gegl_node_new_child`), so
@@ -572,8 +602,8 @@ management" below) with the Orientation applied by the enhancer itself
 (an untagged or sRGB-profiled PNG/JPEG included) loads through ggaze's own
 orientation-aware loader
 (`loader_load`, every backend honors Orientation per decision #26) and its
-upright RGBA8 pixels are copied into an sRGB-tagged `GeglBuffer` — read
-through a `GdkTextureDownloader` in an explicit `R8G8B8A8` layout since
+upright pixels are copied into an sRGB-tagged `GeglBuffer` — read
+through a `GdkTextureDownloader` with an explicit layout since
 xb2 (before it, `gdk_texture_download()` handed back premultiplied
 `B8G8R8A8`, so every enhance preview and export had red and blue swapped
 and premultiplied pixels: a visible change with xb2, see decision #45). Either way
@@ -648,8 +678,7 @@ void            enhancer_preview_thumbnails_async(const EnhancerSource *p_src,
 ## What else GEGL gives ggaze
 
 - **Color management** — shipped on the enhance/export path (xb2, decision
-  #45); see the section below. Closes open question **G** via babl, with no
-  separate lcms2 wiring.
+  #45). See the section below for how ggaze uses babl and Little CMS.
 - **Format load/save** — `gegl:jpg-load`/`-save`, `gegl:png-load`/`-save`,
   `gegl:tiff-load`/`-save`, `gegl:webp-load`/`-save`, `gegl:ppm-*`,
   `gegl:rgbe-*`, `gegl:gegl-buffer-load`/`-save`. Can augment GdkPixbuf on the
@@ -662,8 +691,8 @@ void            enhancer_preview_thumbnails_async(const EnhancerSource *p_src,
   `gegl:fattal-2002` (handy for linear/HDR-ish scenes).
 - **Artistic** (optional/fun) — `gegl:vignette`, `gegl:sepia`, `gegl:softglow`,
   `gegl:oilify`, `gegl:cartoon`, `gegl:photocopy`.
-- **Batch** — drive the `gegl` CLI via the `!` runner for bulk enhance/export
-  without building it into ggaze's UI.
+- **Batch** — `Ctrl+e` exports DNG and RAF files to JPEG. For other bulk
+  operations, the `!` runner can invoke the `gegl` CLI.
 
 ## Color management (decision #45)
 
@@ -706,7 +735,7 @@ needs only the PNG/JPEG loaders and savers:
    describe the pixels and is declined: `IntactSize.u_comps`). The loader path (tag sRGB) is not used for a managed file
    because gdk-pixbuf may or may not have converted the pixels already, and
    tagging converted pixels would manage them twice.
-2. **Working space.** The pixels are copied to `R'G'B'A u8` *in the image's
+2. **Working space.** Managed PNG and JPEG pixels are copied to `R'G'B'A u8` *in the image's
    own space* (`babl_format_with_space`), so presets, crop and rotation run
    in the source gamut and the export loses nothing. A CMYK or grey profile
    has no meaning in an RGB format, so such a buffer is converted to sRGB at
@@ -1134,7 +1163,7 @@ WebP/AVIF/HEIF/JXL, a managed plain view, and non-sRGB displays.
   preview runs on a source scaled to the view).
 - `gegl-gtk` (GeglGtkView) is separate and thinly maintained — **avoid**; keep
   the custom `GgazeViewer` widget and render GEGL output to `GdkTexture`.
-- GEGL does **not** demosaic RAW — RAW stays out of scope.
+- RAW development uses the separate LibRaw backend. GEGL edits its result.
 
 ## Dependencies (Fedora)
 

@@ -171,7 +171,9 @@ static const ShortcutEntry SHORTCUTS[] = {
    {GDK_KEY_G, GDK_SHIFT_MASK, "win.last", "Last image", "Navigation"},
    {GDK_KEY_End, 0, "win.last", "Last image", "Navigation"},
    /* View */
-   {GDK_KEY_t, 0, "win.toggle-view", "Toggle large / grid", "View"},
+   {GDK_KEY_t, 0, "win.toggle-view",
+    "Toggle large view and grid (visible thumbnails load first)", "View",
+    .c_label = "Toggle large / grid"},
    {GDK_KEY_Return, 0, "win.enter-large", "Open highlighted image (grid)",
     "View"},
    {GDK_KEY_KP_Enter, 0, "win.enter-large", "Open highlighted image (grid)",
@@ -184,13 +186,15 @@ static const ShortcutEntry SHORTCUTS[] = {
    {GDK_KEY_i, 0, "win.info", "Toggle info overlay", "View"},
    {GDK_KEY_slash, 0, "win.filter", "Filter images by name", "View",
     .c_label = "Filter by name"},
-   {GDK_KEY_z, 0, "win.loupe", "Toggle 4× loupe (click or drag to position)",
-    "View", .c_label = "4× loupe"},
+   {GDK_KEY_z, 0, "win.loupe",
+    "Toggle the 4× loupe to magnify a detail (click or drag)", "View",
+    .c_label = "4× loupe"},
    {GDK_KEY_h, GDK_ALT_MASK, "win.loupe-left", "Move loupe left", "View"},
    {GDK_KEY_j, GDK_ALT_MASK, "win.loupe-down", "Move loupe down", "View"},
    {GDK_KEY_k, GDK_ALT_MASK, "win.loupe-up", "Move loupe up", "View"},
    {GDK_KEY_l, GDK_ALT_MASK, "win.loupe-right", "Move loupe right", "View"},
-   {GDK_KEY_F10, 0, "win.menu", "Main menu", "View"},
+   {GDK_KEY_F10, 0, "win.menu", "Search the main menu by action or key", "View",
+    .c_label = "Main menu"},
    /* Selection (marks) */
    {GDK_KEY_v, 0, "win.mark", "Toggle mark on highlighted", "Selection (marks)",
     .c_label = "Mark / unmark"},
@@ -225,6 +229,39 @@ static const ShortcutEntry SHORTCUTS[] = {
    {GDK_KEY_y, 0, "win.copy", "Copy image / marked files", "Files"},
    {GDK_KEY_c, GDK_CONTROL_MASK, "win.copy", "Copy image / marked files",
     "Files"},
+/* Context reminders and dialog keys have no action here. They are
+ * searchable without installing any bindings on the main window. */
+#if GGAZE_HAVE_RAW
+   {GDK_KEY_o, 0, NULL,
+    "Open a Ricoh GR IV DNG or Fujifilm X100V RAF directly to reveal JPEG "
+    "pairs",
+    "Camera RAW"},
+   {GDK_KEY_comma, 0, NULL,
+    "Show pairs in every folder by turning off Hide RAW sidecars in "
+    "Preferences → General",
+    "Camera RAW"},
+#if GGAZE_HAVE_GEGL
+   {GDK_KEY_s, 0, NULL,
+    "Save one edited RAW as JPEG, including crop and rotation", "Camera RAW"},
+#define _BATCH_GROUP "Batch RAW export to JPEG (DNG / RAF)"
+   {GDK_KEY_a, GDK_CONTROL_MASK, NULL,
+    "Select all visible images. Export skips other formats", _BATCH_GROUP},
+   {GDK_KEY_v, 0, NULL, "Mark individual photos instead", _BATCH_GROUP},
+   {GDK_KEY_e, GDK_CONTROL_MASK, "win.raw-export",
+    "Batch export marked RAW photos to JPEG (DNG / RAF), or the current RAW "
+    "if none are marked",
+    _BATCH_GROUP, .c_label = "Export RAW to JPEG…"},
+   {GDK_KEY_p, GDK_ALT_MASK, NULL,
+    "Apply active presets at their current strengths (optional, no crop or "
+    "rotation)",
+    _BATCH_GROUP},
+   {GDK_KEY_Return, 0, NULL,
+    "Start saving full-size -enhanced.jpg copies beside the originals",
+    _BATCH_GROUP},
+   {GDK_KEY_Escape, 0, NULL, "Cancel, stop after this file or close the result",
+    _BATCH_GROUP},
+#endif
+#endif
    /* Edit panel (GEGL; docs/ui-and-interactions.md "The edit panel"). `a`
     * opens the one panel every edit lives in; c / r / [ / ] open it first
     * when it is closed, then act; the digits and x belong to it alone. */
@@ -295,7 +332,8 @@ static const ShortcutEntry SHORTCUTS[] = {
               _REDO_TITLE, NULL, 33, "Redo edit"),
    _PANEL_ROW(GDK_KEY_y, GDK_CONTROL_MASK, "win.edit-redo", _REDO_TITLE, NULL,
               33, "Redo edit"),
-   {GDK_KEY_space, 0, NULL, "Hold to compare with the original", "Edit panel",
+   {GDK_KEY_space, 0, NULL,
+    "Hold to compare with the original, even when zoomed in", "Edit panel",
     _PANEL_HINT("hold: original", 40)},
    /* Crop tool: modal -- answered by the tool (edit-mode.c routes the key
     * to tool-ctrl.c, which switches on e_op) while it is active and free
@@ -382,6 +420,72 @@ static const ShortcutEntry SHORTCUTS[] = {
     .c_label = "Fit / 100%"},
    {GDK_KEY_0, GDK_CONTROL_MASK, "win.zoom-reset",
     "Toggle fit / 100% (large), reset thumbnail size (grid)", "Zoom"},
+   /* Keys local to a search field, a menu or a dialog. */
+   {GDK_KEY_n, GDK_CONTROL_MASK, NULL,
+    "Scroll help down or focus the next menu result", "Help and menu search"},
+   {GDK_KEY_p, GDK_CONTROL_MASK, NULL,
+    "Scroll help up or focus the previous menu result", "Help and menu search"},
+   {GDK_KEY_Down, 0, NULL, "Scroll help down or focus the next menu result",
+    "Help and menu search"},
+   {GDK_KEY_Up, 0, NULL, "Scroll help up or focus the previous menu result",
+    "Help and menu search"},
+   {GDK_KEY_j, 0, NULL, "Next action when a menu row has focus",
+    "Help and menu search"},
+   {GDK_KEY_k, 0, NULL, "Previous action when a menu row has focus",
+    "Help and menu search"},
+   {GDK_KEY_Return, 0, NULL, "Run the focused menu action",
+    "Help and menu search"},
+   {GDK_KEY_Escape, 0, NULL, "Close keyboard help or the menu",
+    "Help and menu search"},
+#if GGAZE_HAVE_GEGL
+   {GDK_KEY_s, GDK_ALT_MASK, NULL, "Save a copy and continue", "Unsaved edits"},
+   {GDK_KEY_d, GDK_ALT_MASK, NULL, "Discard edits and continue",
+    "Unsaved edits"},
+   {GDK_KEY_c, GDK_ALT_MASK, NULL, "Cancel and keep editing", "Unsaved edits"},
+#endif
+   {GDK_KEY_d, GDK_ALT_MASK, NULL, "Confirm permanent delete", "Confirmations"},
+   {GDK_KEY_e, GDK_ALT_MASK, NULL, "Confirm empty trash", "Confirmations"},
+   {GDK_KEY_c, GDK_ALT_MASK, NULL, "Cancel delete or empty trash",
+    "Confirmations"},
+   {GDK_KEY_w, GDK_ALT_MASK, NULL, "Open the website", "About ggaze (F2)"},
+   {GDK_KEY_l, GDK_ALT_MASK, NULL, "Open the license", "About ggaze (F2)"},
+   {GDK_KEY_Escape, 0, NULL, "Close About", "About ggaze (F2)"},
+   {GDK_KEY_1, GDK_CONTROL_MASK, NULL, "General settings", "Preferences"},
+   {GDK_KEY_2, GDK_CONTROL_MASK, NULL, "Commands and lists", "Preferences"},
+   {GDK_KEY_Tab, 0, NULL, "Focus the next setting or list entry",
+    "Preferences"},
+   {GDK_KEY_space, 0, NULL, "Toggle the focused switch", "Preferences"},
+   {GDK_KEY_Return, 0, NULL, "Open a list of choices", "Preferences"},
+   {GDK_KEY_Down, 0, NULL, "Adjust thumbnail size or slideshow delay",
+    "Preferences"},
+   {GDK_KEY_Up, 0, NULL, "Adjust thumbnail size or slideshow delay",
+    "Preferences"},
+   {GDK_KEY_1, GDK_ALT_MASK, NULL, "Add a move destination in Commands",
+    "Preferences"},
+   {GDK_KEY_2, GDK_ALT_MASK, NULL, "Add an external program in Commands",
+    "Preferences"},
+   {GDK_KEY_3, GDK_ALT_MASK, NULL, "Add a shell script in Commands",
+    "Preferences"},
+#if GGAZE_HAVE_GEGL
+   {GDK_KEY_4, GDK_ALT_MASK, NULL, "Add an edit preset in Commands",
+    "Preferences"},
+   {GDK_KEY_g, GDK_ALT_MASK, NULL, "Focus the GEGL graph field", "Preferences"},
+#endif
+   {GDK_KEY_e, GDK_ALT_MASK, NULL, "Edit the focused list entry",
+    "Preferences"},
+   {GDK_KEY_k, GDK_ALT_MASK, NULL, "Move the focused entry up", "Preferences"},
+   {GDK_KEY_j, GDK_ALT_MASK, NULL, "Move the focused entry down",
+    "Preferences"},
+   {GDK_KEY_r, GDK_ALT_MASK, NULL, "Remove the focused entry", "Preferences"},
+   {GDK_KEY_n, GDK_ALT_MASK, NULL, "Focus the name field", "Preferences"},
+   {GDK_KEY_f, GDK_ALT_MASK, NULL, "Focus the folder field", "Preferences"},
+   {GDK_KEY_c, GDK_ALT_MASK, NULL, "Focus the program command field",
+    "Preferences"},
+   {GDK_KEY_s, GDK_ALT_MASK, NULL, "Focus the shell command field",
+    "Preferences"},
+   {GDK_KEY_Return, 0, NULL, "Save or add the entry", "Preferences"},
+   {GDK_KEY_Escape, 0, NULL, "Cancel the form or close Preferences",
+    "Preferences"},
    /* General: what belongs to no one view or feature. These rows sat under
     * "View" (Preferences), "Selection (marks)" (Esc) and "Files" (Backspace,
     * Quit), where nobody looks for them; the group comes last in the help
@@ -389,15 +493,15 @@ static const ShortcutEntry SHORTCUTS[] = {
    /* Esc never discards an edit: it closes the panel and keeps the
     * preview (x reverts; the gate asks on navigate / quit). */
    {GDK_KEY_Escape, 0, "win.back",
-    "Stop slideshow / close the edit panel (keeps the edit) / leave "
-    "fullscreen / clear marks / back to grid / parent folder",
+    "Back one step without quitting (loupe, slideshow, tool, panel, "
+    "fullscreen, filter, marks, grid or parent folder)",
     "General", _PANEL_HINT(SHORTCUTS_HINT_CLOSE, 91)},
    {GDK_KEY_BackSpace, 0, "win.parent-folder",
-    "Stop slideshow / cancel tool / close panel (keeps edits) / leave "
+    "Close loupe / stop slideshow / cancel tool / close panel / leave "
     "fullscreen / back to grid (keeps marks) / parent folder (grid)",
     "General", .c_label = "Back / parent folder"},
    {GDK_KEY_Up, GDK_ALT_MASK, "win.parent-folder",
-    "Stop slideshow / cancel tool / close panel (keeps edits) / leave "
+    "Close loupe / stop slideshow / cancel tool / close panel / leave "
     "fullscreen / back to grid (keeps marks) / parent folder (grid)",
     "General"},
    {GDK_KEY_comma, 0, "win.preferences", "Preferences", "General"},
@@ -405,9 +509,11 @@ static const ShortcutEntry SHORTCUTS[] = {
     "General"},
    {GDK_KEY_q, 0, "win.quit", "Quit", "General"},
    {GDK_KEY_F2, 0, "win.about", "About ggaze", "General"},
-   {GDK_KEY_question, 0, "win.shortcuts", "Show this help", "General",
+   {GDK_KEY_question, 0, "win.shortcuts",
+    "Search keyboard shortcuts and dialog keys", "General",
     .c_label = "Keyboard shortcuts"},
-   {GDK_KEY_F1, 0, "win.shortcuts", "Show this help", "General"},
+   {GDK_KEY_F1, 0, "win.shortcuts", "Search keyboard shortcuts and dialog keys",
+    "General"},
 };
 #pragma GCC diagnostic pop
 

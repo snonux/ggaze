@@ -1192,3 +1192,9 @@ if gegl_dep.found()
       suite : 'integration', env : fixtures_env, depends : ggaze_gschemas,
       timeout : 360, is_parallel : false)
 endif
+
+test_loader_raw = executable('test_loader_raw', ['test_loader_raw.c', ggaze_conf_h],
+   include_directories : [inc, src_inc], dependencies : ggaze_deps,
+   link_with : ggaze_lib, install : false)
+test('loader_raw', test_loader_raw, suite : 'unit', env : fixtures_env,
+   protocol : 'tap', timeout : 90)

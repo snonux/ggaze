@@ -22,9 +22,9 @@ _contains(const char *c_text, const char *c_word) {
 }
 
 static gboolean
-_matches(char **a_fields, char **a_words) {
+_matches(char **a_fields, char **a_words, gboolean b_include_context) {
    for (guint u = 0; a_words[u] != NULL; u++) {
-      if (!_contains(a_fields[0], a_words[u]) &&
+      if ((!b_include_context || !_contains(a_fields[0], a_words[u])) &&
           !_contains(a_fields[1], a_words[u]) &&
           !_contains(a_fields[2], a_words[u])) {
          return (FALSE);
@@ -33,12 +33,12 @@ _matches(char **a_fields, char **a_words) {
    return (TRUE);
 }
 
-static void
-_changed_cb(GtkEditable *p_entry, gpointer p_data) {
-   GtkWidget *p_groups = p_data;
-   char      *c_query  = g_utf8_casefold(gtk_editable_get_text(p_entry), -1);
-   char     **a_words  = g_strsplit_set(c_query, " \t", -1);
-   gboolean   b_any    = FALSE;
+/* Menu rows use the context field for longer descriptions. Allow these
+ * only when no visible label or key matches. Otherwise even "fltr name"
+ * can select Back before Filter by name. Help headings always count. */
+static gboolean
+_filter(GtkWidget *p_groups, char **a_words, gboolean b_descriptions) {
+   gboolean b_any = FALSE;
    for (GtkWidget *p_group       = gtk_widget_get_first_child(p_groups);
         p_group != NULL; p_group = gtk_widget_get_next_sibling(p_group)) {
       gboolean b_show = FALSE;
@@ -46,7 +46,8 @@ _changed_cb(GtkEditable *p_entry, gpointer p_data) {
            p_row != NULL; p_row = gtk_widget_get_next_sibling(p_row)) {
          char **a_fields = g_object_get_data(G_OBJECT(p_row), "search-fields");
          if (a_fields != NULL) {
-            gboolean b_match = _matches(a_fields, a_words);
+            gboolean b_match = _matches(
+               a_fields, a_words, b_descriptions || !GTK_IS_BUTTON(p_row));
             gtk_widget_set_visible(p_row, b_match);
             b_show |= b_match;
          }
@@ -54,6 +55,16 @@ _changed_cb(GtkEditable *p_entry, gpointer p_data) {
       gtk_widget_set_visible(p_group, b_show);
       b_any |= b_show;
    }
+   return (b_any);
+}
+
+static void
+_changed_cb(GtkEditable *p_entry, gpointer p_data) {
+   GtkWidget *p_groups = p_data;
+   char      *c_query  = g_utf8_casefold(gtk_editable_get_text(p_entry), -1);
+   char     **a_words  = g_strsplit_set(c_query, " \t", -1);
+   gboolean   b_any =
+      _filter(p_groups, a_words, FALSE) || _filter(p_groups, a_words, TRUE);
    g_strfreev(a_words);
    g_free(c_query);
    GtkWidget *p_scroll =

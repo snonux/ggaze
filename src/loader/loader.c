@@ -1,6 +1,7 @@
 /*:*
  * ggaze — image loader dispatcher
  *
+ * Checks for RAF and TIFF-based DNG before the regular backend table.
  * Reads a short header, sniffs the format, and hands off to the first
  * format-specific backend whose can_load() accepts it (JXL/AVIF/HEIF/JPEG,
  * each compiled in only when its meson feature is on). When none claims the
@@ -18,7 +19,7 @@
  *   1. an empty file                       G_IO_ERROR_INVALID_DATA
  *   2. a file shorter than the smallest complete file of its signature's
  *      format (detect_reject_truncated())  G_IO_ERROR_INVALID_DATA
- *   3. a JXL file when the jxl feature is off (any length)
+ *   3. JXL or RAW when the corresponding feature is off
  *                                          G_IO_ERROR_NOT_SUPPORTED
  *
  * 1 and 2 are properties of the bytes and hold in every build, so they run
@@ -87,11 +88,39 @@
 
 #include <gio/gio.h>
 #include <glib.h>
+#include <string.h>
 
 #include "animation.h"
 #include "detect.h"
 #include "ggaze-config.h"
 #include "pixbuf-util.h"
+
+#if GGAZE_HAVE_RAW
+#include "backends/raw.h"
+#endif
+
+gboolean
+loader_raw_name(const char *c_name) {
+   const char *c_ext = c_name != NULL ? strrchr(c_name, '.') : NULL;
+   return (c_ext != NULL && (g_ascii_strcasecmp(c_ext, ".dng") == 0 ||
+                             g_ascii_strcasecmp(c_ext, ".raf") == 0));
+}
+
+/* RAF has distinct magic. DNG uses TIFF magic and needs LibRaw to
+ * confirm its DNGVersion. A JPEG renamed .dng remains a JPEG. */
+static gboolean
+_is_raw(GFile *p_file, const guint8 *p_head, gsize u_len) {
+   if (u_len >= 16 && memcmp(p_head, "FUJIFILMCCD-RAW ", 16) == 0) {
+      return (TRUE);
+   }
+   if (detect_format(p_head, u_len) != GGAZE_FMT_TIFF) {
+      return (FALSE);
+   }
+   char    *c_name = g_file_get_basename(p_file);
+   gboolean b_raw  = loader_raw_name(c_name);
+   g_free(c_name);
+   return (b_raw);
+}
 
 #if GGAZE_HAVE_ANY_BACKEND
 /* Format-specific backends, priority order. */
@@ -292,6 +321,13 @@ _sniff_header(GFile *p_file, GCancellable *p_cancel, guint8 *p_head,
    if (!loader_sniff_bytes(p_head, (gsize)i_read, NULL, p_err)) {
       return (-1);
    }
+#if !GGAZE_HAVE_RAW
+   if (_is_raw(p_file, p_head, (gsize)i_read)) {
+      g_set_error_literal(p_err, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
+                          "RAW development needs a build with LibRaw");
+      return (-1);
+   }
+#endif
    return (i_read);
 }
 
@@ -306,6 +342,11 @@ _dispatch(GFile *p_file, GCancellable *p_cancel, LoaderProgressCb p_progress,
    if (i_read < 0) {
       return (NULL);
    }
+#if GGAZE_HAVE_RAW
+   if (_is_raw(p_file, head, (gsize)i_read)) {
+      return (raw_load(p_file, p_cancel, p_progress, p_progress_data, p_err));
+   }
+#endif
    const GgazeLoaderBackend *p_be = _backend_for(head, (gsize)i_read);
 #if GGAZE_HAVE_ANY_BACKEND
    if (p_be->load_progressive != NULL && p_progress != NULL) {
@@ -405,7 +446,7 @@ _reject_oversized_jpeg_path(const char *c_path, GError **p_err) {
    return (detect_jpeg_peek_admits(e_status, u_w, u_h, p_err));
 }
 
-#if GGAZE_HAVE_ANY_BACKEND
+#if GGAZE_HAVE_ANY_BACKEND || GGAZE_HAVE_RAW
 /* Full decode through the matching backend, then a pixbuf scaled to fit
  * i_max_px (the texture is already upright). */
 static GdkPixbuf *
@@ -586,6 +627,16 @@ loader_load_pixbuf_scaled(GFile *p_file, int i_max_px, GCancellable *p_cancel,
    if (i_read < 0) {
       return (NULL);
    }
+#if GGAZE_HAVE_RAW
+   if (_is_raw(p_file, head, (gsize)i_read)) {
+      GdkPixbuf *p_pix = raw_preview(p_file, i_max_px, p_cancel);
+      if (p_pix != NULL ||
+          g_cancellable_set_error_if_cancelled(p_cancel, p_err)) {
+         return (p_pix);
+      }
+      return (_scaled_via_backend(p_file, i_max_px, p_cancel, p_err));
+   }
+#endif
 #if GGAZE_HAVE_ANY_BACKEND
    if (_specific_backend_claims(head, (gsize)i_read)) {
       return (_scaled_via_backend(p_file, i_max_px, p_cancel, p_err));
@@ -755,6 +806,12 @@ loader_peek_dimensions(GFile *p_file, int *p_w, int *p_h) {
    guint8   head[GGAZE_DETECT_SNIFF_LEN];
    gssize   i_read = _sniff_header(p_file, NULL, head, NULL);
    gboolean b_ok   = FALSE;
+#if GGAZE_HAVE_RAW
+   if (i_read > 0 && _is_raw(p_file, head, (gsize)i_read)) {
+      g_free(c_path);
+      return (raw_read_info(p_file, p_w, p_h, NULL));
+   }
+#endif
    if (i_read > 0) {
       b_ok = _peek_dims_sniffed(p_file, c_path, head, (gsize)i_read, p_w, p_h);
    }

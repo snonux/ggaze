@@ -6,7 +6,8 @@
  *
  * Synchronous loader_load() plus loader_load_async/_finish on top of the same
  * worker. The loader sniffs the format from the file header (detect.c) and
- * dispatches to the first format-specific backend whose can_load() accepts
+ * checks for RAF and TIFF-based DNG before the regular backend table.
+ * It dispatches to the first format-specific backend whose can_load() accepts
  * the header (JXL/AVIF/HEIF/JPEG, each optional); when none claims the file
  * the dispatcher falls back to the GdkPixbuf backend (PNG/GIF/WebP/TIFF/ICO,
  * JPEG when libjpeg is off, and anything else GdkPixbuf understands). Every
@@ -68,6 +69,10 @@ typedef struct {
  * unconditionally. */
 extern const GgazeLoaderBackend pixbuf_backend;
 
+/* Only DNG and RAF. The extension disambiguates TIFF-based DNG files.
+ * Content is checked separately before development. */
+gboolean loader_raw_name(const char *c_name);
+
 /* The first u_max bytes of p_file (fewer only at EOF: a read_all, so a
  * FIFO / GVFS short read cannot pass a valid file off as truncated), for a
  * caller that runs the sniff and gate itself before choosing a decoder
@@ -98,6 +103,8 @@ GdkTexture *loader_load_finish(GAsyncResult *p_res, GError **p_err);
  * is scaled down to fit; a smaller one comes back at its own size, never
  * enlarged, whichever path decodes it (task xn4: the GdkPixbuf path used
  * to fill the box, and a 5x2 PNG reached the shared cache as 128x51).
+ * For DNG and RAF the camera JPEG is used when possible. Otherwise
+ * ggaze develops the sensor image and scales the upright result.
  * Formats GdkPixbuf knows take the fast fit-to-size path (a JPEG decodes at
  * a reduced scale straight from DCT); formats
  * only a specific backend decodes (JXL/AVIF/HEIF) go through that backend's

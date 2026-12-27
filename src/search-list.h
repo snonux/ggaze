@@ -16,6 +16,8 @@ G_BEGIN_DECLS
  * search_list_row plus an optional heading or separator. The returned
  * widget owns p_entry and p_groups. */
 GtkWidget *search_list_new(GtkWidget *p_entry, GtkWidget *p_groups);
+/* The first argument is the section heading for help, or the longer
+ * action description for fallback matches in the menu. */
 GtkWidget *search_list_row(const char *c_group, const char *c_title,
                            const char *c_keys, const char *c_action);
 

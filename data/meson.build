@@ -3,8 +3,8 @@
 # refreshes the desktop database.
 
 # The desktop entry claims the types this build can open, one per extension
-# the navigator lists (src/navigator.c IMAGE_EXTS), plus folders. JPEG XL is
-# the one type a build may be unable to open at all: without the jxl feature
+# the navigator lists (src/navigator.c IMAGE_EXTS), plus folders. For JPEG XL,
+# without the jxl feature
 # the loader refuses it outright rather than hand it to GdkPixbuf
 # (src/loader/loader.c _refuse_unbuilt_format), so such a build must not
 # offer itself for it. AVIF / HEIF fall back to GdkPixbuf's own loaders.
@@ -13,6 +13,9 @@ ggaze_mimetypes = [
    'image/bmp', 'image/svg+xml', 'image/vnd.microsoft.icon',
    'image/avif', 'image/heif', 'image/heic',
 ]
+if raw_dep.found()
+   ggaze_mimetypes += ['image/x-fuji-raf', 'image/x-adobe-dng']
+endif
 if jxl_dep.found()
    ggaze_mimetypes += ['image/jxl']
 endif

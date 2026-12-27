@@ -8681,6 +8681,170 @@ decode_file(const char *c_path) {
    return (p_tex);
 }
 
+#if GGAZE_HAVE_RAW
+/* Select all in a mixed folder, cancel once, then export two RAWs.
+ * A broken RAF must not abort the remaining queue. */
+static void
+test_batch_raw(void) {
+   GError *p_err = NULL;
+   char   *c_dir = g_dir_make_tmp("ggaze-batch-XXXXXX", &p_err);
+   g_assert_no_error(p_err);
+   copy_fixture(c_dir, "bayer.dng");
+   copy_fixture(c_dir, "plain.jpg");
+   char *c_first = g_build_filename(c_dir, "bayer.dng", NULL);
+   char *c_next  = g_build_filename(c_dir, "other.DNG", NULL);
+   char *c_bad   = g_build_filename(c_dir, "broken.raf", NULL);
+   char *c_old   = g_build_filename(c_dir, "bayer-enhanced.jpg", NULL);
+   g_assert_cmpint(g_rename(c_first, c_next), ==, 0);
+   copy_fixture(c_dir, "bayer.dng");
+   g_assert_true(g_file_set_contents(c_bad, "FUJIFILMCCD-RAW ", -1, NULL));
+   g_assert_true(g_file_set_contents(c_old, "keep", -1, NULL));
+   GgazeWindow *p_win = new_window();
+   GFile       *p_dir = g_file_new_for_path(c_dir);
+   ggaze_window_open(p_win, p_dir);
+   fire(p_win, "win.mark-all");
+   fire(p_win, "win.raw-export");
+   GtkWindow *p_dlg = find_transient_window(GTK_WINDOW(p_win));
+   g_assert_nonnull(p_dlg);
+   ggtest_click_button(ggtest_find_button(GTK_WIDGET(p_dlg), "Cancel (Esc)"));
+   g_object_unref(p_dlg);
+   ggtest_drain_main(100);
+   g_assert_false(file_exists_in(c_dir, "other-enhanced.jpg"));
+   fire(p_win, "win.raw-export");
+   p_dlg = find_transient_window(GTK_WINDOW(p_win));
+   g_assert_nonnull(p_dlg);
+   ggtest_click_button(ggtest_find_button(GTK_WIDGET(p_dlg), "Export (Enter)"));
+   for (int i = 0;
+        i < 500 && !find_label_prefix(GTK_WIDGET(p_dlg), "Saved 2 of 3"); i++) {
+      ggtest_drain_main(20);
+   }
+   g_assert_nonnull(find_label_prefix(GTK_WIDGET(p_dlg), "Saved 2 of 3"));
+   g_assert_true(file_exists_in(c_dir, "bayer-enhanced-1.jpg"));
+   g_assert_true(file_exists_in(c_dir, "other-enhanced.jpg"));
+   g_assert_false(file_exists_in(c_dir, "plain-enhanced.jpg"));
+   gsize u_len;
+   char *c_data = load_bytes(c_old, &u_len);
+   g_assert_cmpmem(c_data, u_len, "keep", 4);
+   g_free(c_data);
+   ggtest_click_button(ggtest_find_button(GTK_WIDGET(p_dlg), "Close (Esc)"));
+   g_object_unref(p_dlg);
+   close_window(p_win);
+   g_object_unref(p_dir);
+   g_free(c_first);
+   g_free(c_next);
+   g_free(c_bad);
+   g_free(c_old);
+   ggtest_cleanup_temp_dir(c_dir);
+}
+
+/* Stop before dispatching the first completion. The first JPEG should
+ * have the active brightness adjustment and the other should not start. */
+static void
+test_batch_stop(void) {
+   GError *p_err = NULL;
+   char   *c_dir = g_dir_make_tmp("ggaze-stop-XXXXXX", &p_err);
+   g_assert_no_error(p_err);
+   copy_fixture(c_dir, "bayer.dng");
+   char *c_first = g_build_filename(c_dir, "bayer.dng", NULL);
+   char *c_next  = g_build_filename(c_dir, "other.DNG", NULL);
+   g_assert_cmpint(g_rename(c_first, c_next), ==, 0);
+   copy_fixture(c_dir, "bayer.dng");
+   GFile       *p_src = g_file_new_for_path(c_first);
+   GgazeWindow *p_win = new_window();
+   ggaze_window_open(p_win, p_src);
+   wait_for_load(p_win, 64, 96);
+   guint8 u_orig = tex_px(ggtest_viewer_texture(p_win), 32, 32, 1);
+   fire_and_wait(p_win, "win.enhance-2");
+   fire(p_win, "win.mark-all");
+   fire(p_win, "win.raw-export");
+   GtkWindow *p_dlg = find_transient_window(GTK_WINDOW(p_win));
+   g_assert_nonnull(p_dlg);
+   GtkWidget *p_label =
+      find_label_prefix(GTK_WIDGET(p_dlg), "Apply active presets");
+   g_assert_nonnull(p_label);
+   GtkWidget *p_check = gtk_widget_get_ancestor(p_label, GTK_TYPE_CHECK_BUTTON);
+   g_assert_false(gtk_check_button_get_active(GTK_CHECK_BUTTON(p_check)));
+   gtk_check_button_set_active(GTK_CHECK_BUTTON(p_check), TRUE);
+   ggtest_click_button(ggtest_find_button(GTK_WIDGET(p_dlg), "Export (Enter)"));
+   ggtest_click_button(
+      ggtest_find_button(GTK_WIDGET(p_dlg), "Stop after this file (Esc)"));
+   for (int i = 0;
+        i < 500 && !find_label_prefix(GTK_WIDGET(p_dlg), "Saved 1 of 2"); i++) {
+      ggtest_drain_main(20);
+   }
+   g_assert_nonnull(find_label_prefix(GTK_WIDGET(p_dlg), "Saved 1 of 2"));
+   g_assert_true(file_exists_in(c_dir, "bayer-enhanced.jpg"));
+   g_assert_false(file_exists_in(c_dir, "other-enhanced.jpg"));
+   char       *c_out = g_build_filename(c_dir, "bayer-enhanced.jpg", NULL);
+   GdkTexture *p_tex = decode_file(c_out);
+   g_assert_cmpint(tex_px(p_tex, 32, 32, 1), >, u_orig + 5);
+   g_assert_true(ggaze_window_enhance_is_dirty(p_win));
+   g_object_unref(p_tex);
+   g_free(c_out);
+   gtk_window_destroy(p_dlg);
+   g_object_unref(p_dlg);
+   close_window(p_win);
+   g_object_unref(p_src);
+   g_free(c_first);
+   g_free(c_next);
+   ggtest_cleanup_temp_dir(c_dir);
+}
+
+/* A direct open overrides sidecar hiding. Save must use the developed,
+ * upright pixels, and preserve both originals. */
+static void
+test_raw_export(void) {
+   GError *p_err = NULL;
+   char   *c_dir = g_dir_make_tmp("ggaze-raw-XXXXXX", &p_err);
+   g_assert_no_error(p_err);
+   copy_fixture(c_dir, "bayer.dng");
+   copy_fixture(c_dir, "plain.jpg");
+   char *c_path  = g_build_filename(c_dir, "bayer.dng", NULL);
+   char *c_plain = g_build_filename(c_dir, "plain.jpg", NULL);
+   char *c_pair  = g_build_filename(c_dir, "bayer.jpg", NULL);
+   char *c_out   = g_build_filename(c_dir, "bayer-enhanced.jpg", NULL);
+   g_assert_cmpint(g_rename(c_plain, c_pair), ==, 0);
+   gsize        u_raw, u_jpeg, u_after;
+   char        *c_raw  = load_bytes(c_path, &u_raw);
+   char        *c_jpeg = load_bytes(c_pair, &u_jpeg);
+   GFile       *p_file = g_file_new_for_path(c_path);
+   GgazeWindow *p_win  = new_window();
+   ggaze_window_open(p_win, p_file);
+   wait_for_load(p_win, 64, 96);
+   guint8 u_orig = tex_px(ggtest_viewer_texture(p_win), 32, 32, 1);
+   /* The low-exposure fixture must remain dark until we brighten it. */
+   g_assert_cmpint(u_orig, <, 110);
+   fire_and_wait(p_win, "win.enhance-2");
+   fire(p_win, "win.enhance-save");
+   wait_for_file(c_out);
+   wait_for_status_prefix(p_win, "Saved");
+   GdkTexture *p_tex = decode_file(c_out);
+   g_assert_cmpint(gdk_texture_get_width(p_tex), ==, 64);
+   g_assert_cmpint(gdk_texture_get_height(p_tex), ==, 96);
+   g_assert_cmpint(tex_px(p_tex, 32, 32, 1), >, u_orig + 5);
+   char *c_after = load_bytes(c_out, &u_after);
+   g_assert_cmpuint(u_after, >, 2);
+   g_assert_cmpmem(c_after, 2, "\xff\xd8", 2);
+   g_free(c_after);
+   c_after = load_bytes(c_path, &u_after);
+   g_assert_cmpmem(c_after, u_after, c_raw, u_raw);
+   g_free(c_after);
+   c_after = load_bytes(c_pair, &u_after);
+   g_assert_cmpmem(c_after, u_after, c_jpeg, u_jpeg);
+   g_free(c_after);
+   g_object_unref(p_tex);
+   close_window(p_win);
+   g_object_unref(p_file);
+   g_free(c_raw);
+   g_free(c_jpeg);
+   g_free(c_pair);
+   g_free(c_plain);
+   g_free(c_path);
+   g_free(c_out);
+   ggtest_cleanup_temp_dir(c_dir);
+}
+#endif
+
 /* `s` exports at full resolution while the preview is scaled, and exactly
  * what the full-resolution chain -- the export path as it was before the
  * preview was scaled -- writes: a quarter turn and Sharpen (a pixel-length
@@ -8733,12 +8897,14 @@ test_export_is_full_resolution_and_unchanged(void) {
    scaled_fx_close(&fx);
 }
 
-/* The card thumbnails wait for the preview: the panel asks for its batch,
- * a preset is pressed at once, and while that render is held pending (the
- * enhancer's delay seam) no batch starts; it starts when the preview has
- * landed, and every card gets its picture. The same when the source is
- * there already: the panel opened again under a pending render asks for
- * a batch that starts only once that render has landed. */
+static gboolean
+preview_source_landed(gpointer p_data) {
+   gdouble d_scale;
+   return (enhance_ctrl_get_preview_scale(p_data, &d_scale));
+}
+
+/* The card thumbnails wait for the preview. Exercise both a new source
+ * and a panel reopened during a render on the existing source. */
 static void
 test_thumbnails_wait_for_the_preview(void) {
    char        *c_dir  = NULL;
@@ -8746,16 +8912,18 @@ test_thumbnails_wait_for_the_preview(void) {
    GgazeWindow *p_win =
       open_presented(TRUE, "ggaze-cards-after-XXXXXX", &c_dir, &c_path);
    GdkTexture *p_orig = ref_viewer_texture(p_win);
-   enhancer_test_set_render_delay(600);
    fire(p_win, "win.enhance");   /* the panel asks for its cards */
    fire(p_win, "win.enhance-2"); /* the preview goes first */
    g_assert_cmpuint(enhance_ctrl_get_preview_count(ctrl(p_win)), ==, 1);
-   ggtest_drain_main(300); /* the source lands; the render is held */
+   /* The source callback launches the render. Inspect the state before
+    * another main-loop iteration can dispatch its completion. */
+   g_assert_true(ggtest_wait_until(preview_source_landed, ctrl(p_win),
+                                   5 * G_USEC_PER_SEC));
    g_assert_true(ggtest_viewer_texture(p_win) == p_orig);
    g_assert_cmpuint(enhance_ctrl_get_thumb_launch_count(ctrl(p_win)), ==, 0);
    g_assert_false(ggaze_window_enhance_is_settled(p_win));
    wait_for_texture_change(p_win, p_orig); /* ... and the cards after it */
-   enhancer_test_set_render_delay(0);
+   g_assert_true(ggtest_viewer_texture(p_win) != p_orig);
    g_assert_cmpuint(enhance_ctrl_get_thumb_launch_count(ctrl(p_win)), ==, 1);
    GPtrArray *p_pics = g_ptr_array_new();
    collect_pictures(find_panel(p_win), p_pics);
@@ -8763,14 +8931,13 @@ test_thumbnails_wait_for_the_preview(void) {
    g_ptr_array_unref(p_pics);
    fire(p_win, "win.enhance"); /* closed */
    GdkTexture *p_prev = ref_viewer_texture(p_win);
-   enhancer_test_set_render_delay(600);
    fire(p_win, "win.enhance-3"); /* pending, on the source there is */
    fire(p_win, "win.enhance");   /* open again: a batch is asked for */
    g_assert_cmpuint(enhance_ctrl_get_preview_count(ctrl(p_win)), ==, 2);
-   ggtest_drain_main(300);
+   g_assert_true(ggtest_viewer_texture(p_win) == p_prev);
    g_assert_cmpuint(enhance_ctrl_get_thumb_launch_count(ctrl(p_win)), ==, 1);
    wait_for_texture_change(p_win, p_prev);
-   enhancer_test_set_render_delay(0);
+   g_assert_true(ggtest_viewer_texture(p_win) != p_prev);
    g_assert_cmpuint(enhance_ctrl_get_thumb_launch_count(ctrl(p_win)), ==, 2);
    g_object_unref(p_prev);
    g_object_unref(p_orig);
@@ -9026,6 +9193,11 @@ add_scaled_preview_tests(void) {
                    test_scaled_preview_measures_the_image);
    g_test_add_func("/enhance_flow/loupe_during_decode",
                    test_loupe_during_decode);
+#if GGAZE_HAVE_RAW
+   g_test_add_func("/enhance_flow/batch_stop", test_batch_stop);
+   g_test_add_func("/enhance_flow/batch_raw", test_batch_raw);
+   g_test_add_func("/enhance_flow/raw_export", test_raw_export);
+#endif
    g_test_add_func("/enhance_flow/scaled_preview_zoom_and_compare",
                    test_scaled_preview_zoom_and_compare);
    g_test_add_func("/enhance_flow/crop_on_a_scaled_preview",
