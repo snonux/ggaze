@@ -1995,6 +1995,69 @@ test_discard_applies_deferred_grid_select(void) {
    fixture_teardown(&fx);
 }
 
+/* A refused Shift move must leave both cells unmarked. On retry the
+ * export may add a cell, but the move still targets rot6.jpg. */
+static void
+test_shift_cancel_then_save(void) {
+   DirtyFixture fx = {0};
+   fixture_open(&fx, "ggaze-shift-save-XXXXXX");
+   fire(fx.p_win, "win.toggle-view");
+   fire(fx.p_win, "win.pan-right");
+   answer_prompt(&fx, "Cancel");
+   assert_showing(fx.p_win, "plain.jpg");
+   assert_marked_count(fx.p_win, 0);
+   g_assert_true(ggaze_window_enhance_is_dirty(fx.p_win));
+
+   fire(fx.p_win, "win.pan-right");
+   assert_marked_count(fx.p_win, 0);
+   answer_prompt(&fx, "Save");
+   g_assert_true(ggtest_wait_until(edit_cleared, fx.p_win, 5 * G_USEC_PER_SEC));
+   assert_showing(fx.p_win, "rot6.jpg");
+   assert_marked_count(fx.p_win, 2);
+   ggaze_window_first(fx.p_win);
+   assert_marked_count(fx.p_win, 0);
+   fixture_teardown(&fx);
+}
+
+/* Start on rot6, extend left to plain, and edit plain. Returning to the
+ * anchor should shorten the run only when the move is accepted. */
+static void
+test_shift_failed_save_then_discard(void) {
+   if (geteuid() == 0) {
+      g_test_skip("running as root: a read-only folder cannot be provoked");
+      return;
+   }
+   static const char *const c_two[] = {"plain.jpg", "rot6.jpg", NULL};
+   DirtyFixture             fx      = {0};
+   fixture_open_clean(&fx, "ggaze-shift-discard-XXXXXX", c_two);
+   fire(fx.p_win, "win.toggle-view");
+   ggaze_window_next(fx.p_win);
+   fire(fx.p_win, "win.pan-left");
+   assert_marked_count(fx.p_win, 2);
+   fire(fx.p_win, "win.toggle-view");
+   wait_for_load(fx.p_win, PLAIN_JPG_W, PLAIN_JPG_H);
+   fixture_make_dirty(&fx);
+   fire(fx.p_win, "win.toggle-view");
+
+   g_assert_cmpint(g_chmod(fx.c_dir, 0500), ==, 0);
+   fire(fx.p_win, "win.pan-right");
+   answer_prompt(&fx, "Save");
+   wait_for_status_prefix(fx.p_win, "Saving the copy failed");
+   g_assert_cmpint(g_chmod(fx.c_dir, 0700), ==, 0);
+   assert_showing(fx.p_win, "plain.jpg");
+   assert_marked_count(fx.p_win, 2);
+   g_assert_true(ggaze_window_enhance_is_dirty(fx.p_win));
+
+   fire(fx.p_win, "win.pan-right");
+   assert_marked_count(fx.p_win, 2);
+   answer_prompt(&fx, "Discard");
+   assert_showing(fx.p_win, "rot6.jpg");
+   assert_marked_count(fx.p_win, 1);
+   fire(fx.p_win, "win.mark"); /* the surviving mark is the old anchor */
+   assert_marked_count(fx.p_win, 0);
+   fixture_teardown(&fx);
+}
+
 /* Save: exports the enhanced copy AND then applies the deferred change. */
 static void
 test_save_exports_then_applies_deferred_select(void) {
@@ -6659,6 +6722,10 @@ add_prompt_outcome_tests(void) {
                    test_closing_the_prompt_keeps_the_preview);
    g_test_add_func("/enhance_flow/discard_applies_deferred_grid_select",
                    test_discard_applies_deferred_grid_select);
+   g_test_add_func("/enhance_flow/shift_cancel_then_save",
+                   test_shift_cancel_then_save);
+   g_test_add_func("/enhance_flow/shift_failed_save_then_discard",
+                   test_shift_failed_save_then_discard);
    g_test_add_func("/enhance_flow/save_exports_then_applies_deferred_select",
                    test_save_exports_then_applies_deferred_select);
    g_test_add_func("/enhance_flow/failed_save_keeps_preview_and_aborts",

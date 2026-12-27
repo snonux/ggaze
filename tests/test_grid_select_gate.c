@@ -94,26 +94,25 @@ make_folder(void) {
 
 /* Fake select-gate: records every file it is asked about and either refuses
  * (b_allow == FALSE, simulating "deferred behind an unresolved dirty
- * prompt") or actually applies the change via navigator_set_current_file()
+ * prompt") or actually applies the change via ggaze_grid_apply_selection()
  * (b_allow == TRUE), mirroring window.c's real _grid_select_gate without
  * needing GEGL or a real dialog. */
 typedef struct {
-   guint      u_calls;
-   GFile     *p_last; /* borrowed: last file the gate was asked about */
-   Navigator *p_nav;  /* borrowed */
-   gboolean   b_allow;
+   guint    u_calls;
+   GFile   *p_last; /* borrowed: last file the gate was asked about */
+   gboolean b_allow;
 } FakeGate;
 
 static gboolean
-fake_gate(GgazeGrid *p_grid, GFile *p_file, gpointer p_data) {
-   (void)p_grid;
+fake_gate(GgazeGrid *p_grid, GFile *p_file, GFile *p_extend_from,
+          gpointer p_data) {
    FakeGate *p_fg = (FakeGate *)p_data;
    p_fg->u_calls++;
    p_fg->p_last = p_file;
    if (!p_fg->b_allow) {
       return (FALSE); /* refuse: navigator.current must not move */
    }
-   return (navigator_set_current_file(p_fg->p_nav, p_file));
+   return (ggaze_grid_apply_selection(p_grid, p_file, p_extend_from));
 }
 
 /* Build a Navigator + GgazeGrid pair over a fresh 3-file folder, parented in
@@ -140,6 +139,58 @@ build_grid(char *c_dir, GtkWindow **pp_win, Navigator **pp_nav,
 /* --- subtests --------------------------------------------------------------
  */
 
+static void
+_count_marks_cb(Navigator *p_nav, guint u_flags, gpointer p_data) {
+   (void)p_nav;
+   if ((u_flags & GGAZE_NAV_MARKS) != 0) {
+      (*(guint *)p_data)++;
+   }
+}
+
+/* A delayed approval marks once, preserving an unrelated explicit mark.
+ * The same target becoming current by another route is not approval. */
+static void
+test_shift_requires_approval(void) {
+   char      *c_dir = make_folder();
+   GtkWindow *p_win;
+   Navigator *p_nav;
+   Thumbnail *p_thumb;
+   GgazeGrid *p_grid;
+   build_grid(c_dir, &p_win, &p_nav, &p_thumb, &p_grid);
+
+   GFile *p_first = navigator_get_file(p_nav, 0);
+   GFile *p_next  = navigator_get_file(p_nav, 1);
+   GFile *p_last  = navigator_get_file(p_nav, 2);
+   navigator_toggle_mark(p_nav, p_last);
+   FakeGate fg      = {0};
+   guint    u_marks = 0;
+   ggaze_grid_set_select_func(p_grid, fake_gate, &fg);
+   g_signal_connect(p_nav, "changed", G_CALLBACK(_count_marks_cb), &u_marks);
+
+   ggaze_grid_extend_selection(p_grid, 1, 0);
+   g_assert_true(g_file_equal(fg.p_last, p_next));
+   g_assert_cmpuint(u_marks, ==, 0);
+   g_assert_true(navigator_set_current_file(p_nav, p_next));
+   g_assert_cmpuint(u_marks, ==, 0);
+   g_assert_true(navigator_set_current_file(p_nav, p_first));
+   ggaze_grid_extend_selection(p_grid, 1, 0);
+   g_assert_cmpuint(u_marks, ==, 0);
+   g_assert_true(ggaze_grid_apply_selection(p_grid, p_next, p_first));
+   g_assert_cmpuint(u_marks, ==, 1);
+   g_assert_cmpuint(navigator_get_mark_count(p_nav), ==, 3);
+   g_assert_true(navigator_set_current_file(p_nav, p_last));
+   g_assert_cmpuint(navigator_get_mark_count(p_nav), ==, 1);
+   g_assert_true(navigator_is_marked(p_nav, p_last));
+   g_assert_true(g_file_equal(navigator_get_last_mark(p_nav), p_last));
+
+   ggaze_grid_detach(p_grid);
+   gtk_window_destroy(p_win);
+   thumbnail_delete(p_thumb);
+   navigator_delete(p_nav);
+   ggtest_drain_main(100);
+   ggtest_cleanup_temp_dir(c_dir);
+}
+
 /* A refusing gate must block a cell activation from changing
  * navigator.current, proving gridview.c actually asks the installed gate
  * instead of calling navigator_set_current_file() on its own (the exact bug
@@ -161,7 +212,6 @@ test_activate_respects_refusing_gate(void) {
    char *c_before = g_file_get_basename(p_before);
 
    FakeGate fg = {0};
-   fg.p_nav    = p_nav;
    fg.b_allow  = FALSE;
    ggaze_grid_set_select_func(p_grid, fake_gate, &fg);
 
@@ -202,7 +252,6 @@ test_activate_allows_when_gate_allows(void) {
    char  *c_before = g_file_get_basename(p_before);
 
    FakeGate fg = {0};
-   fg.p_nav    = p_nav;
    fg.b_allow  = TRUE;
    ggaze_grid_set_select_func(p_grid, fake_gate, &fg);
 
@@ -271,7 +320,6 @@ test_clearing_gate_restores_fallback(void) {
    build_grid(c_dir, &p_win, &p_nav, &p_thumb, &p_grid);
 
    FakeGate fg = {0};
-   fg.p_nav    = p_nav;
    fg.b_allow  = FALSE;
    ggaze_grid_set_select_func(p_grid, fake_gate, &fg);
    ggaze_grid_set_select_func(p_grid, NULL, NULL); /* uninstall again */
@@ -330,7 +378,6 @@ test_move_cursor_respects_refusing_gate(void) {
 
    char    *c_before = g_file_get_basename(navigator_get_current(p_nav));
    FakeGate fg       = {0};
-   fg.p_nav          = p_nav;
    fg.b_allow        = FALSE;
    ggaze_grid_set_select_func(p_grid, fake_gate, &fg);
 
@@ -418,7 +465,6 @@ test_mark_at_pos_respects_refusing_gate(void) {
 
    char    *c_before = g_file_get_basename(navigator_get_current(p_nav));
    FakeGate fg       = {0};
-   fg.p_nav          = p_nav;
    fg.b_allow        = FALSE;
    ggaze_grid_set_select_func(p_grid, fake_gate, &fg);
 
@@ -471,7 +517,6 @@ test_click_selection_syncs_current(void) {
    char  *c_before = g_file_get_basename(p_before);
 
    FakeGate fg = {0};
-   fg.p_nav    = p_nav;
    fg.b_allow  = FALSE;
    ggaze_grid_set_select_func(p_grid, fake_gate, &fg);
    gtk_flow_box_select_child(p_flow,
@@ -595,6 +640,8 @@ main(int i_argc, char **c_argv) {
       return (77);
    }
 
+   g_test_add_func("/grid_select_gate/shift_requires_approval",
+                   test_shift_requires_approval);
    g_test_add_func("/grid_select_gate/activate_respects_refusing_gate",
                    test_activate_respects_refusing_gate);
    g_test_add_func("/grid_select_gate/activate_allows_when_gate_allows",

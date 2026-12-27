@@ -295,9 +295,8 @@ _proceed_quit(gpointer p_data) {
 
 /* --- capture-at-request-time contexts ------------------------------------
  *
- * A window + ONE GFile captured when the user asked for something, which is
- * the shape every deferred continuation that acts on a single specific file
- * needs. The rule it exists to enforce is the one _DeleteCtx (further down)
+ * A window + a target file and (for Shift) the file the step began on.
+ * The rule it exists to enforce is the one _DeleteCtx (further down)
  * already documents for the bulk-delete confirm dialog: a callback that runs
  * after an async dialog must act on the target the prompt was RAISED FOR, and
  * must never re-read navigator.current at answer time.
@@ -313,15 +312,19 @@ _proceed_quit(gpointer p_data) {
  * continuation itself, so the paths that never reach the continuation
  * (Cancel/dismiss/failed Save/a dropped parked request) release it too. */
 typedef struct {
-   GgazeWindow *p_win;  /* owned ref */
-   GFile       *p_file; /* owned ref, NULL when nothing was current */
+   GgazeWindow *p_win;         /* owned ref */
+   GFile       *p_file;        /* owned ref */
+   GFile       *p_extend_from; /* owned ref, NULL for an ordinary move */
 } _FileCtx;
 
 static _FileCtx *
-_file_ctx_new(GgazeWindow *p_win, GFile *p_file) {
+_file_ctx_new(GgazeWindow *p_win, GFile *p_file, GFile *p_extend_from) {
    _FileCtx *p_ctx = g_new(_FileCtx, 1);
    p_ctx->p_win    = (GgazeWindow *)g_object_ref(p_win);
-   p_ctx->p_file   = p_file != NULL ? (GFile *)g_object_ref(p_file) : NULL;
+   p_ctx->p_file   = g_object_ref(p_file);
+
+   p_ctx->p_extend_from =
+      p_extend_from != NULL ? g_object_ref(p_extend_from) : NULL;
    return (p_ctx);
 }
 
@@ -330,6 +333,7 @@ _file_ctx_free(gpointer p_data) {
    _FileCtx *p_ctx = (_FileCtx *)p_data;
    g_object_unref(p_ctx->p_win);
    g_clear_object(&p_ctx->p_file);
+   g_clear_object(&p_ctx->p_extend_from);
    g_free(p_ctx);
 }
 
@@ -338,8 +342,9 @@ _file_ctx_free(gpointer p_data) {
 static gboolean
 _proceed_grid_select(gpointer p_data) {
    _FileCtx *p_ctx = (_FileCtx *)p_data;
-   if (p_ctx->p_win->p_nav != NULL && p_ctx->p_file != NULL) {
-      navigator_set_current_file(p_ctx->p_win->p_nav, p_ctx->p_file);
+   if (p_ctx->p_win->p_nav != NULL && p_ctx->p_win->p_grid != NULL) {
+      ggaze_grid_apply_selection(p_ctx->p_win->p_grid, p_ctx->p_file,
+                                 p_ctx->p_extend_from);
    }
    return (G_SOURCE_REMOVE);
 }
@@ -455,21 +460,22 @@ _modal_dialog_outstanding(GgazeWindow *p_win) {
  * _maybe_save_then are both defined (as no-ops) in the GEGL-disabled build
  * too, so this gate works unmodified in either configuration. */
 static gboolean
-_grid_select_gate(GgazeGrid *p_grid, GFile *p_file, gpointer p_data) {
-   (void)p_grid;
+_grid_select_gate(GgazeGrid *p_grid, GFile *p_file, GFile *p_extend_from,
+                  gpointer p_data) {
    GgazeWindow *p_win = GGAZE_WINDOW(p_data);
    if (p_win->p_nav == NULL || p_file == NULL) {
       return (FALSE);
    }
    if (!ggaze_window_enhance_is_dirty(p_win)) {
-      return (navigator_set_current_file(p_win->p_nav, p_file));
+      return (ggaze_grid_apply_selection(p_grid, p_file, p_extend_from));
    }
    GFile *p_cur = navigator_get_current(p_win->p_nav);
    if (p_cur != NULL && g_file_equal(p_cur, p_file)) {
       return (FALSE); /* already current: nothing to gate */
    }
-   save_gate_maybe_save_then(p_win->p_save_gate, _proceed_grid_select,
-                             _file_ctx_new(p_win, p_file), _file_ctx_free);
+   _FileCtx *p_ctx = _file_ctx_new(p_win, p_file, p_extend_from);
+   save_gate_maybe_save_then(p_win->p_save_gate, _proceed_grid_select, p_ctx,
+                             _file_ctx_free);
    return (FALSE);
 }
 
