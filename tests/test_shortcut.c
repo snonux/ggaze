@@ -839,7 +839,7 @@ test_grid_keys_delivered(void) {
    ggtest_cleanup_temp_dir(c_dir);
 }
 
-/* The first header-bar button that fires c_action, or NULL. */
+/* The first button that fires c_action, or NULL. */
 static GtkWidget *
 find_action_button(GtkWidget *p_root, const char *c_action) {
    if (GTK_IS_BUTTON(p_root) &&
@@ -855,6 +855,63 @@ find_action_button(GtkWidget *p_root, const char *c_action) {
       }
    }
    return (NULL);
+}
+
+/* F10 takes the window shortcuts off while the menu owns focus. Drive the
+ * popover's capture controller directly, before GTK's own entry bindings. */
+static void
+test_menu_keys(void) {
+   char        *c_dir  = NULL;
+   GgazeWindow *p_win  = open_shortcut_folder(&c_dir);
+   GtkRoot     *p_root = GTK_ROOT(p_win);
+   GtkWidget   *p_grid = GTK_WIDGET(window_grid(p_win));
+   press_key(p_win, GDK_KEY_F10, 0);
+   GtkWidget *p_focus = gtk_root_get_focus(p_root);
+   g_assert_nonnull(p_focus);
+   GtkWidget *p_entry = gtk_widget_get_ancestor(p_focus, GTK_TYPE_SEARCH_ENTRY);
+   g_assert_nonnull(p_entry);
+   GtkWidget *p_pop = gtk_widget_get_ancestor(p_entry, GTK_TYPE_POPOVER);
+   g_assert_nonnull(p_pop);
+   g_assert_true(gtk_widget_get_mapped(p_pop));
+
+   /* The controller must leave both letters for the focused editable. */
+   gtk_editable_set_text(GTK_EDITABLE(p_entry), "mark u");
+   g_assert_false(offer_key(p_pop, GTK_PHASE_CAPTURE, GDK_KEY_j, 0));
+   g_assert_true(gtk_root_get_focus(p_root) == p_focus);
+   g_assert_false(offer_key(p_pop, GTK_PHASE_CAPTURE, GDK_KEY_k, 0));
+   g_assert_true(gtk_root_get_focus(p_root) == p_focus);
+
+   /* Move marked/current and Mark / unmark are in different
+    * sections. Navigation must skip the hidden actions between them. */
+   GtkWidget *p_move = find_action_button(p_pop, "win.move");
+   GtkWidget *p_mark = find_action_button(p_pop, "win.mark");
+   g_assert_nonnull(p_move);
+   g_assert_nonnull(p_mark);
+   g_assert_true(
+      offer_key(p_pop, GTK_PHASE_CAPTURE, GDK_KEY_n, GDK_CONTROL_MASK));
+   g_assert_true(gtk_root_get_focus(p_root) == p_move);
+   g_assert_true(
+      offer_key(p_pop, GTK_PHASE_CAPTURE, GDK_KEY_n, GDK_CONTROL_MASK));
+   g_assert_true(gtk_root_get_focus(p_root) == p_mark);
+   g_assert_true(
+      offer_key(p_pop, GTK_PHASE_CAPTURE, GDK_KEY_p, GDK_CONTROL_MASK));
+   g_assert_true(gtk_root_get_focus(p_root) == p_move);
+   g_assert_true(offer_key(p_pop, GTK_PHASE_CAPTURE, GDK_KEY_j, 0));
+   g_assert_true(gtk_root_get_focus(p_root) == p_mark);
+   g_assert_true(offer_key(p_pop, GTK_PHASE_CAPTURE, GDK_KEY_k, 0));
+   g_assert_true(gtk_root_get_focus(p_root) == p_move);
+   g_assert_true(offer_key(p_pop, GTK_PHASE_CAPTURE, GDK_KEY_j, 0));
+   g_assert_true(gtk_root_get_focus(p_root) == p_mark);
+   g_assert_cmpstr(gtk_editable_get_text(GTK_EDITABLE(p_entry)), ==, "mark u");
+
+   g_assert_true(gtk_widget_activate(gtk_root_get_focus(p_root)));
+   ggtest_drain_main(400);
+   g_assert_false(gtk_widget_get_mapped(p_pop));
+   g_assert_cmpuint(marked_cells(p_grid), ==, 1);
+   g_assert_true(gtk_widget_is_ancestor(gtk_root_get_focus(p_root), p_grid));
+   gtk_window_destroy(GTK_WINDOW(p_win));
+   ggtest_drain_main(100);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* The router takes the grid's keys only while the focus is in the grid:
@@ -1080,6 +1137,7 @@ main(int i_argc, char **c_argv) {
    g_test_add_func("/shortcut/full_table_registered",
                    test_shortcut_full_table_registered);
    g_test_add_func("/shortcut/fuzzy_search", test_fuzzy_search);
+   g_test_add_func("/shortcut/menu_keys", test_menu_keys);
    g_test_add_func("/shortcut/help_window_from_table",
                    test_help_window_from_table);
    g_test_add_func("/shortcut/shift_jk_backspace_marks",
