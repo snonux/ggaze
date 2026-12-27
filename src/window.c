@@ -121,6 +121,7 @@ struct _GgazeWindow {
    gboolean b_keys_paused;          /* p_shortcuts is not on the window */
    gboolean b_filter_setting;     /* the entry's text is being set from here */
    gboolean b_filter_closing;     /* _filter_close is on the stack */
+   gboolean b_filter_pending;     /* one query waiting on Save/Discard */
    gboolean b_disposed;           /* set in dispose; async callbacks check it */
    guint    u_empty_trash_asking; /* Empty Trash questions on screen
                                    * (normally 0 or 1) */
@@ -2742,6 +2743,33 @@ _on_pref_changed(GSettings *p_gs, const char *c_key, gpointer p_data) {
    _apply_viewer_prefs(p_win);
 }
 
+/* A listing change that hides this name would navigate away from an
+ * unsaved edit. Caller frees. */
+static char *
+_dirty_basename(GgazeWindow *p_win) {
+   if (!ggaze_window_enhance_is_dirty(p_win)) {
+      return (NULL);
+   }
+   GFile *p_cur = navigator_get_current(p_win->p_nav);
+   return (p_cur != NULL ? g_file_get_basename(p_cur) : NULL);
+}
+
+/* Keep the same per-folder override as a direct RAW open. The preference
+ * still takes effect on the next open, without a modal prompt over
+ * Preferences or a write back to the shared setting. */
+static void
+_apply_hide_raw(GgazeWindow *p_win) {
+   gboolean b_hide = settings_get_hide_raw(p_win->p_settings);
+   char    *c_name = _dirty_basename(p_win);
+   gboolean b_keep = b_hide && c_name != NULL && navigator_is_raw_name(c_name);
+   g_free(c_name);
+   if (b_keep) {
+      _show_status(p_win, "Keeping RAW files visible for the unsaved edit");
+      return;
+   }
+   navigator_set_hide_raw(p_win->p_nav, b_hide);
+}
+
 /* The folder-shaped preferences (sort, wrap, RAW sidecars, hide trashed,
  * thumbnail size) apply to the OPEN folder too, not only the next one: a
  * user who changes "Sort order" in Preferences expects the grid to re-sort
@@ -2769,8 +2797,7 @@ _on_folder_pref_changed(GSettings *p_gs, const char *c_key, gpointer p_data) {
    } else if (g_strcmp0(c_key, "wrap") == 0) {
       navigator_set_wrap(p_win->p_nav, settings_get_wrap(p_win->p_settings));
    } else if (g_strcmp0(c_key, "hide-raw-sidecars") == 0) {
-      navigator_set_hide_raw(p_win->p_nav,
-                             settings_get_hide_raw(p_win->p_settings));
+      _apply_hide_raw(p_win);
    } else if (g_strcmp0(c_key, "hide-trashed") == 0 && p_win->p_grid != NULL) {
       ggaze_grid_set_hide_trashed(p_win->p_grid,
                                   settings_get_hide_trashed(p_win->p_settings));
@@ -3414,17 +3441,6 @@ _focus_current_view(GgazeWindow *p_win) {
    }
 }
 
-/* Put the entry's text on the navigator. Blocked while we set the text
- * ourselves, so opening the prompt does not relist. */
-static void
-_filter_changed(GtkEditable *p_editable, gpointer p_data) {
-   GgazeWindow *p_win = GGAZE_WINDOW(p_data);
-   if (p_win->b_filter_setting || p_win->b_disposed || p_win->p_nav == NULL) {
-      return;
-   }
-   navigator_set_name_filter(p_win->p_nav, gtk_editable_get_text(p_editable));
-}
-
 static void
 _filter_set_text(GgazeWindow *p_win, const char *c_text) {
    if (p_win->p_filter_entry == NULL) {
@@ -3434,6 +3450,49 @@ _filter_set_text(GgazeWindow *p_win, const char *c_text) {
    gtk_editable_set_text(GTK_EDITABLE(p_win->p_filter_entry),
                          c_text != NULL ? c_text : "");
    p_win->b_filter_setting = FALSE;
+}
+
+/* Use the latest text: the user can keep typing while Save exports.
+ * A folder change clears the entry in _filter_drop. */
+static gboolean
+_proceed_filter(gpointer p_data) {
+   GgazeWindow *p_win   = GGAZE_WINDOW(p_data);
+   GtkEditable *p_entry = GTK_EDITABLE(p_win->p_filter_entry);
+   navigator_set_name_filter(p_win->p_nav, gtk_editable_get_text(p_entry));
+   p_win->b_filter_pending = FALSE;
+   return (G_SOURCE_REMOVE);
+}
+
+/* Cancel, dismissal or a failed Save: restore the applied query. */
+static void
+_filter_request_done(gpointer p_data) {
+   GgazeWindow *p_win = GGAZE_WINDOW(p_data);
+   if (p_win->b_filter_pending && !p_win->b_disposed) {
+      p_win->b_filter_pending = FALSE;
+      _filter_set_text(p_win, navigator_get_name_filter(p_win->p_nav));
+   }
+}
+
+static void
+_filter_changed(GtkEditable *p_editable, gpointer p_data) {
+   GgazeWindow *p_win = GGAZE_WINDOW(p_data);
+   if (p_win->b_filter_setting || p_win->b_filter_pending ||
+       p_win->b_disposed || p_win->p_nav == NULL) {
+      return;
+   }
+   const char *c_query = gtk_editable_get_text(p_editable);
+   char       *c_name  = _dirty_basename(p_win);
+
+   gboolean b_leaves =
+      c_name != NULL && !navigator_name_matches(c_name, c_query);
+   g_free(c_name);
+   if (b_leaves) {
+      p_win->b_filter_pending = TRUE;
+      save_gate_maybe_save_then(p_win->p_save_gate, _proceed_filter, p_win,
+                                _filter_request_done);
+      return;
+   }
+   navigator_set_name_filter(p_win->p_nav, c_query);
 }
 
 /* b_clear drops the filter. Either way the prompt leaves the header and
