@@ -27,6 +27,7 @@
 #include <glib.h>
 
 #include "folderpreview.h"
+#include "pathutil.h"
 
 /* Per-cell data, attached to the GtkPicture via qdata. */
 typedef struct {
@@ -579,7 +580,7 @@ _make_cell(GgazeGrid *p_grid, GFile *p_file) {
    GtkWidget *p_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
    gtk_widget_set_size_request(p_box, p_grid->i_size + 4, p_grid->i_size + 18);
    gtk_box_append(GTK_BOX(p_box), _make_slot(p_grid, p_file));
-   char *c_name = g_file_get_basename(p_file);
+   char *c_name = pathutil_display_basename(p_file);
    gtk_box_append(GTK_BOX(p_box), _make_caption(c_name));
    g_free(c_name);
 
@@ -918,7 +919,7 @@ _make_preview_cell(GgazeGrid *p_grid, GFile *p_folder) {
    gtk_widget_add_css_class(p_box, "ggaze-cell");
    GtkWidget *p_slot = _make_preview_slot(p_grid);
    gtk_box_append(GTK_BOX(p_box), p_slot);
-   char *c_name = g_file_get_basename(p_folder);
+   char *c_name = pathutil_display_basename(p_folder);
    gtk_box_append(GTK_BOX(p_box), _make_caption(c_name));
    g_free(c_name);
    GtkWidget *p_child = _flow_child(p_box, p_folder);

@@ -610,7 +610,7 @@ _unreadable_description(GgazeWindow *p_win) {
  * none. */
 static void
 _describe_empty_folder(GgazeWindow *p_win) {
-   char *c_folder = g_file_get_basename(navigator_get_dir(p_win->p_nav));
+   char *c_folder = pathutil_display_basename(navigator_get_dir(p_win->p_nav));
    char *c_title  = NULL;
    char *c_desc   = NULL;
    if (!navigator_is_readable(p_win->p_nav)) {
@@ -1328,7 +1328,7 @@ _say_mark_toggled(GgazeWindow *p_win, GFile *p_file) {
    if (_get_view(p_win) != GGAZE_VIEW_LARGE) {
       return;
    }
-   char *c_name = g_file_get_basename(p_file);
+   char *c_name = pathutil_display_basename(p_file);
    char *c_msg  = g_strdup_printf(
       "%s %s \u2014 %u marked",
       navigator_is_marked(p_win->p_nav, p_file) ? "Marked" : "Unmarked", c_name,
@@ -2938,7 +2938,7 @@ _action_open_external(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    {
       GFile *p_cur = navigator_get_current(p_win->p_nav);
       if (p_cur != NULL) {
-         char *c_name = g_file_get_basename(p_cur);
+         char *c_name = pathutil_display_basename(p_cur);
          c_title      = g_strdup_printf("Open %s in:", c_name);
          g_free(c_name);
       }
@@ -2983,7 +2983,7 @@ ggaze_window_open_external_index(GgazeWindow *p_win, guint u_idx) {
    } else {
       /* The launch is detached, and a heavy editor takes seconds to show
        * a window: say that the key did something. */
-      char *c_file = g_file_get_basename(p_cur);
+      char *c_file = pathutil_display_basename(p_cur);
       char *c_msg =
          g_strdup_printf("Opening %s in %s\u2026", c_file,
                          p_prog->c_name != NULL ? p_prog->c_name : "(unnamed)");
@@ -4245,7 +4245,7 @@ _title_for_nav(Navigator *p_nav) {
           * the not-yet-trashed images over how many of those remain. The
           * old listing-index numerator overtook the denominator ("6/5")
           * as soon as anything was trashed. */
-         char *c_name = g_file_get_basename(p_cur);
+         char *c_name = pathutil_display_basename(p_cur);
          guint u_pos  = navigator_get_live_position(p_nav);
          c_title =
             g_strdup_printf("%s  \u00b7  %u/%u", c_name, u_pos, u_remaining);
@@ -4253,7 +4253,7 @@ _title_for_nav(Navigator *p_nav) {
       } else {
          /* Nothing current: keep the folder name and the count on screen
           * instead of a bare "ggaze". */
-         char *c_folder = g_file_get_basename(navigator_get_dir(p_nav));
+         char *c_folder = pathutil_display_basename(navigator_get_dir(p_nav));
          c_title = g_strdup_printf("%s  \u00b7  0/%u", c_folder, u_total);
          g_free(c_folder);
       }
@@ -5497,9 +5497,11 @@ _open_rebuild_grid(GgazeWindow *p_win, gboolean b_hide_trashed) {
  * people looking for a broken file); or it is a file of this folder that
  * is not an image at all. */
 static char *
-_open_target_mismatch(GgazeWindow *p_win, GFile *p_arg, const char *c_name) {
+_open_target_mismatch(GgazeWindow *p_win, GFile *p_arg, const char *c_name,
+                      const char *c_display) {
    if (!g_file_query_exists(p_arg, NULL)) {
-      return (g_strdup_printf("%s not found \u2014 opened its folder", c_name));
+      return (
+         g_strdup_printf("%s not found \u2014 opened its folder", c_display));
    }
    GFile *p_cur = navigator_get_current(p_win->p_nav);
    if (p_cur != NULL && g_file_equal(p_cur, p_arg)) {
@@ -5510,17 +5512,17 @@ _open_target_mismatch(GgazeWindow *p_win, GFile *p_arg, const char *c_name) {
        * listing, so a RAW-named dotfile never reached the RAW pruning. */
       return (g_strdup_printf("%s is a hidden dotfile, never listed "
                               "\u2014 opened the folder",
-                              c_name));
+                              c_display));
    }
    if (navigator_get_hide_raw(p_win->p_nav) && navigator_is_raw_name(c_name)) {
       /* A RAW with no JPEG twin is listed even with the preference on, so a
        * RAW that exists and is not current can only be a pruned sidecar. */
       return (g_strdup_printf("%s is a RAW sidecar hidden by Preferences "
                               "\u2014 opened the folder",
-                              c_name));
+                              c_display));
    }
    return (g_strdup_printf(
-      "%s is not an image in this folder \u2014 opened the folder", c_name));
+      "%s is not an image in this folder \u2014 opened the folder", c_display));
 }
 
 /* After the folder is open: say when the requested file was not what the
@@ -5533,8 +5535,10 @@ _report_open_target(GgazeWindow *p_win, GFile *p_arg, gboolean b_is_dir) {
    if (b_is_dir || p_win->p_nav == NULL) {
       return;
    }
-   char *c_name = g_file_get_basename(p_arg);
-   char *c_msg  = _open_target_mismatch(p_win, p_arg, c_name);
+   char *c_name    = g_file_get_basename(p_arg);
+   char *c_display = g_filename_display_name(c_name);
+   char *c_msg     = _open_target_mismatch(p_win, p_arg, c_name, c_display);
+   g_free(c_display);
    if (c_msg != NULL) {
       _show_status(p_win, c_msg);
       g_free(c_msg);

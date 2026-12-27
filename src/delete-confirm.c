@@ -14,6 +14,7 @@
 #include <gtk/gtk.h>
 
 #include "dialog-util.h"
+#include "pathutil.h"
 
 /* Button indices of the confirm dialog, in the order delete_confirm_ask hands
  * them to gtk_alert_dialog_set_buttons(). */
@@ -160,7 +161,7 @@ static GtkAlertDialog *
 _new_dialog(GList *p_files, gboolean b_current_kept) {
    GtkAlertDialog *p_dlg = NULL;
    if (p_files->next == NULL) {
-      char *c_name = g_file_get_basename(G_FILE(p_files->data));
+      char *c_name = pathutil_display_basename(G_FILE(p_files->data));
       p_dlg = gtk_alert_dialog_new("Permanently delete the marked image %s?",
                                    c_name);
       g_free(c_name);

@@ -12,6 +12,8 @@
 #include <gio/gio.h>
 #include <glib.h>
 
+#include "pathutil.h"
+
 struct FileOps {
    Mover          *p_mover; /* borrowed */
    Undo           *p_undo;  /* borrowed */
@@ -208,7 +210,7 @@ _report_delete(FileOps *p_fo, GList *p_files, guint u_failed,
    guint       u_n    = g_list_length(p_files);
    guint       u_done = u_n - u_failed;
    const char *c_why  = c_error != NULL ? c_error : "?";
-   char       *c_name = g_file_get_basename(G_FILE(p_files->data));
+   char       *c_name = pathutil_display_basename(G_FILE(p_files->data));
    if (u_failed > 0 && u_done > 0) {
       _reportf(p_fo, "Deleted %u image%s permanently; %u failed: %s", u_done,
                u_done == 1 ? "" : "s", u_failed, c_why);
@@ -351,7 +353,7 @@ _job_report(FileOps *p_fo, Job *p_job) {
       _reportf_noted(p_fo, p_job->c_raw_note, "Trashed %u images%s — u to undo",
                      u_n, p_job->b_kept_current ? _NOT_ON_SCREEN : "");
    } else {
-      char *c_name = g_file_get_basename(G_FILE(p_job->p_files->data));
+      char *c_name = pathutil_display_basename(G_FILE(p_job->p_files->data));
       if (p_job->u_failed == 0) {
          _reportf_noted(p_fo, p_job->c_raw_note, "Trashed %s%s — u to undo",
                         c_name, p_job->b_kept_current ? _NOT_ON_SCREEN : "");
@@ -746,7 +748,7 @@ _restored_text(GList *p_back) {
    if (u_n > 1) {
       return (g_strdup_printf("Restored %u images from Trash", u_n));
    }
-   char *c_name = g_file_get_basename(G_FILE(p_back->data));
+   char *c_name = pathutil_display_basename(G_FILE(p_back->data));
    char *c_text = g_strdup_printf("Restored %s from Trash", c_name);
    g_free(c_name);
    return (c_text);

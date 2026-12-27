@@ -13,6 +13,17 @@
 #include <glib.h>
 #include <string.h>
 
+char *
+pathutil_display_basename(GFile *p_file) {
+   char *c_name = g_file_get_basename(p_file);
+   if (c_name == NULL) {
+      return (g_file_get_parse_name(p_file));
+   }
+   char *c_display = g_filename_display_name(c_name);
+   g_free(c_name);
+   return (c_display);
+}
+
 void
 pathutil_split_ext(const char *c_base, char **pc_stem, const char **pc_ext) {
    g_return_if_fail(c_base != NULL);
