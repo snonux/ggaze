@@ -1,11 +1,11 @@
 Name:    ggaze
-Version: 0.3.0
+Version: 0.3.1
 Release: 1%{?dist}
 Summary: Fast native image viewer for culling camera shoots
 
 License: GPL-3.0-or-later
 URL:     https://codeberg.org/snonux/ggaze
-# The release tags are v-prefixed (v0.3.0).
+# The release tags are v-prefixed (v0.3.1).
 Source0: %{url}/archive/v%{version}.tar.gz
 
 BuildRequires: meson ninja-build gcc
@@ -50,6 +50,11 @@ on. No library, no database, no sidecars.
 %license LICENSE
 
 %changelog
+* Sun Dec 27 2026 ggaze contributors <paul@buetow.org> - 0.3.1-1
+- Protect unsaved edits when filtering or hiding RAW sidecars
+- Fix Shift selections after clearing marks, cancelling moves or selecting folders
+- Speed up filtered counts and bulk selection and display non-UTF-8 names safely
+
 * Sun Dec 27 2026 ggaze contributors <paul@buetow.org> - 0.3.0-1
 - Develop DNG and RAF photos with LibRaw and export JPEGs individually or in batches
 - Show paired RAW files when opened directly and correct the sort label

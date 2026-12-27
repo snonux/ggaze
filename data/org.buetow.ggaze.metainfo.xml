@@ -41,6 +41,15 @@
   </recommends>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.3.1" date="2026-12-27">
+      <description>
+        <p>Filtering by name or hiding RAW sidecars now protects unsaved
+        edits. Cleared selections stay cleared, and cancelling a Shift move
+        leaves your marks intact. Counting and selecting photos in large
+        filtered folders is faster. Filenames with unusual characters
+        display safely.</p>
+      </description>
+    </release>
     <release version="0.3.0" date="2026-12-27">
       <description>
         <p>Browse Ricoh GR IV DNG and Fujifilm X100V RAF photos with
