@@ -1663,15 +1663,13 @@ navigator_remove(Navigator *p_nav, GFile *p_file) {
       g_clear_object(&p_nav->p_last_mark);
    }
    g_ptr_array_remove_index(p_nav->p_files, (guint)i);
-   if (p_nav->p_files->len == 0) {
-      p_nav->i_current = -1;
-   } else if (p_nav->i_current == i) {
-      /* Was current: fall back to nearest (stay at this index -> the next file,
-       * or the new last if we removed the tail). */
-      p_nav->i_current = MIN(i, (gint)p_nav->p_files->len - 1);
-   } else if (p_nav->i_current > i) {
+   /* Even a hidden file shifts the indexes of later matches. Keep the
+    * cursor on its file or search from the removed file's old slot. */
+   _rebuild_shown(p_nav);
+   if (p_nav->i_current > i) {
       p_nav->i_current--;
    }
+   p_nav->i_current = _nearest_live_index(p_nav, p_nav->i_current);
    _emit_changed(p_nav, GGAZE_NAV_LISTING | GGAZE_NAV_CURSOR);
    return (TRUE);
 }
