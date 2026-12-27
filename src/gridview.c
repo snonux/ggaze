@@ -1538,12 +1538,17 @@ _end_shift_selection(GgazeGrid *p_grid) {
 
 static void
 _on_nav_changed(Navigator *p_nav, guint u_flags, gpointer p_data) {
-   (void)p_nav;
    GgazeGrid *p_grid = GGAZE_GRID(p_data);
    if (p_grid->p_nav == NULL) {
       return;
    }
-   if ((u_flags & GGAZE_NAV_CURSOR) != 0) {
+   if ((u_flags & GGAZE_NAV_MARKS) != 0 &&
+       navigator_get_mark_count(p_nav) == 0) {
+      /* Esc clears marks without moving. Forget the run before the next
+       * Shift move can restore it or a plain move can undo a fresh mark. */
+      g_clear_object(&p_grid->p_ext_anchor);
+      g_clear_object(&p_grid->p_ext_cursor);
+   } else if ((u_flags & GGAZE_NAV_CURSOR) != 0) {
       _end_shift_selection(p_grid);
    }
    /* A changed listing is reconciled cell by cell (new, gone, moved or

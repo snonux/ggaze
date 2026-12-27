@@ -795,6 +795,33 @@ geom_close(GeomFixture *p_fx) {
    ggtest_cleanup_temp_dir(p_fx->c_dir);
 }
 
+static void
+test_grid_clear_ends_shift_selection(void) {
+   GeomFixture st_fx;
+   geom_open(&st_fx, 4, NULL, 700, 480);
+   Navigator *p_nav = st_fx.p_nav;
+   ggaze_grid_extend_selection(st_fx.p_grid, 1, 0);
+   ggaze_grid_extend_selection(st_fx.p_grid, 1, 0);
+   assert_current(p_nav, "image-02.png");
+   g_assert_cmpuint(navigator_get_mark_count(p_nav), ==, 3);
+
+   /* Esc, Shift+Right starts at 02, leaving 00 and 01 clear. */
+   navigator_clear_marks(p_nav);
+   ggaze_grid_extend_selection(st_fx.p_grid, 1, 0);
+   assert_current(p_nav, "image-03.png");
+   g_assert_cmpuint(navigator_get_mark_count(p_nav), ==, 2);
+   g_assert_true(navigator_is_marked(p_nav, navigator_get_file(p_nav, 2)));
+   g_assert_true(navigator_is_marked(p_nav, navigator_get_file(p_nav, 3)));
+
+   /* Esc, v marks 03 independently. A plain move must leave it marked. */
+   navigator_clear_marks(p_nav);
+   navigator_toggle_mark(p_nav, navigator_get_current(p_nav));
+   g_assert_true(navigator_first(p_nav));
+   g_assert_cmpuint(navigator_get_mark_count(p_nav), ==, 1);
+   g_assert_true(navigator_is_marked(p_nav, navigator_get_file(p_nav, 3)));
+   geom_close(&st_fx);
+}
+
 /* Where the cell (flow-box child) of picture u_index sits in the grid. */
 static graphene_rect_t
 cell_bounds(GgazeGrid *p_grid, guint u_index) {
@@ -904,6 +931,8 @@ main(int i_argc, char **c_argv) {
                    test_grid_step_skips_placeholders);
    g_test_add_func("/grid/page_and_shift_select",
                    test_grid_page_and_shift_select);
+   g_test_add_func("/grid/clear_ends_shift_selection",
+                   test_grid_clear_ends_shift_selection);
    g_test_add_func("/grid/scroll_priority", test_grid_scroll_priority);
    g_test_add_func("/grid/loads_one_page_ahead",
                    test_grid_loads_one_page_ahead);
