@@ -1297,10 +1297,22 @@ _action_toggle_view(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    _enter_large_from_grid(p_win);
 }
 
-/* Toggle a mark on the highlighted grid cell (grid view) or the current image
- * (large view). Marks are ggaze's multi-selection: D / Ctrl+c / m act on the
- * marked set. Toggle does not emit navigator "changed", so the grid cell's
- * badge is updated in place (no reflow/re-decode). */
+/* Both v and V target the highlighted image. A folder cell has no file,
+ * but falling back to navigator.current there would mark another image. */
+static GFile *
+_mark_target(GgazeWindow *p_win) {
+   if (_folder_cell_selected(p_win)) {
+      return (NULL);
+   }
+   if (_get_view(p_win) == GGAZE_VIEW_GRID && p_win->p_grid != NULL) {
+      GFile *p_file = ggaze_grid_get_selected_file(p_win->p_grid);
+      if (p_file != NULL) {
+         return (p_file);
+      }
+   }
+   return (navigator_get_current(p_win->p_nav));
+}
+
 /* Say what `v` just did, where the grid's badge is not there to show it:
  * in the large view the only sign was a count in the title, and in
  * fullscreen (no header) there was none at all. */
@@ -1319,6 +1331,8 @@ _say_mark_toggled(GgazeWindow *p_win, GFile *p_file) {
    g_free(c_name);
 }
 
+/* Toggle does not emit navigator "changed", so the grid cell's badge is
+ * updated in place (no reflow/re-decode). */
 static void
 _action_mark(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    (void)p_a;
@@ -1327,16 +1341,7 @@ _action_mark(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    if (p_win->p_nav == NULL) {
       return;
    }
-   if (_folder_cell_selected(p_win)) {
-      return; /* a folder cannot be marked */
-   }
-   GFile *p_target = NULL;
-   if (_get_view(p_win) == GGAZE_VIEW_GRID && p_win->p_grid != NULL) {
-      p_target = ggaze_grid_get_selected_file(p_win->p_grid);
-   }
-   if (p_target == NULL) {
-      p_target = navigator_get_current(p_win->p_nav);
-   }
+   GFile *p_target = _mark_target(p_win);
    if (p_target == NULL) {
       return;
    }
@@ -1378,13 +1383,7 @@ _action_mark_range(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
       _show_status(p_win, "Mark a start with v first");
       return;
    }
-   GFile *p_target = NULL;
-   if (_get_view(p_win) == GGAZE_VIEW_GRID && p_win->p_grid != NULL) {
-      p_target = ggaze_grid_get_selected_file(p_win->p_grid);
-   }
-   if (p_target == NULL) {
-      p_target = navigator_get_current(p_win->p_nav);
-   }
+   GFile *p_target = _mark_target(p_win);
    if (p_target == NULL) {
       return;
    }
