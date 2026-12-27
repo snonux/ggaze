@@ -87,7 +87,10 @@ grid_cell_box(GgazeGrid *p_grid, GFile *p_target) {
    GtkWidget *p_flow  = find_flow_box(GTK_WIDGET(p_grid));
    GtkWidget *p_child = gtk_widget_get_first_child(p_flow);
    while (p_child != NULL) {
-      GFile     *p_f = (GFile *)g_object_get_data(G_OBJECT(p_child), "file");
+      GFile *p_f = g_object_get_data(G_OBJECT(p_child), "file");
+      if (p_f == NULL) {
+         p_f = g_object_get_data(G_OBJECT(p_child), "folder");
+      }
       GtkWidget *p_box =
          gtk_flow_box_child_get_child(GTK_FLOW_BOX_CHILD(p_child));
       if (p_f != NULL && p_box != NULL && g_file_equal(p_f, p_target)) {
@@ -101,6 +104,75 @@ grid_cell_box(GgazeGrid *p_grid, GFile *p_target) {
 static GgazeWindow *
 new_window(void) {
    return (GGAZE_WINDOW(g_object_new(GGAZE_TYPE_WINDOW, NULL)));
+}
+
+/* Looking up each cell by its original GFile also checks that the display
+ * conversion never changes the bytes used to open the image or folder. */
+static void
+_assert_caption(GgazeGrid *p_grid, GFile *p_file, const char *c_expected) {
+   GtkWidget *p_box = grid_cell_box(p_grid, p_file);
+   g_assert_nonnull(p_box);
+   GtkWidget *p_label = find_below(p_box, GTK_TYPE_LABEL, "caption");
+   g_assert_nonnull(p_label);
+   g_assert_true(gtk_widget_get_mapped(p_label));
+   const char *c_text = gtk_label_get_text(GTK_LABEL(p_label));
+   g_assert_true(g_utf8_validate(c_text, -1, NULL));
+   g_assert_cmpstr(c_text, ==, c_expected);
+}
+
+static void
+_test_display_names(gconstpointer p_data) {
+   const char *c_base = p_data;
+   char       *c_name = g_strconcat(c_base, ".jpg", NULL);
+   char       *c_dir  = g_dir_make_tmp("ggaze-names-XXXXXX", NULL);
+   g_assert_nonnull(c_dir);
+   GFile *p_dir    = g_file_new_for_path(c_dir);
+   GFile *p_folder = g_file_get_child(p_dir, c_base);
+   GFile *p_file   = g_file_get_child(p_dir, c_name);
+
+   GFile *p_src = g_file_new_build_filename(g_getenv("GGAZE_FIXTURES_DIR"),
+                                            "plain.jpg", NULL);
+   g_assert_true(g_file_make_directory(p_folder, NULL, NULL));
+   g_assert_true(
+      g_file_copy(p_src, p_file, G_FILE_COPY_NONE, NULL, NULL, NULL, NULL));
+
+   GgazeWindow *p_win = new_window();
+   ggaze_window_open(p_win, p_dir);
+   gtk_window_present(GTK_WINDOW(p_win));
+   ggtest_drain_main(200);
+   GtkStack  *p_stack = GTK_STACK(ggaze_window_get_stack(p_win));
+   GgazeGrid *p_grid = GGAZE_GRID(gtk_stack_get_child_by_name(p_stack, "grid"));
+
+   char *c_image  = g_filename_display_name(c_name);
+   char *c_folder = g_filename_display_name(c_base);
+   _assert_caption(p_grid, p_file, c_image);
+   _assert_caption(p_grid, p_folder, c_folder);
+   const char *c_title = gtk_window_get_title(GTK_WINDOW(p_win));
+   g_assert_true(g_utf8_validate(c_title, -1, NULL));
+   g_assert_true(g_str_has_prefix(c_title, c_image));
+
+   ggaze_window_open(p_win, p_file);
+   GGTEST_WAIT_FOR_VIEW(p_win, 6, 3);
+   ggtest_fire(p_win, "win.mark");
+   GtkLabel   *p_label  = GTK_LABEL(ggaze_window_get_info_label(p_win));
+   const char *c_status = gtk_label_get_text(p_label);
+   g_assert_true(g_utf8_validate(c_status, -1, NULL));
+   g_assert_nonnull(g_strstr_len(c_status, -1, c_image));
+
+   ggaze_window_open(p_win, p_folder);
+   c_title = gtk_window_get_title(GTK_WINDOW(p_win));
+   g_assert_true(g_utf8_validate(c_title, -1, NULL));
+   g_assert_true(g_str_has_prefix(c_title, c_folder));
+   gtk_window_destroy(GTK_WINDOW(p_win));
+   ggtest_drain_main(200);
+   g_free(c_image);
+   g_free(c_folder);
+   g_free(c_name);
+   g_object_unref(p_src);
+   g_object_unref(p_file);
+   g_object_unref(p_folder);
+   g_object_unref(p_dir);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 static void
@@ -249,6 +321,8 @@ main(int i_argc, char **c_argv) {
       return (77);
    }
    g_test_add_func("/grid/cull_temp", test_grid_cull_temp);
+   g_test_add_data_func("/grid/non_utf8", "caf\xe9", _test_display_names);
+   g_test_add_data_func("/grid/utf8", "café", _test_display_names);
    g_test_add_func("/grid/sample", test_grid_sample);
    return (g_test_run());
 }

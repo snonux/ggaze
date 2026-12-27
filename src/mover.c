@@ -148,7 +148,7 @@ _move_back(GFile *p_dst, GFile *p_src, GError **p_err) {
                    NULL, p_err)) {
       return (TRUE);
    }
-   char *c_name = g_file_get_basename(p_src);
+   char *c_name = pathutil_display_basename(p_src);
    g_prefix_error(p_err, "%s: ", c_name);
    g_free(c_name);
    return (FALSE);

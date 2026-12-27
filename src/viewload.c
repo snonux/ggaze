@@ -15,6 +15,7 @@
 #include <glib.h>
 
 #include "loader/loader.h"
+#include "pathutil.h"
 #include "texturecache.h"
 
 struct ViewLoad {
@@ -299,7 +300,7 @@ _load_progress_cb(GdkTexture *p_partial, gpointer p_data) {
  * "viewer only shows navigator.current" invariant -- and did so silently. */
 static void
 _report_failure(ViewLoad *p_vl, GFile *p_file, const GError *p_err) {
-   char *c_name = g_file_get_basename(p_file);
+   char *c_name = pathutil_display_basename(p_file);
 
    char *c_msg = g_strdup_printf("Cannot show %s: %s", c_name,
                                  p_err != NULL ? p_err->message : "?");

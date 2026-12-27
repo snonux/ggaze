@@ -19,6 +19,7 @@
 #include "edit-history.h"
 #include "enhance-ui.h"
 #include "enhancer-gegl.h"
+#include "pathutil.h"
 #include "preset-strength.h"
 #include "preview-scale.h"
 #include "transform.h"
@@ -886,7 +887,7 @@ enhance_ctrl_set_hold_original(EnhanceCtrl *p_ctrl, gboolean b_hold) {
 static void
 _save_report(EnhanceCtrl *p_ctrl, GFile *p_out, gboolean b_ok,
              const GError *p_err) {
-   char *c_saved = g_file_get_basename(p_out);
+   char *c_saved = pathutil_display_basename(p_out);
    char *c_msg   = NULL;
    if (b_ok) {
       c_msg = g_strdup_printf("Saved %s", c_saved);
@@ -967,7 +968,7 @@ _record_saved(EnhanceCtrl *p_ctrl, const _SaveReq *p_req) {
    memcpy(p_ctrl->d_saved_strength, p_req->d_strength,
           sizeof(p_ctrl->d_saved_strength));
    g_free(p_ctrl->c_saved_name);
-   p_ctrl->c_saved_name = g_file_get_basename(p_req->p_out);
+   p_ctrl->c_saved_name = pathutil_display_basename(p_req->p_out);
    _refresh_saved(p_ctrl);
 }
 
@@ -983,14 +984,16 @@ _record_saved(EnhanceCtrl *p_ctrl, const _SaveReq *p_req) {
  * one per process); a window without any -- the test suites build theirs
  * bare -- has nothing to hold. */
 
-/* The export in flight the panel names: the newest. NULL = none. */
-static const char *
-_saving_name(const EnhanceCtrl *p_ctrl) {
+/* Display the newest export, but match completions by the original bytes:
+ * two different filenames may have the same display name. Caller frees. */
+static char *
+_saving_display_name(const EnhanceCtrl *p_ctrl) {
    const GPtrArray *p_names = p_ctrl->p_saving;
    if (p_names == NULL || p_names->len == 0) {
       return (NULL);
    }
-   return ((const char *)g_ptr_array_index(p_names, p_names->len - 1));
+   const char *c_name = g_ptr_array_index(p_names, p_names->len - 1);
+   return (g_filename_display_name(c_name));
 }
 
 /* List the export to p_out as in flight / take it off the list again. */
@@ -1117,7 +1120,7 @@ _save_req_new(EnhanceCtrl *p_ctrl, GFile *p_out, EnhanceSaveDoneFn fn_done,
  * may skip a save the user asked for, a closing window included (2o4). */
 static void
 _save_launch(EnhanceCtrl *p_ctrl, _SaveReq *p_req) {
-   char *c_name = g_file_get_basename(p_req->p_out);
+   char *c_name = pathutil_display_basename(p_req->p_out);
    char *c_msg  = g_strdup_printf("Saving %s…", c_name);
    _show_status(p_ctrl, c_msg);
    g_free(c_msg);
@@ -1186,7 +1189,7 @@ _join_save_in_flight(EnhanceCtrl *p_ctrl, EnhanceSaveDoneFn fn_done,
       p_req->fn_done     = fn_done;
       p_req->p_done_data = p_done_data;
    }
-   char *c_name = g_file_get_basename(p_req->p_out);
+   char *c_name = pathutil_display_basename(p_req->p_out);
    char *c_msg  = g_strdup_printf("Saving %s\u2026", c_name);
    _show_status(p_ctrl, c_msg);
    g_free(c_msg);
@@ -1273,10 +1276,11 @@ _sync_panel(EnhanceCtrl *p_ctrl) {
       _sync_card(p_ctrl, i);
    }
    if (p_ctrl->p_state != NULL) {
+      char *c_saving = _saving_display_name(p_ctrl);
       enhance_ui_set_save_state(p_ctrl->p_state, p_ctrl->p_save_btn,
                                 _has_work(p_ctrl), p_ctrl->b_saved,
-                                p_ctrl->c_saved_name, _saving_name(p_ctrl),
-                                p_ctrl->b_busy);
+                                p_ctrl->c_saved_name, c_saving, p_ctrl->b_busy);
+      g_free(c_saving);
    }
    _sync_history(p_ctrl);
 }
@@ -1308,7 +1312,7 @@ _sync_save_target(EnhanceCtrl *p_ctrl) {
    }
    GFile *p_cur  = _current_file(p_ctrl);
    GFile *p_dest = p_cur != NULL ? enhancer_export_dest_for(p_cur) : NULL;
-   char  *c_name = p_dest != NULL ? g_file_get_basename(p_dest) : NULL;
+   char  *c_name = p_dest != NULL ? pathutil_display_basename(p_dest) : NULL;
    enhance_ui_set_save_target(p_ctrl->p_save_target, c_name);
    g_free(c_name);
    g_clear_object(&p_dest);

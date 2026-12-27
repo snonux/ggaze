@@ -17,6 +17,10 @@
 
 G_BEGIN_DECLS
 
+/* New UTF-8 string for labels and messages. Display names can be lossy,
+ * so keep the GFile or its original basename for file operations. */
+char *pathutil_display_basename(GFile *p_file);
+
 /* Split a basename into its stem and extension: "a.jpg" -> ("a", ".jpg"),
  * "a" -> ("a", ""), ".hidden" -> (".hidden", ""). *pc_stem is a new string
  * the caller frees; *pc_ext points into c_base (borrowed) or to "". */
