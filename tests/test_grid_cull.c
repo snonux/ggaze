@@ -123,7 +123,7 @@ _assert_caption(GgazeGrid *p_grid, GFile *p_file, const char *c_expected) {
 static void
 _test_display_names(gconstpointer p_data) {
    const char *c_base = p_data;
-   char       *c_name = g_strconcat(c_base, ".jpg", NULL);
+   char       *c_name = g_strconcat("photo-", c_base, ".jpg", NULL);
    char       *c_dir  = g_dir_make_tmp("ggaze-names-XXXXXX", NULL);
    g_assert_nonnull(c_dir);
    GFile *p_dir    = g_file_new_for_path(c_dir);
