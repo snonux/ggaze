@@ -46,6 +46,7 @@ typedef struct {
    Undo      *p_undo;
    FileOps   *p_fo;
    char      *c_last; /* last reported status */
+   guint      u_reports;
 } Fx;
 
 static void
@@ -53,6 +54,7 @@ _report(gpointer p_host, const char *c_msg) {
    Fx *p_fx = (Fx *)p_host;
    g_free(p_fx->c_last);
    p_fx->c_last = g_strdup(c_msg);
+   p_fx->u_reports++;
 }
 
 static void
@@ -204,9 +206,11 @@ test_async_trash_and_delete(void) {
 #define STRESS_JOBS 2000
 
 static gboolean
-nothing_remains(gpointer p_data) {
+all_jobs_applied(gpointer p_data) {
+   /* A monitor rescan may already have counted every pending removal
+    * before the tick moves the cursor. Only the tick reports each job. */
    Fx *p_fx = (Fx *)p_data;
-   return (navigator_get_remaining(p_fx->p_nav) == 0);
+   return (p_fx->u_reports == STRESS_JOBS + 3);
 }
 
 /* kn4: what the running app does and no other case here did -- results
@@ -240,7 +244,7 @@ test_async_jobs_applied_by_the_drain_tick(void) {
       fileops_trash_async(fx.p_fo, &t_one); /* one job per file */
    }
    gboolean b_done =
-      ggtest_wait_until(nothing_remains, &fx, 60 * G_USEC_PER_SEC);
+      ggtest_wait_until(all_jobs_applied, &fx, 60 * G_USEC_PER_SEC);
    g_assert_cmpuint(navigator_get_remaining(fx.p_nav), ==, 0);
    g_assert_true(b_done);
 

@@ -481,16 +481,17 @@ test_help_window_from_table(void) {
     * steps down / up: +7) = 63, + Backspace (parent folder) = 64, + Page
     * Up / Page Down (rows of their own since they page the grid) and
     * Shift+Up / Shift+Down (extend the marks) = 68, + Ctrl+r (refresh)
-    * = 69, + Filter by name (`/`, the View group) = 70. */
+    * = 69, + Filter by name (`/`, the View group) = 70, plus About and five
+    * loupe actions = 76. */
    g_assert_true(help_has_group(GTK_WIDGET(p_w), "Navigation"));
    g_assert_true(help_has_group(GTK_WIDGET(p_w), "General"));
 #if GGAZE_HAVE_GEGL
-   g_assert_cmpint(count_help_rows(GTK_WIDGET(p_w)), ==, 70);
+   g_assert_cmpint(count_help_rows(GTK_WIDGET(p_w)), ==, 76);
    g_assert_true(help_has_group(GTK_WIDGET(p_w), "Edit panel"));
 #else
    /* uo4: a build without GEGL does not document the edit panel and the
     * two tools it cannot offer -- three groups, HELP_ROWS_EDIT rows. */
-   g_assert_cmpint(count_help_rows(GTK_WIDGET(p_w)), ==, 70 - HELP_ROWS_EDIT);
+   g_assert_cmpint(count_help_rows(GTK_WIDGET(p_w)), ==, 76 - HELP_ROWS_EDIT);
    g_assert_false(help_has_group(GTK_WIDGET(p_w), "Edit panel"));
    g_assert_false(help_has_group(GTK_WIDGET(p_w), "Crop tool (c)"));
 #endif
@@ -863,27 +864,25 @@ test_router_leaves_header_buttons_their_keys(void) {
    ggtest_cleanup_temp_dir(c_dir);
 }
 
-/* bo4: the two-step Esc quit ("Press Esc again or q to quit") counts two
- * presses IN THE GRID. A trip through the large view in between starts
- * over: Esc (hint), Enter, Esc (back to the grid), Esc used to close the
- * window, because the first press's time stamp survived the view changes
- * -- and "Esc Esc" on the way out of the large view is exactly the reflex
- * the two-step rule exists to forgive. */
+/* Repeated Esc backs out of the picture but never closes the grid. */
 static void
-test_esc_quit_needs_two_presses_in_the_grid(void) {
+test_esc_never_quits(void) {
    char        *c_dir = NULL;
    GgazeWindow *p_win = open_shortcut_folder(&c_dir);
    GtkStack    *p_st  = ggaze_window_get_stack(p_win);
-   g_object_ref(p_win);                 /* asked about after it closed, below */
-   press_key(p_win, GDK_KEY_Escape, 0); /* the hint */
+   g_object_ref(p_win); /* asked about after it closed, below */
+   press_key(p_win, GDK_KEY_Escape, 0);
    press_key(p_win, GDK_KEY_Return, 0);
    GGTEST_WAIT_FOR_VIEW(p_win, 6, 3);
    press_key(p_win, GDK_KEY_Escape, 0); /* large -> grid */
    g_assert_cmpstr(gtk_stack_get_visible_child_name(p_st), ==, "grid");
-   press_key(p_win, GDK_KEY_Escape, 0); /* first press of a NEW pair */
+   press_key(p_win, GDK_KEY_Escape, 0);
    ggtest_drain_main(100);
    g_assert_true(ggtest_is_open_toplevel(GTK_WINDOW(p_win)));
-   press_key(p_win, GDK_KEY_Escape, 0); /* the second one does quit */
+   press_key(p_win, GDK_KEY_Escape, 0);
+   ggtest_drain_main(100);
+   g_assert_true(ggtest_is_open_toplevel(GTK_WINDOW(p_win)));
+   press_key(p_win, GDK_KEY_q, 0);
    ggtest_drain_main(100);
    g_assert_false(ggtest_is_open_toplevel(GTK_WINDOW(p_win)));
    g_object_unref(p_win);
@@ -929,6 +928,34 @@ test_header_buttons_do_not_take_focus(void) {
    GtkWidget   *p_bar = gtk_window_get_titlebar(GTK_WINDOW(p_win));
    g_assert_nonnull(p_bar);
    g_assert_cmpuint(count_focus_grabbing_buttons(p_bar), ==, 0);
+   GtkWidget *p_next = find_action_button(p_bar, "win.next");
+   g_assert_nonnull(find_visible(p_next, GTK_TYPE_LABEL, "l"));
+   g_assert_nonnull(find_visible(p_bar, GTK_TYPE_LABEL, "F10"));
+   g_assert_cmpstr(shortcuts_global_action(GDK_KEY_F2, 0), ==, "win.about");
+   g_assert_cmpstr(shortcuts_global_action(GDK_KEY_z, 0), ==, "win.loupe");
+   gtk_window_destroy(GTK_WINDOW(p_win));
+   ggtest_drain_main(100);
+}
+
+static void
+test_about_keys(void) {
+   GgazeWindow *p_win = new_window();
+   gtk_window_present(GTK_WINDOW(p_win));
+   ggtest_drain_main(200);
+   ggtest_fire(p_win, "win.about");
+   ggtest_drain_main(300);
+   GtkWindow *p_about = ggtest_find_dialog(GTK_WINDOW(p_win), "Website");
+   g_assert_nonnull(p_about);
+   GtkWidget  *p_root    = GTK_WIDGET(p_about);
+   const char *a_names[] = {"Website", "License"};
+   for (guint u = 0; u < G_N_ELEMENTS(a_names); u++) {
+      GtkWidget *p_link = ggtest_find_button(p_root, a_names[u]);
+      g_assert_true(GTK_IS_LINK_BUTTON(p_link));
+      g_assert_true(gtk_button_get_use_underline(GTK_BUTTON(p_link)));
+   }
+   ggtest_click_dialog_button(GTK_WINDOW(p_win), "Close (Esc)");
+   ggtest_drain_main(300);
+   g_assert_null(ggtest_find_dialog(GTK_WINDOW(p_win), "Website"));
    gtk_window_destroy(GTK_WINDOW(p_win));
    ggtest_drain_main(100);
 }
@@ -1035,8 +1062,8 @@ main(int i_argc, char **c_argv) {
    g_test_add_func("/shortcut/grid_keys_delivered", test_grid_keys_delivered);
    g_test_add_func("/shortcut/router_leaves_header_buttons_their_keys",
                    test_router_leaves_header_buttons_their_keys);
-   g_test_add_func("/shortcut/esc_quit_needs_two_presses_in_the_grid",
-                   test_esc_quit_needs_two_presses_in_the_grid);
+   g_test_add_func("/shortcut/about_keys", test_about_keys);
+   g_test_add_func("/shortcut/esc_never_quits", test_esc_never_quits);
    g_test_add_func("/shortcut/header_buttons_do_not_take_focus",
                    test_header_buttons_do_not_take_focus);
    g_test_add_func("/shortcut/shift_jk_pan_slideshow",

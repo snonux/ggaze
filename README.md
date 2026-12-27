@@ -48,7 +48,11 @@ a result and `Enter` to run it. `Esc` closes the menu or help.
 | Key | Action |
 |-----|--------|
 | `h` / `l`, `←` / `→` | previous / next image |
-| `Enter` / `Esc` | grid → large view / one step back (`Esc` twice in the grid quits; `Backspace` goes back without clearing marks) |
+| `Enter` / `Esc` | grid → large view / one step back (`Esc` stops at the starting folder, `Backspace` keeps marks) |
+| `q` | quit (or close the window) |
+| `z` | toggle the 4× loupe. Click or drag to inspect a detail, or move with `Alt+h/j/k/l` |
+| `Space` | hold to see the original at the same zoom and pan, release to see your edit |
+| `Alt+s`, `Alt+d`, `Alt+c` | save, discard or cancel in the unsaved edits dialog |
 | `v`, `Shift+v`, `Ctrl+a` | mark, range-mark, mark all |
 | `d` / `Delete` | trash the marked images (else the current one) to `.Trash`; `u` undoes it |
 | `Shift+d` | delete permanently (asks first, unless it is just the image on screen) |

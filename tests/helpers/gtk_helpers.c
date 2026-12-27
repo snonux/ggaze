@@ -86,29 +86,17 @@ ggtest_fire(GgazeWindow *p_win, const char *c_action) {
    gtk_widget_activate_action(GTK_WIDGET(p_win), c_action, NULL);
 }
 
-/* TRUE iff the button label c_have reads c_want once its mnemonic marker
- * is taken out ("_Discard" reads "Discard"; "__" is a literal underscore).
- * The dialogs' buttons carry mnemonics (vo4); the tests name a button by
- * what the user reads on it. */
+/* Tests name a button by its action. A dialog mnemonic must also
+ * advertise the chord, e.g. "_Discard (Alt+D)". */
 static gboolean
 _label_reads(const char *c_have, const char *c_want) {
-   if (c_have == NULL) {
-      return (FALSE);
+   if (c_have == NULL || c_have[0] != '_') {
+      return (g_strcmp0(c_have, c_want) == 0);
    }
-   while (*c_have != '\0') {
-      if (c_have[0] == '_') {
-         c_have++; /* the marker itself; what follows is the character */
-         if (*c_have == '\0') {
-            break;
-         }
-      }
-      if (*c_have != *c_want) {
-         return (FALSE);
-      }
-      c_have++;
-      c_want++;
-   }
-   return (*c_want == '\0');
+   char    *c_expected = g_strdup_printf("_%s (Alt+%c)", c_want, c_want[0]);
+   gboolean b_match    = g_str_equal(c_have, c_expected);
+   g_free(c_expected);
+   return (b_match);
 }
 
 GtkWidget *

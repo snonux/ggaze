@@ -71,7 +71,10 @@ editing remains a non-goal.
   fails or is superseded.
 - **Hold `Space`** to see the original; release to see the current edit. This
   works with or without the panel (the window binds it), and never touches
-  the mask. A preview rendered from a scaled source compares against that
+  the mask. Comparison keeps zoom and pan and restores the edited view
+  on release. Use `z` to inspect a detail through a movable 4× loupe.
+  Opening it requests a finer source within the 4096 px preview limit.
+  A preview rendered from a scaled source compares against that
   source itself (the same resolution and the same decode), so only the
   presets differ between the two. The original stays up for as long as the
   key is held, also when a render lands meanwhile (a preset toggled under

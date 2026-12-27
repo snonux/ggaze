@@ -63,10 +63,15 @@ void thumbnail_delete(Thumbnail *p_t);
 
 /* Asynchronously get a thumbnail for p_file at ~i_size px (the nearest TMS
  * bucket >= i_size is cached). Returns the GdkTexture via p_cb on the main
- * thread (transfer full in thumbnail_get_finish). */
-void thumbnail_get_async(Thumbnail *p_t, GFile *p_file, int i_size,
-                         GCancellable *p_cancel, GAsyncReadyCallback p_cb,
-                         gpointer p_data);
+ * thread (transfer full in thumbnail_get_finish). The returned task is a
+ * borrowed queue handle, valid on the calling main context until p_cb. */
+GTask *thumbnail_get_async(Thumbnail *p_t, GFile *p_file, int i_size,
+                           GCancellable *p_cancel, GAsyncReadyCallback p_cb,
+                           gpointer p_data);
+
+/* Move a pending request to the front of the decode queue. A request
+ * that has already started simply runs to completion. */
+void thumbnail_prioritize(Thumbnail *p_t, GTask *p_task);
 
 GdkTexture *thumbnail_get_finish(GAsyncResult *p_res, GError **p_err);
 

@@ -66,9 +66,6 @@ typedef enum {
 
 static const char *VIEW_NAMES[] = {"grid", "large", "empty"};
 
-/* How long a second Esc in the grid counts as "yes, quit" (ms). */
-#define GGAZE_ESC_QUIT_WINDOW_MS 2000
-
 struct _GgazeWindow {
    GtkApplicationWindow parent_instance;
    Navigator           *p_nav; /* current folder listing (NULL until open) */
@@ -99,16 +96,16 @@ struct _GgazeWindow {
                             * builds, _init_busy_indicator; NULL without):
                             * a preview render taking a while (8l2) */
    InfoOverlay *p_info;    /* info card + status line over the stack */
-   guint        u_slideshow;  /* slideshow timeout id (0=off) */
-   GtkWidget   *p_loading;    /* the "Loading…" pill over the view */
-   guint        u_loading;    /* its show-after-a-moment timeout id (0=none) */
-   gint64       i_esc_at;     /* monotonic us of the last grid Esc (two-step
-                               * quit), 0 = none */
-   GtkWidget *p_status_page;  /* AdwStatusPage: the "empty" stack child */
-   GFile     *p_browse_root;  /* the folder the last open from outside (CLI,
-                               * `o`/`O`, a drop) landed in (owned, NULL
-                               * before any): the grid's ".." leads back up
-                               * to it from its sub-folders, never above */
+   guint        u_slideshow;   /* slideshow timeout id (0=off) */
+   GtkWidget   *p_loading;     /* the "Loading…" pill over the view */
+   guint        u_loading;     /* its show-after-a-moment timeout id (0=none) */
+   GtkWidget   *p_status_page; /* AdwStatusPage: the "empty" stack child */
+   GFile       *p_browse_root; /* the folder the last open from outside (CLI,
+                                * `o`/`O`, a drop) landed in (owned, NULL
+                                * before any): the grid's ".." leads back up
+                                * to it from its sub-folders, never above */
+   GtkLabel  *p_prev_key;      /* header badges follow the active key mode */
+   GtkLabel  *p_next_key;
    GtkWidget *p_menu_btn;     /* header-bar main menu (F10) */
    GtkWidget *p_header;       /* the header bar; its title widget is the
                                * name-filter entry while that prompt is open */
@@ -497,6 +494,10 @@ _sync_edit_mode(GgazeWindow *p_win) {
 #if GGAZE_HAVE_GEGL
    if (p_win->p_edit_mode != NULL && !p_win->b_disposed) {
       edit_mode_sync(p_win->p_edit_mode, _get_view(p_win) == GGAZE_VIEW_LARGE);
+      gboolean b_edit =
+         edit_mode_get_mode(p_win->p_edit_mode) != GGAZE_KEY_MODE_NONE;
+      gtk_label_set_text(p_win->p_prev_key, b_edit ? "←" : "h");
+      gtk_label_set_text(p_win->p_next_key, b_edit ? "→" : "l");
    }
 #else
    (void)p_win;
@@ -505,6 +506,9 @@ _sync_edit_mode(GgazeWindow *p_win) {
 
 static void
 _set_view(GgazeWindow *p_win, GgazeViewMode e_view) {
+   if (e_view != GGAZE_VIEW_LARGE && p_win->p_viewer != NULL) {
+      ggaze_viewer_set_loupe(GGAZE_VIEWER(p_win->p_viewer), FALSE);
+   }
 #if GGAZE_HAVE_GEGL
    /* A crop / straighten session lives on the large view's canvas: leaving
     * that page (grid, empty) ends it without applying anything -- like Esc,
@@ -520,11 +524,6 @@ _set_view(GgazeWindow *p_win, GgazeViewMode e_view) {
 #endif
    gtk_stack_set_visible_child_name(GTK_STACK(p_win->p_stack),
                                     VIEW_NAMES[e_view]);
-   /* The two-step Esc quit counts two presses in ONE stay in the grid: any
-    * view change starts it over. Its time stamp used to survive the round
-    * trip Esc (hint), Enter, Esc (back to the grid), so the Esc after that
-    * -- the second of an "Esc Esc" out of the large view -- quit. */
-   p_win->i_esc_at = 0;
    /* The enhance side panel is about the image on screen: it is shown only
     * beside the large view and hidden (not closed -- its state survives a
     * `t` round trip) with the grid or the empty page. */
@@ -1016,7 +1015,8 @@ _action_open(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    (void)p_v;
    GgazeWindow   *p_win = GGAZE_WINDOW(p_data);
    GtkFileDialog *p_dlg = gtk_file_dialog_new();
-   gtk_file_dialog_set_title(p_dlg, "Open image");
+   gtk_file_dialog_set_title(p_dlg, "Open image (Esc to cancel)");
+   gtk_file_dialog_set_accept_label(p_dlg, "Open (Enter)");
    GtkFileFilter *p_images = gtk_file_filter_new();
    gtk_file_filter_set_name(p_images, "Images");
    gtk_file_filter_add_mime_type(p_images, "image/*");
@@ -1061,7 +1061,8 @@ _action_open_folder(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    (void)p_v;
    GgazeWindow   *p_win = GGAZE_WINDOW(p_data);
    GtkFileDialog *p_dlg = gtk_file_dialog_new();
-   gtk_file_dialog_set_title(p_dlg, "Open folder");
+   gtk_file_dialog_set_title(p_dlg, "Open folder (Esc to cancel)");
+   gtk_file_dialog_set_accept_label(p_dlg, "Open folder (Enter)");
    gtk_file_dialog_select_folder(p_dlg, GTK_WINDOW(p_win), NULL,
                                  _open_folder_dialog_cb, g_object_ref(p_win));
    g_object_unref(p_dlg);
@@ -1479,22 +1480,33 @@ _action_shortcuts(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    gtk_window_present(p_w);
 }
 
-/* About (menu only, no key): name, version, what it is, where it lives.
+/* About (F2): name, version, what it is, where it lives.
  * The strings repeat data/org.buetow.ggaze.metainfo.xml, which is what a
  * software centre shows. */
 static void
 _action_about(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    (void)p_a;
    (void)p_v;
-   AdwAboutDialog *p_about = ADW_ABOUT_DIALOG(adw_about_dialog_new());
-   adw_about_dialog_set_application_name(p_about, "ggaze");
-   adw_about_dialog_set_application_icon(p_about, "org.buetow.ggaze");
-   adw_about_dialog_set_version(p_about, GGAZE_VERSION);
-   adw_about_dialog_set_comments(
-      p_about, "Fast native image viewer for culling camera shoots");
-   adw_about_dialog_set_website(p_about, "https://codeberg.org/snonux/ggaze");
-   adw_about_dialog_set_license_type(p_about, GTK_LICENSE_GPL_3_0);
-   adw_dialog_present(ADW_DIALOG(p_about), GTK_WIDGET(p_data));
+   AdwDialog *p_about =
+      adw_alert_dialog_new("ggaze " GGAZE_VERSION,
+                           "Fast native image viewer for culling camera shoots"
+                           "\nGNU GPL version 3 or later");
+   GtkWidget *p_links = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+   gtk_widget_set_halign(p_links, GTK_ALIGN_CENTER);
+   GtkWidget *p_site = gtk_link_button_new_with_label(
+      "https://codeberg.org/snonux/ggaze", "_Website (Alt+W)");
+   GtkWidget *p_license = gtk_link_button_new_with_label(
+      "https://www.gnu.org/licenses/gpl-3.0.html", "_License (Alt+L)");
+   gtk_button_set_use_underline(GTK_BUTTON(p_site), TRUE);
+   gtk_button_set_use_underline(GTK_BUTTON(p_license), TRUE);
+   gtk_box_append(GTK_BOX(p_links), p_site);
+   gtk_box_append(GTK_BOX(p_links), p_license);
+   AdwAlertDialog *p_alert = ADW_ALERT_DIALOG(p_about);
+   adw_alert_dialog_set_extra_child(p_alert, p_links);
+   adw_alert_dialog_add_response(p_alert, "close", "Close (Esc)");
+   adw_alert_dialog_set_default_response(p_alert, "close");
+   adw_alert_dialog_set_close_response(p_alert, "close");
+   adw_dialog_present(p_about, GTK_WIDGET(p_data));
 }
 
 /* TRUE iff p_items has something to choose from. Otherwise say so on the
@@ -1544,6 +1556,43 @@ _set_grid_size(GgazeWindow *p_win, int i_size) {
        settings_get_thumbnail_size(p_win->p_settings) != i_sz) {
       settings_set_thumbnail_size(p_win->p_settings, i_sz);
    }
+}
+
+static void
+_action_loupe(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
+   GgazeWindow *p_win = GGAZE_WINDOW(p_data);
+#if GGAZE_HAVE_GEGL
+   if (tool_ctrl_get_tool(p_win->p_tool_ctrl) != GGAZE_TOOL_NONE) {
+      _show_status(p_win, "Finish the tool before using the loupe");
+      return;
+   }
+#endif
+   if (_get_view(p_win) == GGAZE_VIEW_GRID && p_win->p_grid != NULL &&
+       ggaze_grid_get_selected_folder(p_win->p_grid) == NULL) {
+      _action_enter_large(p_a, p_v, p_data);
+   }
+   if (_get_view(p_win) != GGAZE_VIEW_LARGE) {
+      _show_status(p_win, "Select a photo to magnify");
+      return;
+   }
+   GgazeViewer *p_viewer = GGAZE_VIEWER(p_win->p_viewer);
+   const char  *c_name   = g_action_get_name(G_ACTION(p_a));
+   if (!ggaze_viewer_loupe_position(p_viewer, NULL, NULL)) {
+      ggaze_viewer_set_loupe(p_viewer, TRUE);
+#if GGAZE_HAVE_GEGL
+      enhance_ctrl_refine_preview(p_win->p_enhance_ctrl);
+#endif
+      _show_status(p_win,
+                   "4× loupe — click or drag · Alt+h/j/k/l move · z closes");
+   } else if (g_str_equal(c_name, "loupe")) {
+      ggaze_viewer_set_loupe(p_viewer, FALSE);
+      return;
+   }
+   int i_x =
+      g_str_equal(c_name, "loupe-right") - g_str_equal(c_name, "loupe-left");
+   int i_y =
+      g_str_equal(c_name, "loupe-down") - g_str_equal(c_name, "loupe-up");
+   ggaze_viewer_move_loupe(p_viewer, 12 * i_x, 12 * i_y);
 }
 
 static void
@@ -1667,14 +1716,7 @@ _action_info(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    _show_info(GGAZE_WINDOW(p_data));
 }
 
-/* Esc: one contextual step per press, in this order -- stop a running
- * slideshow; cancel a crop/straighten tool; close the edit panel (the edit
- * stays on screen); leave fullscreen; clear marks; large -> grid; and in
- * the grid quit, but only on a SECOND Esc within GGAZE_ESC_QUIT_WINDOW_MS
- * (the first one says so), because `Esc Esc` from the large view is a
- * common "get me out of here" reflex that must not exit the program.
- * docs/ui-and-interactions.md lists the same order.
- *
+/* Esc takes one step back, stopping at the folder opened.
  * Esc NEVER discards an edit (6i2). It used to, one press after closing
  * the panel, with no prompt -- the most common "back out" key silently
  * threw work away. Now the edit survives every Esc: dropping it is x
@@ -1699,7 +1741,7 @@ _back_enhance_step(GgazeWindow *p_win) {
     * rather than dropping it. Only while the panel is on screen: beside the
     * grid it is hidden (not closed, `t` brings it back), and closing an
     * invisible panel would read as an Esc that did nothing -- there Esc
-    * goes straight on to the marks / quit chain. */
+    * goes straight on to the marks / parent-folder steps. */
    if (_get_view(p_win) == GGAZE_VIEW_LARGE &&
        enhance_ctrl_close(p_win->p_enhance_ctrl)) {
       if (enhance_ctrl_is_active(p_win->p_enhance_ctrl)) {
@@ -1713,9 +1755,14 @@ _back_enhance_step(GgazeWindow *p_win) {
 #endif
 
 /* The transient view steps shared by Esc and large-view Backspace. Neither
- * path discards edits; only Esc goes on to clear marks or quit. */
+ * path discards edits; only Esc goes on to clear marks. */
 static gboolean
 _back_view_step(GgazeWindow *p_win) {
+   GgazeViewer *p_viewer = GGAZE_VIEWER(p_win->p_viewer);
+   if (ggaze_viewer_loupe_position(p_viewer, NULL, NULL)) {
+      ggaze_viewer_set_loupe(p_viewer, FALSE);
+      return (TRUE);
+   }
    if (p_win->u_slideshow != 0) {
       _slideshow_stop(p_win, "Slideshow stopped");
       return (TRUE);
@@ -1741,7 +1788,7 @@ _action_back(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
       return;
    }
    /* A name filter still on, its prompt already closed: clear it before
-    * marks and quit. (While the prompt is open, Esc is the entry's own
+    * marks. (While the prompt is open, Esc is the entry's own
     * stop-search and never reaches this action.) */
    if (_filter_clear_applied(p_win)) {
       return;
@@ -1761,14 +1808,7 @@ _action_back(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
       _set_view(p_win, GGAZE_VIEW_GRID);
       return;
    }
-   gint64 i_now = g_get_monotonic_time();
-   if (p_win->i_esc_at != 0 &&
-       i_now - p_win->i_esc_at < (gint64)GGAZE_ESC_QUIT_WINDOW_MS * 1000) {
-      gtk_window_close(GTK_WINDOW(p_win));
-      return;
-   }
-   p_win->i_esc_at = i_now;
-   _show_status(p_win, "Press Esc again or q to quit");
+   _action_parent_folder(p_a, p_v, p_data);
 }
 
 /* The edit panel's selection / strength actions (8i2), one row each: j / k
@@ -1882,6 +1922,9 @@ _ec_get_view(gpointer p_host, gint *p_w, gint *p_h, gint *p_scale) {
    *p_w                = gtk_widget_get_width(p_viewer);
    *p_h                = gtk_widget_get_height(p_viewer);
    *p_scale            = gtk_widget_get_scale_factor(p_viewer);
+   if (ggaze_viewer_loupe_position(GGAZE_VIEWER(p_viewer), NULL, NULL)) {
+      *p_scale *= GGAZE_LOUPE_FACTOR;
+   }
 }
 
 /* A preview render has been pending for a while: the pill over the view
@@ -3504,6 +3547,11 @@ static const GActionEntry ACTIONS[] = {
    {.name = "mark-range", .activate = _action_mark_range},
    {.name = "copy", .activate = _action_copy},
    {.name = "shortcuts", .activate = _action_shortcuts},
+   {.name = "loupe", .activate = _action_loupe},
+   {.name = "loupe-left", .activate = _action_loupe},
+   {.name = "loupe-right", .activate = _action_loupe},
+   {.name = "loupe-up", .activate = _action_loupe},
+   {.name = "loupe-down", .activate = _action_loupe},
    {.name = "zoom-in", .activate = _action_zoom_in},
    {.name = "zoom-out", .activate = _action_zoom_out},
    {.name = "zoom-reset", .activate = _action_zoom_reset},
@@ -3893,7 +3941,7 @@ _action_empty_trash(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
       u_n == 1 ? "" : "s");
    gtk_alert_dialog_set_detail(p_dlg, "This cannot be undone.");
    gtk_alert_dialog_set_buttons(
-      p_dlg, (const char *[]){"_Cancel", "_Empty Trash", NULL});
+      p_dlg, (const char *[]){"_Cancel (Alt+C)", "_Empty Trash (Alt+E)", NULL});
    gtk_alert_dialog_set_cancel_button(p_dlg, 0);
    _EmptyTrashCtx *p_ctx = g_new0(_EmptyTrashCtx, 1);
    p_ctx->p_win          = g_object_ref(p_win);
@@ -3937,7 +3985,16 @@ _show_texture(GgazeWindow *p_win, GdkTexture *p_tex, gboolean b_decoded) {
    if (b_decoded) {
       enhance_ctrl_texture_shown(p_win->p_enhance_ctrl, p_tex);
    }
-   p_tex = enhance_ctrl_override_texture(p_win->p_enhance_ctrl, p_tex);
+   GdkTexture *p_edit =
+      enhance_ctrl_override_texture(p_win->p_enhance_ctrl, NULL);
+   /* Space may be pressed before the first render has a texture. */
+   gboolean b_hold = enhance_ctrl_is_hold_original(p_win->p_enhance_ctrl);
+   if (p_edit != NULL || b_hold) {
+      ggaze_viewer_set_preview(GGAZE_VIEWER(p_win->p_viewer),
+                               p_edit != NULL ? p_edit : p_tex, b_hold);
+      _sync_info_plot(p_win);
+      return;
+   }
 #else
    (void)b_decoded;
 #endif
@@ -4268,6 +4325,8 @@ ggaze_window_finalize(GObject *p_obj) {
  * visual representation without it), the status line, the drop target,
  * the edit panel's preset rows and key badges, and the key-hint bar. */
 static const char _GGAZE_CSS[] =
+   "button.ggaze-header-key, menubutton.ggaze-header-key > button {"
+   " padding-left: 5px; padding-right: 5px; }"
    "/* marked-thumbnail badge (multi-selection). */\n"
    /* A trashed / deleted image's cell: a grey box where the picture was,
     * holding its place in the grid until a refresh (Ctrl+r). Its caption
@@ -4792,15 +4851,35 @@ _init_info_overlay(GgazeWindow *p_win) {
    gtk_window_set_child(GTK_WINDOW(p_win), p_row);
 }
 
-/* Header bar, the grid/large GtkStack (+ its info overlay), and the viewer
- * widget. Split out of ggaze_window_init to keep it under CLAUDE.md's
- * 50-line hard limit (tu0 review round 2, issue 5). */
+/* Use the first listed key, with the shorter F5 for slideshow.
+ * Both navigation arrows still work when the panel owns h and l. */
+static GtkWidget *
+_header_content(const char *c_icon, const char *c_action) {
+   GtkWidget *p_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+   gtk_box_append(GTK_BOX(p_box), gtk_image_new_from_icon_name(c_icon));
+   char       *c_keys = shortcuts_keys_for_action(c_action);
+   char      **a_keys = g_strsplit(c_keys, " / ", 2);
+   const char *c_key  = a_keys[0];
+   if (g_str_equal(c_action, "win.slideshow") && a_keys[1] != NULL) {
+      c_key = a_keys[1];
+   }
+   GtkWidget *p_label = gtk_label_new(c_key);
+   gtk_widget_add_css_class(p_label, "caption");
+   gtk_widget_add_css_class(p_label, "dim-label");
+   gtk_box_append(GTK_BOX(p_box), p_label);
+   g_strfreev(a_keys);
+   g_free(c_keys);
+   return (p_box);
+}
+
 /* One header-bar icon button bound to a win.* action, with the title and
  * live keys from the shortcuts table as its tooltip ("Next image (l / Right)").
  */
 static GtkWidget *
 _header_button(const char *c_icon, const char *c_action) {
-   GtkWidget *p_btn = gtk_button_new_from_icon_name(c_icon);
+   GtkWidget *p_btn = gtk_button_new();
+   gtk_widget_add_css_class(p_btn, "ggaze-header-key");
+   gtk_button_set_child(GTK_BUTTON(p_btn), _header_content(c_icon, c_action));
    /* A click must not move the keyboard focus onto the button: the next
     * Return or Space would press it again instead of reaching the view
     * (Space is "hold to compare"; after a click on Next it changed the
@@ -4815,7 +4894,7 @@ _header_button(const char *c_icon, const char *c_action) {
 
 /* The menu's sections, top to bottom: each a NULL-terminated run of
  * (action, fallback label) pairs. The label shown is the shortcuts table's
- * short label; the fallback serves an action that has no key ("About"). */
+ * short label; every row also shows its bound keys. */
 typedef struct {
    const char *c_action;
    const char *c_fallback;
@@ -4864,6 +4943,7 @@ static const MenuEntry _MENU_VIEW[] = {
    {"win.fullscreen", "Fullscreen"},
    {"win.slideshow", "Slideshow"},
    {"win.info", "Info overlay"},
+   {"win.loupe", "Loupe"},
    {"win.zoom-in", "Zoom in"},
    {"win.zoom-out", "Zoom out"},
    {"win.zoom-reset", "Fit / 100%"},
@@ -4987,18 +5067,22 @@ _build_main_menu(GgazeWindow *p_win) {
 static void
 _init_header_bar(GgazeWindow *p_win) {
    GtkWidget *p_header = adw_header_bar_new();
-   adw_header_bar_pack_start(
-      ADW_HEADER_BAR(p_header),
-      _header_button("go-previous-symbolic", "win.prev"));
-   adw_header_bar_pack_start(ADW_HEADER_BAR(p_header),
-                             _header_button("go-next-symbolic", "win.next"));
+   GtkWidget *p_prev   = _header_button("go-previous-symbolic", "win.prev");
+   GtkWidget *p_next   = _header_button("go-next-symbolic", "win.next");
+   p_win->p_prev_key   = GTK_LABEL(
+      gtk_widget_get_last_child(gtk_button_get_child(GTK_BUTTON(p_prev))));
+   p_win->p_next_key = GTK_LABEL(
+      gtk_widget_get_last_child(gtk_button_get_child(GTK_BUTTON(p_next))));
+   adw_header_bar_pack_start(ADW_HEADER_BAR(p_header), p_prev);
+   adw_header_bar_pack_start(ADW_HEADER_BAR(p_header), p_next);
    adw_header_bar_pack_start(
       ADW_HEADER_BAR(p_header),
       _header_button("view-grid-symbolic", "win.toggle-view"));
    p_win->p_menu_btn = gtk_menu_button_new();
+   gtk_widget_add_css_class(p_win->p_menu_btn, "ggaze-header-key");
    gtk_widget_set_focus_on_click(p_win->p_menu_btn, FALSE); /* as above */
-   gtk_menu_button_set_icon_name(GTK_MENU_BUTTON(p_win->p_menu_btn),
-                                 "open-menu-symbolic");
+   gtk_menu_button_set_child(GTK_MENU_BUTTON(p_win->p_menu_btn),
+                             _header_content("open-menu-symbolic", "win.menu"));
    gtk_menu_button_set_primary(GTK_MENU_BUTTON(p_win->p_menu_btn), TRUE);
    gtk_menu_button_set_popover(GTK_MENU_BUTTON(p_win->p_menu_btn),
                                _build_main_menu(p_win));
@@ -5012,6 +5096,8 @@ _init_header_bar(GgazeWindow *p_win) {
    adw_header_bar_pack_end(
       ADW_HEADER_BAR(p_header),
       _header_button("media-playback-start-symbolic", "win.slideshow"));
+   adw_header_bar_pack_end(ADW_HEADER_BAR(p_header),
+                           _header_button("zoom-in-symbolic", "win.loupe"));
    _init_filter_entry(p_win, p_header);
    gtk_window_set_titlebar(GTK_WINDOW(p_win), p_header);
 }
@@ -5350,13 +5436,12 @@ _report_open_target(GgazeWindow *p_win, GFile *p_arg, gboolean b_is_dir) {
  * _open_build_navigator), so this must not depend on whether it happens to
  * fire (gu0 fresh-context review). Before the teardown/rebuild, so there
  * is no window where new content is already showing but the old overlay is
- * still up. The slideshow and a pending Esc go with the folder. */
+ * still up. The slideshow goes with the folder. */
 static void
 _open_leave_previous(GgazeWindow *p_win) {
    _dismiss_info_for_nav(p_win);
    _slideshow_stop(p_win, NULL);
    _filter_drop(p_win); /* the folder being left takes its filter with it */
-   p_win->i_esc_at = 0;
    _open_reset_existing_nav(p_win);
 }
 

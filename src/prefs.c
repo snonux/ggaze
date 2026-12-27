@@ -122,6 +122,17 @@ _int_set(const GValue *p_val, const GVariantType *p_type, gpointer p_data) {
    return (g_variant_new_int32((gint)g_value_get_double(p_val)));
 }
 
+/* The hints on scalar rows describe the native controls when focused. */
+static void
+_set_title(AdwActionRow *p_row, const char *c_title, const char *c_keys) {
+   adw_preferences_row_set_title(ADW_PREFERENCES_ROW(p_row), c_title);
+   GtkWidget *p_hint = gtk_label_new(c_keys);
+   gtk_widget_add_css_class(p_hint, "dim-label");
+   gtk_widget_add_css_class(p_hint, "caption");
+   gtk_label_set_width_chars(GTK_LABEL(p_hint), 6);
+   adw_action_row_add_prefix(p_row, p_hint);
+}
+
 static GtkWidget *
 _make_combo_row(const char *c_title, const char *c_key, GSettings *p_gs) {
    EnumSpec      *p_spec = _enum_spec_new(p_gs, c_key);
@@ -132,7 +143,7 @@ _make_combo_row(const char *c_title, const char *c_key, GSettings *p_gs) {
       g_free(c_lbl);
    }
    AdwComboRow *p_row = ADW_COMBO_ROW(adw_combo_row_new());
-   adw_preferences_row_set_title(ADW_PREFERENCES_ROW(p_row), c_title);
+   _set_title(ADW_ACTION_ROW(p_row), c_title, "Enter");
    adw_combo_row_set_model(p_row, G_LIST_MODEL(p_list));
    g_object_unref(p_list);
    /* The spec lives as long as the binding (the row). */
@@ -149,7 +160,7 @@ _make_spin_row(const char *c_title, gdouble d_min, gdouble d_max,
    GtkAdjustment *p_adj =
       gtk_adjustment_new(d_min, d_min, d_max, d_step, 0.0, 0.0);
    AdwSpinRow *p_row = ADW_SPIN_ROW(adw_spin_row_new(p_adj, d_step, 0));
-   adw_preferences_row_set_title(ADW_PREFERENCES_ROW(p_row), c_title);
+   _set_title(ADW_ACTION_ROW(p_row), c_title, "↓ ↑");
    if (b_is_int) {
       adw_spin_row_set_digits(p_row, 0);
       g_settings_bind_with_mapping(p_gs, c_key, p_row, "value",
@@ -165,7 +176,7 @@ _make_spin_row(const char *c_title, gdouble d_min, gdouble d_max,
 static GtkWidget *
 _make_switch_row(const char *c_title, const char *c_key, GSettings *p_gs) {
    AdwSwitchRow *p_row = ADW_SWITCH_ROW(adw_switch_row_new());
-   adw_preferences_row_set_title(ADW_PREFERENCES_ROW(p_row), c_title);
+   _set_title(ADW_ACTION_ROW(p_row), c_title, "Space");
    g_settings_bind(p_gs, c_key, p_row, "active", G_SETTINGS_BIND_DEFAULT);
    return (GTK_WIDGET(p_row));
 }
@@ -239,7 +250,12 @@ _list_remove(GtkButton *p_btn, gpointer p_data) {
    }
    p_ctx->p_spec->set(p_ctx->p_spec->p_s, p_cur);
    g_ptr_array_unref(p_cur);
-   _list_refresh(p_ctx->p_spec);
+   /* Keep a held Remove shortcut from acting on the next entry. */
+   ListSpec *p_spec = p_ctx->p_spec;
+   _list_refresh(p_spec);
+   if (!gtk_widget_grab_focus(p_spec->p_add)) {
+      gtk_root_set_focus(gtk_widget_get_root(p_spec->p_group), NULL);
+   }
 }
 
 static void
@@ -253,12 +269,17 @@ _list_move(GtkButton *p_btn, gpointer p_data) {
       g_ptr_array_unref(p_cur);
       return;
    }
-   gpointer p = g_ptr_array_index(p_cur, u);
-   g_ptr_array_remove_index(p_cur, u);
+   /* Removing would run the array's free function on the pair before
+    * reinsertion. A move transfers ownership instead. */
+   gpointer p = g_ptr_array_steal_index(p_cur, u);
    g_ptr_array_insert(p_cur, (guint)i_new, p);
    p_ctx->p_spec->set(p_ctx->p_spec->p_s, p_cur);
    g_ptr_array_unref(p_cur);
-   _list_refresh(p_ctx->p_spec);
+   ListSpec *p_spec = p_ctx->p_spec;
+   _list_refresh(p_spec);
+   if ((guint)i_new < p_spec->p_rows->len) {
+      gtk_widget_grab_focus(g_ptr_array_index(p_spec->p_rows, i_new));
+   }
 }
 
 static void
@@ -268,18 +289,61 @@ _list_edit(GtkButton *p_btn, gpointer p_data) {
    _list_edit_dialog(p_ctx->p_spec, (gint)p_ctx->u_index);
 }
 
+/* Local shortcuts bubble from a row's focused suffixes too. The form
+ * and the search field are outside that row and keep their editing keys. */
+static GtkShortcutController *
+_local_keys(GtkWidget *p_widget) {
+   GtkEventController *p_keys = gtk_shortcut_controller_new();
+   gtk_widget_add_controller(p_widget, p_keys);
+   return (GTK_SHORTCUT_CONTROLLER(p_keys));
+}
+
+static gboolean
+_click_cb(GtkWidget *p_widget, GVariant *p_args, gpointer p_data) {
+   (void)p_widget;
+   (void)p_args;
+   if (gtk_widget_is_sensitive(p_data)) {
+      g_signal_emit_by_name(p_data, "clicked");
+   }
+   return (TRUE);
+}
+
+/* Bind the exact Alt chord printed alongside the button's icon. */
+static GtkWidget *
+_key_button(GtkShortcutController *p_keys, const char *c_icon, guint u_key,
+            const char *c_tip) {
+   GtkWidget *p_btn = gtk_button_new();
+   GtkWidget *p_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 3);
+   gtk_box_append(GTK_BOX(p_box), gtk_image_new_from_icon_name(c_icon));
+   char      *c_key  = g_strdup_printf("Alt+%c", (char)u_key);
+   GtkWidget *p_hint = gtk_label_new(c_key);
+   g_free(c_key);
+   gtk_widget_add_css_class(p_hint, "caption");
+   gtk_widget_add_css_class(p_hint, "dim-label");
+   gtk_box_append(GTK_BOX(p_box), p_hint);
+   gtk_button_set_child(GTK_BUTTON(p_btn), p_box);
+   gtk_widget_add_css_class(p_btn, "flat");
+   gtk_widget_set_tooltip_text(p_btn, c_tip);
+   gtk_accessible_update_property(GTK_ACCESSIBLE(p_btn),
+                                  GTK_ACCESSIBLE_PROPERTY_LABEL, c_tip, -1);
+   gtk_shortcut_controller_add_shortcut(
+      p_keys,
+      gtk_shortcut_new(gtk_keyval_trigger_new(u_key, GDK_ALT_MASK),
+                       gtk_callback_action_new(_click_cb, p_btn, NULL)));
+   return (p_btn);
+}
+
 /* One flat icon suffix button on a row, with its own RowCtx freed with the
  * closure so removing/refreshing rows never leaves dangling callbacks. */
 static GtkWidget *
-_row_button(ListSpec *p_spec, guint u_index, gint i_delta, const char *c_icon,
-            const char *c_tip, GCallback fn) {
+_row_button(GtkShortcutController *p_keys, ListSpec *p_spec, guint u_index,
+            gint i_delta, guint u_key, const char *c_icon, const char *c_tip,
+            GCallback fn) {
    RowCtx *p_ctx  = g_new(RowCtx, 1);
    p_ctx->p_spec  = p_spec;
    p_ctx->u_index = u_index;
    p_ctx->i_delta = i_delta;
-   GtkWidget *p_b = gtk_button_new_from_icon_name(c_icon);
-   gtk_widget_add_css_class(p_b, "flat");
-   gtk_widget_set_tooltip_text(p_b, c_tip);
+   GtkWidget *p_b = _key_button(p_keys, c_icon, u_key, c_tip);
    g_signal_connect_data(p_b, "clicked", fn, p_ctx,
                          (GClosureNotify)_row_ctx_free, 0);
    return (p_b);
@@ -349,18 +413,23 @@ _list_refresh(ListSpec *p_spec) {
       char *c_sub = _row_subtitle(p_spec, u, p_pr->c_value);
       adw_action_row_set_subtitle(p_row, c_sub);
       g_free(c_sub);
+      GtkShortcutController *p_keys = _local_keys(GTK_WIDGET(p_row));
+      GtkWidget             *p_edit =
+         _row_button(p_keys, p_spec, u, 0, GDK_KEY_e, "document-edit-symbolic",
+                     "Edit", G_CALLBACK(_list_edit));
+      adw_action_row_add_suffix(p_row, p_edit);
+      adw_action_row_set_activatable_widget(p_row, p_edit);
+      gtk_widget_set_focusable(GTK_WIDGET(p_row), TRUE);
       adw_action_row_add_suffix(
-         p_row, _row_button(p_spec, u, 0, "document-edit-symbolic", "Edit",
-                            G_CALLBACK(_list_edit)));
+         p_row, _row_button(p_keys, p_spec, u, -1, GDK_KEY_k, "go-up-symbolic",
+                            "Move up", G_CALLBACK(_list_move)));
+      adw_action_row_add_suffix(
+         p_row, _row_button(p_keys, p_spec, u, 1, GDK_KEY_j, "go-down-symbolic",
+                            "Move down", G_CALLBACK(_list_move)));
       adw_action_row_add_suffix(p_row,
-                                _row_button(p_spec, u, -1, "go-up-symbolic",
-                                            "Move up", G_CALLBACK(_list_move)));
-      adw_action_row_add_suffix(
-         p_row, _row_button(p_spec, u, 1, "go-down-symbolic", "Move down",
-                            G_CALLBACK(_list_move)));
-      adw_action_row_add_suffix(
-         p_row, _row_button(p_spec, u, 0, "edit-delete-symbolic", "Remove",
-                            G_CALLBACK(_list_remove)));
+                                _row_button(p_keys, p_spec, u, 0, GDK_KEY_r,
+                                            "edit-delete-symbolic", "Remove",
+                                            G_CALLBACK(_list_remove)));
       adw_preferences_group_add(ADW_PREFERENCES_GROUP(p_spec->p_group),
                                 GTK_WIDGET(p_row));
       g_ptr_array_add(p_spec->p_rows, p_row);
@@ -494,13 +563,17 @@ _edit_confirm_cb(GObject *p_src, GAsyncResult *p_res, gpointer p_data) {
 static GtkWidget *
 _labelled_entry(GtkWidget *p_box, const char *c_label,
                 const char *c_placeholder) {
-   GtkWidget *p_label = gtk_label_new_with_mnemonic(c_label);
+   char *c_text =
+      g_strdup_printf("%s  (Alt+%c)", c_label, g_ascii_tolower(c_label[1]));
+   GtkWidget *p_label = gtk_label_new_with_mnemonic(c_text);
+   g_free(c_text);
    GtkWidget *p_entry = gtk_entry_new();
    gtk_widget_set_halign(p_label, GTK_ALIGN_START);
    gtk_label_set_mnemonic_widget(GTK_LABEL(p_label), p_entry);
    gtk_accessible_update_relation(GTK_ACCESSIBLE(p_entry),
                                   GTK_ACCESSIBLE_RELATION_LABELLED_BY, p_label,
                                   NULL, -1);
+   gtk_entry_set_activates_default(GTK_ENTRY(p_entry), TRUE);
    gtk_entry_set_placeholder_text(GTK_ENTRY(p_entry), c_placeholder);
    gtk_box_append(GTK_BOX(p_box), p_label);
    gtk_box_append(GTK_BOX(p_box), p_entry);
@@ -553,9 +626,9 @@ _list_edit_dialog(ListSpec *p_spec, gint i_index) {
       p_initial != NULL ? "Edit entry" : "Add entry", p_spec->c_description);
    p_ctx->p_dlg = p_dlg;
    adw_alert_dialog_set_extra_child(ADW_ALERT_DIALOG(p_dlg), p_box);
-   adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(p_dlg), "cancel", "Cancel",
-                                  "ok", p_initial != NULL ? "Save" : "Add",
-                                  NULL);
+   adw_alert_dialog_add_responses(
+      ADW_ALERT_DIALOG(p_dlg), "cancel", "Cancel  (Esc)", "ok",
+      p_initial != NULL ? "Save  (Enter)" : "Add  (Enter)", NULL);
    adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(p_dlg), "ok",
                                             ADW_RESPONSE_SUGGESTED);
    adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(p_dlg), "ok");
@@ -576,7 +649,8 @@ _list_add(GtkButton *p_btn, gpointer p_data) {
 }
 
 static GtkWidget *
-_build_list_group(ListSpec *p_spec) {
+_build_list_group(ListSpec *p_spec, GtkShortcutController *p_keys,
+                  guint u_key) {
    p_spec->p_rows  = g_ptr_array_new();
    p_spec->p_group = adw_preferences_group_new();
    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(p_spec->p_group),
@@ -584,9 +658,8 @@ _build_list_group(ListSpec *p_spec) {
    adw_preferences_group_set_description(ADW_PREFERENCES_GROUP(p_spec->p_group),
                                          p_spec->c_description);
    /* "Add" button in the group header suffix. */
-   GtkWidget *p_add = gtk_button_new_from_icon_name("list-add-symbolic");
-   gtk_widget_add_css_class(p_add, "flat");
-   gtk_widget_set_tooltip_text(p_add, "Add entry");
+   GtkWidget *p_add =
+      _key_button(p_keys, "list-add-symbolic", u_key, "Add entry");
    g_signal_connect(p_add, "clicked", G_CALLBACK(_list_add), p_spec);
    p_spec->p_add = p_add;
    adw_preferences_group_set_header_suffix(
@@ -601,12 +674,14 @@ static AdwPreferencesPage *
 _build_general_page(GSettings *p_gs) {
    AdwPreferencesPage *p_page =
       ADW_PREFERENCES_PAGE(adw_preferences_page_new());
-   adw_preferences_page_set_title(p_page, "General");
+   adw_preferences_page_set_title(p_page, "General  (Ctrl+1)");
    adw_preferences_page_set_icon_name(p_page, "preferences-system-symbolic");
 
    AdwPreferencesGroup *p_grp =
       ADW_PREFERENCES_GROUP(adw_preferences_group_new());
    adw_preferences_group_set_title(p_grp, "View");
+   adw_preferences_group_set_description(
+      p_grp, "Tab to focus a setting · Esc to close");
    adw_preferences_group_add(p_grp,
                              _make_combo_row("Sort order", "sort", p_gs));
    adw_preferences_group_add(
@@ -711,14 +786,37 @@ static AdwPreferencesPage *
 _build_lists_page(Settings *p_s, PrefsLists *p_l) {
    AdwPreferencesPage *p_page =
       ADW_PREFERENCES_PAGE(adw_preferences_page_new());
-   adw_preferences_page_set_title(p_page, "Commands");
+   adw_preferences_page_set_title(p_page, "Commands  (Ctrl+2)");
    adw_preferences_page_set_icon_name(p_page, "system-run-symbolic");
+   GtkShortcutController *p_keys = _local_keys(GTK_WIDGET(p_page));
+   adw_preferences_page_set_description(
+      p_page,
+      "Tab to focus an entry · Use its keys on that row · Esc to close");
    _init_lists(p_l, p_s);
    for (guint u = 0; u < p_l->u_n; u++) {
-      adw_preferences_page_add(
-         p_page, ADW_PREFERENCES_GROUP(_build_list_group(&p_l->t_specs[u])));
+      adw_preferences_page_add(p_page,
+                               ADW_PREFERENCES_GROUP(_build_list_group(
+                                  &p_l->t_specs[u], p_keys, GDK_KEY_1 + u)));
    }
    return (ADW_PREFERENCES_PAGE(p_page));
+}
+
+static gboolean
+_show_page_cb(GtkWidget *p_widget, GVariant *p_args, gpointer p_data) {
+   (void)p_args;
+   adw_preferences_dialog_set_visible_page(ADW_PREFERENCES_DIALOG(p_widget),
+                                           p_data);
+   return (TRUE);
+}
+
+static void
+_add_page(AdwPreferencesDialog *p_dlg, GtkShortcutController *p_keys,
+          AdwPreferencesPage *p_page, guint u_key) {
+   adw_preferences_dialog_add(p_dlg, p_page);
+   gtk_shortcut_controller_add_shortcut(
+      p_keys,
+      gtk_shortcut_new(gtk_keyval_trigger_new(u_key, GDK_CONTROL_MASK),
+                       gtk_callback_action_new(_show_page_cb, p_page, NULL)));
 }
 
 AdwPreferencesDialog *
@@ -731,8 +829,9 @@ prefs_build_dialog(Settings *p_settings) {
    /* The list editors' state belongs to this dialog and dies with it. */
    g_object_set_data_full(G_OBJECT(p_win), "ggaze-prefs-lists", p_l,
                           _prefs_lists_free);
-   adw_preferences_dialog_add(p_win, _build_general_page(p_gs));
-   adw_preferences_dialog_add(p_win, _build_lists_page(p_settings, p_l));
+   GtkShortcutController *p_keys = _local_keys(GTK_WIDGET(p_win));
+   _add_page(p_win, p_keys, _build_general_page(p_gs), GDK_KEY_1);
+   _add_page(p_win, p_keys, _build_lists_page(p_settings, p_l), GDK_KEY_2);
    return (p_win);
 }
 

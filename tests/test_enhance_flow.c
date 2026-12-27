@@ -86,6 +86,7 @@
 #include "temp_dir.h"
 #include "transform.h"
 #include "viewer.h"
+#include "wait_until.h"
 #include "window.h"
 
 #include <gdk/gdk.h>
@@ -264,20 +265,26 @@ revert_edits(GgazeWindow *p_win) {
    fire(p_win, "win.edit-revert");
 }
 
+static gboolean
+preview_settled(gpointer p_data) {
+   return (ggaze_window_enhance_is_settled(GGAZE_WINDOW(p_data)));
+}
+
+static gboolean
+edit_cleared(gpointer p_data) {
+   return (!ggaze_window_enhance_is_dirty(GGAZE_WINDOW(p_data)));
+}
+
 /* Pump until no preview work is outstanding (ggaze_window_enhance_is_
- * settled, 5 s at most) and ASSERT that it is: since 8l2 the card
- * thumbnails render AFTER the preview, so a preview landing no longer
+ * settled, 5 s scaled for instrumentation) and ASSERT that it is: since 8l2 the
+ * card thumbnails render AFTER the preview, so a preview landing no longer
  * means the panel's batch is done -- and a batch holds a window ref, which
  * the refcount checks (assert_ref_settled) would read as a leak. The
  * assertion is the point: a wait that ran out silently once hid cards
  * that never started at all (a dropped preview never restarted them). */
 static void
 wait_for_settled(GgazeWindow *p_win) {
-   for (guint u = 0; u < 5000 && !ggaze_window_enhance_is_settled(p_win); u++) {
-      g_main_context_iteration(g_main_context_default(), FALSE);
-      g_usleep(1000);
-   }
-   g_assert_true(ggaze_window_enhance_is_settled(p_win));
+   g_assert_true(ggtest_wait_until(preview_settled, p_win, 5 * G_USEC_PER_SEC));
 }
 
 /* Poll until the viewer's texture pointer differs from p_before (a fresh
@@ -4646,7 +4653,9 @@ test_hidden_panel_in_the_grid_is_inert(void) {
    g_assert_true(ggaze_window_enhance_is_dirty(fx.p_win)); /* kept */
    fire(fx.p_win, "win.back"); /* Esc: the grid's chain, not the panel */
    g_assert_true(find_panel(fx.p_win) == p_panel);
-   g_assert_true(g_str_has_prefix(status_text(fx.p_win), "Press Esc again"));
+   g_assert_true(g_str_has_prefix(status_text(fx.p_win),
+                                  "Already in the folder that was opened"));
+   g_assert_true(ggaze_window_enhance_is_dirty(fx.p_win));
    fire(fx.p_win, "win.enhance"); /* `a`: shows the panel, never closes it */
    ggtest_drain_main(200);
    g_assert_cmpstr(
@@ -8522,7 +8531,17 @@ test_scaled_preview_zoom_and_compare(void) {
    g_assert_true(ggaze_viewer_get_geometry(p_v, &t_g));
    g_assert_cmpint(t_g.i_img_w, ==, TOOL_W);
    assert_scaled_texture(fx.p_win, 100, 75, TOOL_W, TOOL_H);
+   for (int i = 0; i < 6; i++) {
+      ggaze_viewer_zoom_in(p_v);
+   }
+   ggaze_viewer_pan(p_v, 25, -18);
+   GgazeViewerGeom t_zoom;
+   g_assert_true(ggaze_viewer_get_geometry(p_v, &t_zoom));
    ggaze_window_set_hold_original(fx.p_win, TRUE);
+   g_assert_true(ggaze_viewer_get_geometry(p_v, &t_g));
+   g_assert_cmpfloat(t_g.d_scale, ==, t_zoom.d_scale);
+   g_assert_cmpfloat(t_g.d_x, ==, t_zoom.d_x);
+   g_assert_cmpfloat(t_g.d_y, ==, t_zoom.d_y);
    GdkTexture *p_held = ggtest_viewer_texture(fx.p_win);
    g_assert_true(p_held != fx.p_orig && p_held != p_prev);
    assert_scaled_texture(fx.p_win, 100, 75, TOOL_W, TOOL_H);
@@ -8532,10 +8551,52 @@ test_scaled_preview_zoom_and_compare(void) {
                        (gint)tex_px(fx.p_orig, 40, 160, 0)),
                    <=, 3);
    ggaze_window_set_hold_original(fx.p_win, FALSE);
+   g_assert_true(ggaze_viewer_get_geometry(p_v, &t_g));
+   g_assert_cmpfloat(t_g.d_scale, ==, t_zoom.d_scale);
+   g_assert_cmpfloat(t_g.d_x, ==, t_zoom.d_x);
+   g_assert_cmpfloat(t_g.d_y, ==, t_zoom.d_y);
    g_assert_true(ggtest_viewer_texture(fx.p_win) == p_prev);
    g_assert_cmpuint(enhance_ctrl_get_managed_fetch_count(ctrl(fx.p_win)), ==,
                     0);
+   /* Opening the loupe can upgrade an existing scaled preview.
+    * Neither the new render nor Space should move the inspected patch. */
+   enhance_ctrl_set_preview_cap(ctrl(fx.p_win), 0);
+   fire(fx.p_win, "win.loupe");
+   ggaze_viewer_move_loupe(p_v, 25, -10);
+   double d_x, d_y, d_after_x, d_after_y;
+   g_assert_true(ggaze_viewer_loupe_position(p_v, &d_x, &d_y));
+   wait_for_settled(fx.p_win);
+   g_assert_cmpint(gdk_texture_get_width(ggtest_viewer_texture(fx.p_win)), ==,
+                   TOOL_W);
+   for (int i = 0; i < 2; i++) {
+      ggaze_window_set_hold_original(fx.p_win, i == 0);
+      g_assert_true(ggaze_viewer_loupe_position(p_v, &d_after_x, &d_after_y));
+      g_assert_cmpfloat_with_epsilon(d_after_x, d_x, 1e-6);
+      g_assert_cmpfloat_with_epsilon(d_after_y, d_y, 1e-6);
+      g_assert_cmpfloat(ggaze_viewer_get_scale(p_v), ==, t_zoom.d_scale);
+   }
    g_object_unref(p_prev);
+   scaled_fx_close(&fx);
+}
+
+/* Open the loupe before the async source for the first edit lands.
+ * The waiting render needs the new resolution too. */
+static void
+test_loupe_during_decode(void) {
+   ScaledFx fx;
+   scaled_fx_open(&fx, TRUE);
+   GgazeViewer *p_v = large_viewer(fx.p_win);
+   ggaze_viewer_zoom_in(p_v);
+   double d_zoom = ggaze_viewer_get_scale(p_v);
+   ggtest_fire(fx.p_win, "win.enhance-2");
+   ggaze_window_set_hold_original(fx.p_win, TRUE);
+   g_assert_cmpfloat(ggaze_viewer_get_scale(p_v), ==, d_zoom);
+   ggaze_window_set_hold_original(fx.p_win, FALSE);
+   enhance_ctrl_set_preview_cap(ctrl(fx.p_win), 0);
+   ggtest_fire(fx.p_win, "win.loupe");
+   wait_for_settled(fx.p_win);
+   g_assert_cmpint(gdk_texture_get_width(ggtest_viewer_texture(fx.p_win)), ==,
+                   TOOL_W);
    scaled_fx_close(&fx);
 }
 
@@ -8886,6 +8947,9 @@ drop_pending_preview(GgazeWindow *p_win, DropHow e_how) {
       ggtest_drain_main(150);
       GGTEST_ASSERT_DIALOG_UP(GTK_WINDOW(p_win), "Discard");
       g_assert_true(ggtest_click_dialog_button(GTK_WINDOW(p_win), "Discard"));
+      /* A settled renderer alone says nothing about GTK having
+       * dispatched the asynchronous Discard response. */
+      g_assert_true(ggtest_wait_until(edit_cleared, p_win, 5 * G_USEC_PER_SEC));
       break;
    }
 }
@@ -8960,6 +9024,8 @@ add_scaled_preview_tests(void) {
                    test_cards_after_a_discarded_preview);
    g_test_add_func("/enhance_flow/scaled_preview_measures_the_image",
                    test_scaled_preview_measures_the_image);
+   g_test_add_func("/enhance_flow/loupe_during_decode",
+                   test_loupe_during_decode);
    g_test_add_func("/enhance_flow/scaled_preview_zoom_and_compare",
                    test_scaled_preview_zoom_and_compare);
    g_test_add_func("/enhance_flow/crop_on_a_scaled_preview",

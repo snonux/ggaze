@@ -6,7 +6,7 @@
 # backends behind meson feature options, and the generated config header.
 
 project('ggaze', 'c',
-   version : '0.2.3',
+   version : '0.2.4',
    license : 'GPL-3.0-or-later',
    meson_version : '>= 1.1',
    default_options : [

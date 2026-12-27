@@ -324,6 +324,9 @@ gboolean enhance_ctrl_is_settled(EnhanceCtrl *p_ctrl);
  * scaled preview too. Takes effect with the next source built. */
 void enhance_ctrl_set_preview_cap(EnhanceCtrl *p_ctrl, gint i_max_side);
 
+/* Request a finer source for an existing edit if the loupe needs it. */
+void enhance_ctrl_refine_preview(EnhanceCtrl *p_ctrl);
+
 /* The landed source's scale (source pixels per image pixel, (0, 1]);
  * FALSE with none. */
 gboolean enhance_ctrl_get_preview_scale(EnhanceCtrl *p_ctrl, gdouble *pd_scale);

@@ -586,7 +586,7 @@ test_key_labels_one_notation(void) {
 
 /* to4: every action has a vi-style key AND a traditional one. The gaps
  * that were left: copy (y), page moves (Ctrl+b / Ctrl+f), parent folder
- * (Alt+Up, as in Files), zoom on Ctrl+= and the keypad, close (Ctrl+w)
+ * (Alt+Up, as in Files), zoom on Ctrl+= and the keypad
  * and redo (Ctrl+y, with the edit panel open). */
 static void
 test_key_gaps_closed(void) {
@@ -603,7 +603,9 @@ test_key_gaps_closed(void) {
       {GDK_KEY_KP_Add, 0, "win.zoom-in"},
       {GDK_KEY_KP_Subtract, 0, "win.zoom-out"},
       {GDK_KEY_KP_0, 0, "win.zoom-reset"},
-      {GDK_KEY_w, GDK_CONTROL_MASK, "win.quit"},
+      {GDK_KEY_w, GDK_CONTROL_MASK, NULL},
+      {GDK_KEY_q, GDK_CONTROL_MASK, NULL},
+      {GDK_KEY_q, 0, "win.quit"},
       /* ... and the neighbours they must not have taken over. */
       {GDK_KEY_f, 0, "win.fullscreen"},
       {GDK_KEY_Up, 0, "win.cursor-up"},

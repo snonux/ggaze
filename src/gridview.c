@@ -31,12 +31,12 @@
 /* Per-cell data, attached to the GtkPicture via qdata. */
 typedef struct {
    GFile   *p_file;     /* owned ref */
-   GFile   *p_expected; /* the file this thumbnail request is for (owned) */
+   GTask   *p_task;     /* borrowed until _thumb_finish_cb */
+   gboolean b_visible;  /* intersects the last viewport scan */
    gboolean b_done;     /* thumbnail painted for the current size bucket */
-   gboolean b_stale;    /* the file was rewritten while a request was in
+   gboolean b_stale;    /* resize or rewrite while a request was in
                          * flight: ask again when that one lands */
-   GdkTexture *p_ready; /* decoded, held back until every cell before this
-                         * one has its first thumbnail (owned, or NULL) */
+   GdkTexture *p_ready; /* decoded, waiting for earlier visible cells */
 } CellData;
 
 static const char *CELL_DATA_KEY    = "ggaze-cell-data";
@@ -317,7 +317,6 @@ static void
 _cell_data_free(gpointer p_void) {
    CellData *p_d = (CellData *)p_void;
    g_clear_object(&p_d->p_file);
-   g_clear_object(&p_d->p_expected);
    g_clear_object(&p_d->p_ready);
    g_free(p_d);
 }
@@ -343,8 +342,8 @@ _grid_select(GgazeGrid *p_grid, GFile *p_file) {
 
 /* --- thumbnail request --------------------------------------------------- */
 
-static void _request_thumbnail(GtkWidget *p_pic);
-static void _request_folder_preview(GgazeGrid *p_grid, GtkWidget *p_child);
+static void _request_folder_preview(GgazeGrid *p_grid, GtkWidget *p_child,
+                                    GPtrArray *p_visible);
 
 /* The cell's picture, or NULL (a folder cell has none). */
 static GtkWidget *
@@ -353,42 +352,33 @@ _cell_picture(GtkWidget *p_child) {
    return ((p_box != NULL) ? _box_picture(p_box) : NULL);
 }
 
-/* Paint the decoded thumbnails that are waiting, front to back, up to the
- * first cell that is still empty with its request in flight. The pool
- * decodes several files at once and a small one overtakes a big one, so
- * painting each result as it landed filled the grid in scattered order --
- * pictures popping up here and there read as the grid being shuffled.
- * Held back like this the grid fills strictly from the top: everything
- * above the front is final, nothing appears below a gap. A cell that
- * already shows a thumbnail (a re-request after a resize or a rewrite)
- * holds nobody up, nor does one that failed or was never asked for. */
+/* Paint in flow order within the viewport. An unfinished offscreen
+ * thumbnail may already be decoding when we scroll past it. It must
+ * never hold up the new page. Previously painted cells (resize/rewrite)
+ * and failed requests leave no gap. */
 static void
 _paint_ready_step(GgazeGrid *p_grid, GtkWidget *p_child, gpointer p_data) {
    (void)p_grid;
    gboolean  *p_blocked = (gboolean *)p_data;
    GtkWidget *p_pic     = _cell_picture(p_child);
    CellData  *p_d       = (p_pic != NULL) ? _cell_data(p_pic) : NULL;
-   if (*p_blocked || p_d == NULL) {
+   if (p_d == NULL || (*p_blocked && p_d->b_visible)) {
       return;
    }
    if (p_d->p_ready != NULL) {
       gtk_picture_set_paintable(GTK_PICTURE(p_pic),
                                 (GdkPaintable *)p_d->p_ready);
       g_clear_object(&p_d->p_ready);
-   } else if (p_d->p_expected != NULL &&
+   } else if (p_d->b_visible && p_d->p_task != NULL &&
               gtk_picture_get_paintable(GTK_PICTURE(p_pic)) == NULL) {
       *p_blocked = TRUE;
    }
 }
 
 static void
-_paint_ready(GtkWidget *p_pic) {
-   GgazeGrid *p_grid =
-      GGAZE_GRID(gtk_widget_get_ancestor(p_pic, GGAZE_TYPE_GRID));
-   if (p_grid != NULL) {
-      gboolean b_blocked = FALSE;
-      _foreach_cell(p_grid, _paint_ready_step, &b_blocked);
-   }
+_paint_ready(GgazeGrid *p_grid) {
+   gboolean b_blocked = FALSE;
+   _foreach_cell(p_grid, _paint_ready_step, &b_blocked);
 }
 
 /* A request is over (decoded, failed or cancelled): keep its texture for
@@ -396,21 +386,25 @@ _paint_ready(GtkWidget *p_pic) {
  * cells this one was holding up paint. */
 static void
 _thumb_settle(GtkWidget *p_pic, CellData *p_d, GdkTexture *p_tex) {
-   /* Only keep it if this request is still for this cell's file. */
-   if (p_tex != NULL && p_d->p_expected != NULL &&
-       g_file_equal(p_d->p_expected, p_d->p_file)) {
+   GgazeGrid *p_grid =
+      GGAZE_GRID(gtk_widget_get_ancestor(p_pic, GGAZE_TYPE_GRID));
+   p_d->p_task = NULL;
+   if (p_grid == NULL) {
+      return;
+   }
+   /* A cell is tied to one file throughout its lifetime. */
+   if (p_tex != NULL) {
       g_set_object(&p_d->p_ready, p_tex);
       p_d->b_done = TRUE; /* no re-request until the size changes */
    }
-   g_clear_object(&p_d->p_expected);
    if (p_d->b_stale) {
       /* The file was rewritten while this request read it: what it decoded
        * (if anything) is shown until the fresh thumbnail replaces it. */
       p_d->b_stale = FALSE;
       p_d->b_done  = FALSE;
-      _request_thumbnail(p_pic);
+      _queue_visible_thumbnails(p_grid);
    }
-   _paint_ready(p_pic);
+   _paint_ready(p_grid);
 }
 
 static void
@@ -429,7 +423,7 @@ _thumb_finish_cb(GObject *p_src, GAsyncResult *p_res, gpointer p_data) {
     * cancelled grids entirely. */
    GCancellable *p_cancel = g_task_get_cancellable(G_TASK(p_res));
    if (p_cancel != NULL && g_cancellable_is_cancelled(p_cancel)) {
-      g_clear_object(&p_d->p_expected);
+      p_d->p_task = NULL;
       g_object_unref(p_pic);
       return;
    }
@@ -441,51 +435,53 @@ _thumb_finish_cb(GObject *p_src, GAsyncResult *p_res, gpointer p_data) {
    g_object_unref(p_pic);
 }
 
-static void
-_request_thumbnail(GtkWidget *p_pic) {
-   CellData *p_d = _cell_data(p_pic);
-   if (p_d == NULL || p_d->p_file == NULL) {
-      return;
-   }
-   if (p_d->p_expected != NULL || p_d->b_done) {
-      return; /* already in flight, or already painted for this size */
-   }
-   p_d->p_expected = (GFile *)g_object_ref(p_d->p_file);
-   GgazeGrid *p_grid =
-      GGAZE_GRID(gtk_widget_get_ancestor(p_pic, GGAZE_TYPE_GRID));
-   if (p_grid == NULL || p_grid->p_thumb == NULL) {
-      g_clear_object(&p_d->p_expected);
-      return;
-   }
-   thumbnail_get_async(p_grid->p_thumb, p_d->p_file, p_grid->i_size,
-                       p_grid->p_cancel, _thumb_finish_cb, g_object_ref(p_pic));
-}
+/* A scan also covers one page below the viewport, for scrolling down. */
+typedef enum {
+   _OUTSIDE,
+   _VISIBLE,
+   _AHEAD
+} PicturePosition;
 
-/* TRUE iff p_pic is on screen or on the page right below it. Thumbnails are
- * made for the visible cells and one viewport height ahead, so paging or
- * scrolling down lands on pictures that are already there instead of on a
- * page of empty cells -- and no further, so a large folder is still not
- * decoded wholesale. Only ahead, not behind: requests go out in flow order
- * and the grid fills strictly from the top (_paint_ready), so a cell above
- * the viewport that was still waiting would hold back the visible ones. */
-static gboolean
-_picture_is_visible(GgazeGrid *p_grid, GtkWidget *p_pic) {
+static PicturePosition
+_picture_position(GgazeGrid *p_grid, GtkWidget *p_pic) {
    graphene_rect_t t_bounds;
-   if (!gtk_widget_compute_bounds(p_pic, p_grid->p_flow, &t_bounds)) {
-      return (FALSE);
+   if (p_pic == NULL || !gtk_widget_get_visible(p_pic) ||
+       !gtk_widget_compute_bounds(p_pic, p_grid->p_flow, &t_bounds)) {
+      return (_OUTSIDE);
    }
    GtkAdjustment *p_hadjustment = gtk_scrolled_window_get_hadjustment(
       GTK_SCROLLED_WINDOW(p_grid->p_scrolled));
    GtkAdjustment *p_vadjustment = gtk_scrolled_window_get_vadjustment(
       GTK_SCROLLED_WINDOW(p_grid->p_scrolled));
-   double d_left   = gtk_adjustment_get_value(p_hadjustment);
-   double d_top    = gtk_adjustment_get_value(p_vadjustment);
-   double d_right  = d_left + gtk_adjustment_get_page_size(p_hadjustment);
-   double d_page   = gtk_adjustment_get_page_size(p_vadjustment);
-   double d_bottom = d_top + 2.0 * d_page; /* the viewport + one page ahead */
-   return (t_bounds.origin.x < d_right && t_bounds.origin.y < d_bottom &&
-           t_bounds.origin.x + t_bounds.size.width > d_left &&
-           t_bounds.origin.y + t_bounds.size.height > d_top);
+   double d_left  = gtk_adjustment_get_value(p_hadjustment);
+   double d_top   = gtk_adjustment_get_value(p_vadjustment);
+   double d_right = d_left + gtk_adjustment_get_page_size(p_hadjustment);
+   double d_page  = gtk_adjustment_get_page_size(p_vadjustment);
+   if (t_bounds.origin.x >= d_right ||
+       t_bounds.origin.x + t_bounds.size.width <= d_left ||
+       t_bounds.origin.y + t_bounds.size.height <= d_top ||
+       t_bounds.origin.y >= d_top + 2.0 * d_page) {
+      return (_OUTSIDE);
+   }
+   return (t_bounds.origin.y < d_top + d_page ? _VISIBLE : _AHEAD);
+}
+
+static void
+_request_thumbnail(GgazeGrid *p_grid, GtkWidget *p_pic, GPtrArray *p_visible) {
+   CellData       *p_d   = _cell_data(p_pic);
+   PicturePosition e_pos = _picture_position(p_grid, p_pic);
+   p_d->b_visible        = e_pos == _VISIBLE;
+   if (e_pos == _OUTSIDE || p_d->b_done) {
+      return;
+   }
+   if (p_d->p_task == NULL) {
+      p_d->p_task = thumbnail_get_async(p_grid->p_thumb, p_d->p_file,
+                                        p_grid->i_size, p_grid->p_cancel,
+                                        _thumb_finish_cb, g_object_ref(p_pic));
+   }
+   if (p_d->b_visible) {
+      g_ptr_array_add(p_visible, p_d->p_task);
+   }
 }
 
 static gboolean
@@ -496,17 +492,24 @@ _request_visible_idle_cb(gpointer p_data) {
        p_grid->p_cancel == NULL) {
       return (G_SOURCE_REMOVE);
    }
-   GtkWidget *p_child = gtk_widget_get_first_child(p_grid->p_flow);
-   while (p_child != NULL) {
-      /* A placeholder's picture is hidden and has no bounds: nothing is
-       * requested for a file that is gone. */
+   GPtrArray *p_visible = g_ptr_array_new();
+   for (GtkWidget *p_child       = gtk_widget_get_first_child(p_grid->p_flow);
+        p_child != NULL; p_child = gtk_widget_get_next_sibling(p_child)) {
       GtkWidget *p_pic = _cell_picture(p_child);
-      if (p_pic != NULL && _picture_is_visible(p_grid, p_pic)) {
-         _request_thumbnail(p_pic);
+      if (p_pic != NULL) {
+         _request_thumbnail(p_grid, p_pic, p_visible);
+      } else {
+         _request_folder_preview(p_grid, p_child, p_visible);
       }
-      _request_folder_preview(p_grid, p_child);
-      p_child = gtk_widget_get_next_sibling(p_child);
    }
+   /* Include requests made by earlier scans. Promoting in reverse keeps
+    * the queue in reading order ahead of old pages and prefetches. */
+   for (guint u = p_visible->len; u > 0; u--) {
+      thumbnail_prioritize(p_grid->p_thumb,
+                           g_ptr_array_index(p_visible, u - 1));
+   }
+   g_ptr_array_unref(p_visible);
+   _paint_ready(p_grid); /* scrolling may have moved a gap offscreen */
    return (G_SOURCE_REMOVE);
 }
 
@@ -605,9 +608,9 @@ typedef struct {
                     * has found one */
    gboolean b_searching;
    gboolean b_searched; /* finished, whether or not it found one */
-   gboolean b_thumb_inflight;
-   gboolean b_done;  /* asked for a thumbnail at the current size */
-   gboolean b_again; /* the size changed while that request ran */
+   GTask   *p_task;     /* borrowed until _folder_thumb_cb */
+   gboolean b_done;     /* asked for a thumbnail at the current size */
+   gboolean b_again;    /* the size changed while that request ran */
 } FolderThumb;
 
 typedef struct {
@@ -689,7 +692,7 @@ _folder_thumb_cb(GObject *p_src, GAsyncResult *p_res, gpointer p_data) {
    GdkTexture   *p_tex    = thumbnail_get_finish(p_res, &p_err);
    g_clear_error(&p_err);
    if (p_f != NULL) {
-      p_f->b_thumb_inflight = FALSE;
+      p_f->p_task = NULL;
    }
    if (b_drop || p_f == NULL) {
       g_clear_object(&p_tex);
@@ -705,22 +708,22 @@ _folder_thumb_cb(GObject *p_src, GAsyncResult *p_res, gpointer p_data) {
    if (p_f->b_again) {
       p_f->b_again = FALSE;
       p_f->b_done  = FALSE;
-      _request_folder_thumb(p_grid, p_pic, p_f);
+      _queue_visible_thumbnails(p_grid);
    }
    g_object_unref(p_pic);
 }
 
 static void
 _request_folder_thumb(GgazeGrid *p_grid, GtkWidget *p_pic, FolderThumb *p_f) {
-   if (p_f->p_image == NULL || p_f->b_done || p_f->b_thumb_inflight) {
+   if (p_f->p_image == NULL || p_f->b_done || p_f->p_task != NULL) {
       return;
    }
    if (p_grid->p_thumb == NULL || p_grid->p_cancel == NULL) {
       return;
    }
-   p_f->b_thumb_inflight = TRUE;
-   thumbnail_get_async(p_grid->p_thumb, p_f->p_image, p_grid->i_size,
-                       p_grid->p_cancel, _folder_thumb_cb, g_object_ref(p_pic));
+   p_f->p_task = thumbnail_get_async(p_grid->p_thumb, p_f->p_image,
+                                     p_grid->i_size, p_grid->p_cancel,
+                                     _folder_thumb_cb, g_object_ref(p_pic));
 }
 
 static void
@@ -757,7 +760,7 @@ _folder_found_cb(GObject *p_src, GAsyncResult *p_res, gpointer p_data) {
       return;
    }
    p_f->p_image = p_image;
-   _request_folder_thumb(p_grid, p_pic, p_f);
+   _queue_visible_thumbnails(p_grid);
    g_object_unref(p_pic);
 }
 
@@ -780,13 +783,15 @@ _start_folder_search(GgazeGrid *p_grid, GtkWidget *p_pic, FolderThumb *p_f,
 }
 
 static void
-_request_folder_preview(GgazeGrid *p_grid, GtkWidget *p_child) {
+_request_folder_preview(GgazeGrid *p_grid, GtkWidget *p_child,
+                        GPtrArray *p_visible) {
    GtkWidget *p_pic = _folder_pic(p_child);
    if (p_pic == NULL || p_grid->p_thumb == NULL) {
       return;
    }
-   GtkWidget *p_slot = gtk_widget_get_parent(p_pic);
-   if (p_slot == NULL || !_picture_is_visible(p_grid, p_slot)) {
+   GtkWidget      *p_slot = gtk_widget_get_parent(p_pic);
+   PicturePosition e_pos  = _picture_position(p_grid, p_slot);
+   if (e_pos == _OUTSIDE) {
       return;
    }
    FolderThumb *p_f = _folder_thumb(p_pic);
@@ -795,6 +800,9 @@ _request_folder_preview(GgazeGrid *p_grid, GtkWidget *p_child) {
    }
    if (p_f->p_image != NULL) {
       _request_folder_thumb(p_grid, p_pic, p_f);
+      if (e_pos == _VISIBLE && p_f->p_task != NULL) {
+         g_ptr_array_add(p_visible, p_f->p_task);
+      }
       return;
    }
    if (p_f->b_searched) {
@@ -823,7 +831,7 @@ _resize_folder_slot(GgazeGrid *p_grid, GtkWidget *p_child) {
       return;
    }
    p_f->b_done = FALSE;
-   if (p_f->b_thumb_inflight) {
+   if (p_f->p_task != NULL) {
       p_f->b_again = TRUE;
    }
 }
@@ -1436,6 +1444,7 @@ ggaze_grid_refresh(GgazeGrid *p_grid) {
    g_hash_table_unref(st_rc.p_cells);
    g_hash_table_unref(st_rc.p_wanted);
    g_ptr_array_unref(p_wanted);
+   _queue_visible_thumbnails(p_grid);
    /* A highlight resting on a folder cell that is still there stays: only
     * a cursor move takes it back to navigator.current. */
    GtkWidget *p_sel = _selected_cell(p_grid);
@@ -1456,7 +1465,7 @@ _refresh_modified_step(GgazeGrid *p_grid, GtkWidget *p_child, gpointer p_data) {
       return;
    }
    p_d->b_done  = FALSE;
-   p_d->b_stale = (p_d->p_expected != NULL);
+   p_d->b_stale = (p_d->p_task != NULL);
 }
 
 /* Update every cell's "ggaze-marked" badge from the navigator's mark set
@@ -1726,7 +1735,8 @@ _resize_cell_step(GgazeGrid *p_grid, GtkWidget *p_child, gpointer p_data) {
    GtkWidget *p_pic = _box_picture(p_box);
    CellData  *p_d   = (p_pic != NULL) ? _cell_data(p_pic) : NULL;
    if (p_d != NULL) {
-      p_d->b_done = FALSE;
+      p_d->b_stale = p_d->p_task != NULL;
+      p_d->b_done  = FALSE;
    }
    gtk_widget_set_size_request(p_box, p_grid->i_size + 4, p_grid->i_size + 18);
 }

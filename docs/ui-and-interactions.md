@@ -64,14 +64,11 @@ The **KISS** part — things gthumb has that ggaze deliberately drops:
   work runs on a worker thread, in key-press order; the UI never waits for
   it, and each file is greyed as it actually leaves the disk. `u` (and a
   folder change, Empty Trash) first wait for removals still in flight.
-- **Thumbnails one page ahead**: the grid makes thumbnails for the visible
-  cells and for one viewport height below them, so `PageDown` / scrolling
-  down lands on pictures that are already there.
-- **Thumbnails fill from the top**: a decoded thumbnail is not painted while
-  a cell before it still waits for its first one, so the grid fills in
-  order and nothing above the fill front changes again. Cells are kept
-  across a folder rescan (new, removed and moved ones aside), so a folder
-  being written to does not blank the grid.
+- Visible photos and folder previews get first priority on every scroll,
+  resize or grid change. Running decodes finish, then workers take visible
+  cells before prefetching the next page. Unfinished cells above the
+  viewport no longer delay painting the current page. Folder rescans keep
+  unchanged thumbnails.
 - **Drag-and-drop**: drop a file or a folder onto the window to open it — a
   folder opens the grid; a file opens it (large view, parent folder as
   navigator); multiple files open the first file's folder in the grid with the
@@ -189,7 +186,10 @@ the table in `shortcuts.c` binds is not written here.
 | `g` / `Home`   | first image |
 | `Shift+g` / `End` | last image |
 | `Enter`        | grid → large (open highlighted) |
-| `Esc`          | one step back: stop slideshow → cancel a crop/straighten tool → close the edit panel (the edit stays; large view only — beside the grid the panel is hidden and `Esc` skips it) → leave fullscreen → clear a name filter whose prompt is already closed → clear marks → large → grid; in the grid a second `Esc` within 2 s quits (the order `_action_back` in window.c implements). While the `/` prompt is open, `Esc` is the prompt's own key: it clears the filter and closes the prompt, and this chain does not run. **`Esc` never discards an edit** — `x` does |
+| `Esc`          | back one step, stopping at the folder you opened. Never quits |
+| `z` | toggle the 4× loupe. Click or drag over a detail to inspect it |
+| `Alt+h` / `Alt+j` / `Alt+k` / `Alt+l` | move the loupe left / down / up / right |
+| `F2` | About ggaze. Use `Alt+w` for the website, `Alt+l` for the license or `Esc` to close |
 | `t`            | toggle grid ↔ large |
 | `+` / `=`, `Ctrl++` / `Ctrl+=`, `keypad +` | zoom in (large) / grow thumbnails (grid) |
 | `-` / `_`, `Ctrl+-`, `keypad -` | zoom out (large) / shrink thumbnails (grid) |
@@ -224,18 +224,19 @@ the table in `shortcuts.c` binds is not written here.
 | `,` / `Ctrl+,` | preferences (destinations, editors, scripts, presets, sort, …) |
 | `F10`          | main menu: every action that needs no mode, each labelled with its keys (the edit entries only in a build with GEGL) |
 | `?` / `F1`     | shortcuts overlay |
-| `q` / `Ctrl+q` / `Ctrl+w` | quit |
+| `q` | quit |
 
 
-`Esc` is *contextual back*, one step per press, in the order of its row
-above: a running slideshow stops; a crop / straighten tool is cancelled; an
-open edit panel closes (the edit stays); fullscreen is left; a name filter
-whose prompt is already closed is cleared (the status line says so); marks
-are cleared (the status line says how many, and that `Backspace` goes back
-without clearing them); the large view returns to the grid; and in the
-grid a second `Esc` within a moment quits. While the `/` prompt itself is
-open, `Esc` clears that filter and closes the prompt instead of taking any
-of these steps. `q` always quits outright.
+`Esc` closes the active prompt or loupe, stops a slideshow, cancels
+crop or straighten, closes the edit panel while keeping the edit, leaves
+fullscreen, clears an applied filter or marks, returns to the grid, then
+goes up one folder per press. It stops at the folder you opened.
+`Backspace` keeps marks. Use `q` or close the window to quit.
+
+Hold `Space` to compare at the current zoom and pan, including through the
+loupe. The loupe requests a more detailed edit preview where available
+(up to 4096 pixels on the long side). Export uses full resolution.
+Opening crop or straighten closes the loupe so the tool owns the drag.
 
 Caps Lock never turns a letter into its Shift chord: with it on, `h` still
 moves the crop rectangle (`Shift+h` grows it), `a` is still the tool's
@@ -704,7 +705,7 @@ image's histogram.
   navigation (re-previewed and its Save target renamed for the new image)
   and is **hidden** with the grid, back with the large view — while hidden
   it is no key mode: digits do nothing, `x` says it works in the large
-  view, `Esc` goes straight on to the grid's marks / quit steps.
+  view, `Esc` goes straight on to the grid's marks / parent-folder steps.
 - **Preset strength (8i2).** A preset may have **one tunable number** —
   Brightness's exposure, Contrast's contrast, Saturation's scale, Cool's
   exposure, Sharpen's amount, Denoise's iterations (Auto-fix and Warm have
@@ -1022,8 +1023,15 @@ Hotkeys are not hidden — each is printed on the element it triggers:
   the long descriptions),
   `Show original (hold)   Space`, `Slideshow   S`, `Trash   d`, `Delete   D`,
   `Preferences …   ,`, `Fullscreen   f`.
-- **Header-bar buttons** show the key in the tooltip (plus an underline
-  mnemonic where GTK draws one).
+- **Header-bar buttons** show a key beside the icon and all bindings
+  in the tooltip.
+- In the unsaved edit dialog use `Alt+c` to cancel, `Alt+d` to discard
+  or `Alt+s` to save a copy. Confirmation dialogs show `Alt+d` for delete
+  and `Alt+e` for empty trash.
+- In Preferences use `Ctrl+1` for General and `Ctrl+2` for Commands.
+  `Alt+1` through `Alt+4` add a destination, program, script or preset.
+  Focus an entry and use `Alt+e` to edit, `Alt+k` or `Alt+j` to move it
+  or `Alt+r` to remove it. Enter confirms an entry and Esc cancels.
 - **Popup** entries (move / open-in / scripts) and the edit panel's
   preset cards lead with the hotkey: `1  irregular ninja`, `1  GIMP`,
   `1  usbimport`, `1  Auto-fix`; the panel's other buttons carry a key
@@ -1049,16 +1057,12 @@ buttons and their hotkeys:
 
 | Element            | Hotkey        |
 |--------------------|---------------|
-| prev / next        | `h` / `l`     |
-| zoom fit / 100%    | `0`           |
-| zoom in / out      | `+` / `-`     |
+| prev / next        | `h` / `l` or `←` / `→` while editing |
 | toggle grid/large  | `t`           |
-| open file          | `o`           |
-| slideshow          | `S`           |
+| loupe              | `z`           |
+| slideshow          | `F5` / `Shift+s` |
 | fullscreen         | `f`           |
-| info overlay       | `i`           |
 | app menu           | `F10`         |
-| preferences        | `,`           |
 
 App menu (via `F10`) items — each reachable by arrows + `Enter` and by
 click, each labelled with its keys, in six sections: Open image, Open
@@ -1067,7 +1071,7 @@ program, Run script, Edit panel, Crop, Straighten, Rotate left / right, Save
 edited copy, Revert all edits, Undo / Redo edit · Trash, Delete permanently,
 Undo, Empty Trash · First / Last image, Mark / unmark, Mark range, Mark all
 · Toggle large / grid, Filter by name, Fullscreen, Slideshow, Info overlay,
-Zoom in / out,
+Loupe, Zoom in / out,
 Fit / 100% · Preferences, Keyboard shortcuts, About ggaze, Quit. The list
 is one table in `window.c` (`_MENU_SECTIONS`); the labels and keys come
 from the shortcuts table. Sort order, background colour and the

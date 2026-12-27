@@ -18,11 +18,14 @@
 #include "temp_dir.h"
 #include "gtk_helpers.h"
 
+#include <fcntl.h>
 #include <gdk/gdk.h>
 #include <gio/gio.h>
 #include <glib.h>
 #include <glib/gstdio.h>
 #include <gtk/gtk.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 /* --- helpers ------------------------------------------------------------ */
 
@@ -368,6 +371,78 @@ test_browse_sub_folders(void) {
    ggtest_drain_main(300);
    ggtest_cleanup_temp_dir(c_root);
    g_free(c_sub);
+}
+
+/* Hold the first screen's workers in cache reads. Scroll to the bottom
+ * and free just one worker. It must take the new screen ahead of queued
+ * prefetches, and a pending cell at the top must not block painting. */
+static void
+test_grid_scroll_priority(void) {
+   char  *c_dir = make_large_folder(80);
+   GFile *p_dir = g_file_new_for_path(c_dir);
+   char  *a_entries[24];
+   for (guint u = 0; u < G_N_ELEMENTS(a_entries); u++) {
+      char  *c_name  = g_strdup_printf("image-%02u.jpg", u);
+      GFile *p_file  = g_file_get_child(p_dir, c_name);
+      a_entries[u]   = thumbnail_cache_path(p_file, 128);
+      char *c_parent = g_path_get_dirname(a_entries[u]);
+      g_assert_cmpint(g_mkdir_with_parents(c_parent, 0700), ==, 0);
+      g_assert_cmpint(mkfifo(a_entries[u], 0600), ==, 0);
+      g_free(c_parent);
+      g_object_unref(p_file);
+      g_free(c_name);
+   }
+
+   Navigator *p_nav   = navigator_new(p_dir, GGAZE_SORT_NAME, FALSE, FALSE);
+   Thumbnail *p_thumb = thumbnail_new();
+   GgazeGrid *p_grid  = GGAZE_GRID(ggaze_grid_new(p_nav, p_thumb, 128, FALSE));
+   GtkWindow *p_win   = GTK_WINDOW(gtk_window_new());
+   gtk_window_set_child(p_win, GTK_WIDGET(p_grid));
+   gtk_window_set_default_size(p_win, 600, 400);
+   gtk_window_present(p_win);
+   ggtest_drain_main(300);
+
+   /* An open writer proves this FIFO has a reader. Keep the writer open
+    * until the second viewport scan has run. */
+   int   i_fd   = -1;
+   guint u_held = 0;
+   for (guint u = 0; u < G_N_ELEMENTS(a_entries); u++) {
+      i_fd = g_open(a_entries[u], O_WRONLY | O_NONBLOCK, 0);
+      if (i_fd >= 0) {
+         u_held = u;
+         break;
+      }
+   }
+   g_assert_cmpint(i_fd, >=, 0);
+   GtkWidget *p_last = grid_picture(p_grid, 79);
+   GtkWidget *p_scroll =
+      gtk_widget_get_ancestor(p_last, GTK_TYPE_SCROLLED_WINDOW);
+   GtkAdjustment *p_adj =
+      gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(p_scroll));
+   gtk_adjustment_set_value(p_adj, gtk_adjustment_get_upper(p_adj));
+   ggtest_drain_main(200);
+   g_assert_cmpint(g_unlink(a_entries[u_held]), ==, 0);
+   close(i_fd);
+   gboolean b_painted = wait_for_paintable(p_last, 3000);
+
+   ggaze_grid_detach(p_grid);
+   gtk_window_destroy(p_win);
+   thumbnail_delete(p_thumb);
+   navigator_delete(p_nav);
+   g_object_unref(p_dir);
+   /* Release any remaining readers and keep the cache free of FIFOs. */
+   for (guint u = 0; u < G_N_ELEMENTS(a_entries); u++) {
+      if (u != u_held) {
+         int i_writer = g_open(a_entries[u], O_RDWR | O_NONBLOCK, 0);
+         g_assert_cmpint(i_writer, >=, 0);
+         g_assert_cmpint(g_unlink(a_entries[u]), ==, 0);
+         close(i_writer);
+      }
+      g_free(a_entries[u]);
+   }
+   ggtest_drain_main(300);
+   ggtest_cleanup_temp_dir(c_dir);
+   g_assert_true(b_painted);
 }
 
 /* Thumbnails are made one page ahead of the viewport: a cell on the page
@@ -829,6 +904,7 @@ main(int i_argc, char **c_argv) {
                    test_grid_step_skips_placeholders);
    g_test_add_func("/grid/page_and_shift_select",
                    test_grid_page_and_shift_select);
+   g_test_add_func("/grid/scroll_priority", test_grid_scroll_priority);
    g_test_add_func("/grid/loads_one_page_ahead",
                    test_grid_loads_one_page_ahead);
    return (g_test_run());

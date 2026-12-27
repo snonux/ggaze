@@ -374,7 +374,6 @@ test_prefs_row_title_is_plain_text(void) {
    settings_delete(p_cfg);
 }
 
-#if GGAZE_HAVE_GEGL
 /* The first AdwActionRow titled c_title under p_root, or NULL. */
 static GtkWidget *
 find_row(GtkWidget *p_root, const char *c_title) {
@@ -411,6 +410,86 @@ find_tip_button(GtkWidget *p_root, const char *c_tip) {
    return (NULL);
 }
 
+/* Read the same trigger and invoke the same action as the focused row.
+ * Keep a ref during activation since moving rebuilds all the list rows. */
+static void
+press_local_key(GtkWidget *p_widget, guint u_key, GdkModifierType e_mods) {
+   GListModel  *p_ctrls = gtk_widget_observe_controllers(p_widget);
+   GtkShortcut *p_match = NULL;
+   for (guint u = 0; u < g_list_model_get_n_items(p_ctrls); u++) {
+      GObject *p_ctrl = g_list_model_get_item(p_ctrls, u);
+      if (GTK_IS_SHORTCUT_CONTROLLER(p_ctrl)) {
+         GListModel *p_keys = G_LIST_MODEL(p_ctrl);
+         for (guint j = 0; j < g_list_model_get_n_items(p_keys); j++) {
+            GtkShortcut        *p_key = g_list_model_get_item(p_keys, j);
+            GtkShortcutTrigger *p_t   = gtk_shortcut_get_trigger(p_key);
+            if (GTK_IS_KEYVAL_TRIGGER(p_t) &&
+                gtk_keyval_trigger_get_keyval(GTK_KEYVAL_TRIGGER(p_t)) ==
+                   u_key &&
+                gtk_keyval_trigger_get_modifiers(GTK_KEYVAL_TRIGGER(p_t)) ==
+                   e_mods) {
+               g_assert_null(p_match);
+               p_match = g_object_ref(p_key);
+            }
+            g_object_unref(p_key);
+         }
+      }
+      g_object_unref(p_ctrl);
+   }
+   g_object_unref(p_ctrls);
+   g_assert_nonnull(p_match);
+   g_assert_true(gtk_shortcut_action_activate(gtk_shortcut_get_action(p_match),
+                                              GTK_SHORTCUT_ACTION_EXCLUSIVE,
+                                              p_widget, NULL));
+   g_object_unref(p_match);
+}
+
+static void
+test_prefs_move_entry(void) {
+   Settings  *p_cfg = settings_new();
+   GSettings *p_gs  = settings_get_gsettings(p_cfg);
+   GVariant  *p_in  = g_variant_new_parsed("[('A', '/a'), ('B', '/b')]");
+   g_assert_true(g_settings_set_value(p_gs, "destinations", p_in));
+   GgazeWindow          *p_win       = new_window();
+   AdwPreferencesDialog *p_dlg       = prefs_build_dialog(p_cfg);
+   gboolean              b_finalized = FALSE;
+   g_object_weak_ref(G_OBJECT(p_dlg), note_finalized, &b_finalized);
+   adw_dialog_present(ADW_DIALOG(p_dlg), GTK_WIDGET(p_win));
+   ggtest_drain_main(200);
+   press_local_key(GTK_WIDGET(p_dlg), GDK_KEY_2, GDK_CONTROL_MASK);
+   ggtest_drain_main(200);
+   GtkWidget *p_row = find_row(GTK_WIDGET(p_dlg), "A");
+   g_assert_nonnull(p_row);
+   GtkWidget *p_down = find_tip_button(p_row, "Move down");
+   g_assert_nonnull(p_down);
+   g_assert_true(gtk_widget_get_mapped(p_down));
+   GtkWidget *p_hint =
+      gtk_widget_get_last_child(gtk_button_get_child(GTK_BUTTON(p_down)));
+   g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(p_hint)), ==, "Alt+j");
+   g_signal_emit_by_name(p_down, "clicked");
+   GVariant *p_now = g_settings_get_value(p_gs, "destinations");
+   GVariant *p_expect =
+      g_variant_ref_sink(g_variant_new_parsed("[('B', '/b'), ('A', '/a')]"));
+   g_assert_true(g_variant_equal(p_now, p_expect));
+   g_variant_unref(p_expect);
+   g_variant_unref(p_now);
+   p_row = find_row(GTK_WIDGET(p_dlg), "A");
+   g_assert_true(gtk_widget_is_focus(p_row));
+   press_local_key(p_row, GDK_KEY_k, GDK_ALT_MASK);
+   p_now = g_settings_get_value(p_gs, "destinations");
+   p_expect =
+      g_variant_ref_sink(g_variant_new_parsed("[('A', '/a'), ('B', '/b')]"));
+   g_assert_true(g_variant_equal(p_now, p_expect));
+   g_variant_unref(p_expect);
+   g_variant_unref(p_now);
+   adw_dialog_close(ADW_DIALOG(p_dlg));
+   g_assert_true(wait_for_finalized(&b_finalized));
+   destroy_window_and_wait(p_win);
+   g_settings_reset(p_gs, "destinations");
+   settings_delete(p_cfg);
+}
+
+#if GGAZE_HAVE_GEGL
 /* Store u_n presets "P1" .. "P<u_n>" and present a dialog over them on
  * p_win (a dialog's pages only join its widget tree once presented);
  * close_dialog takes it down. */
@@ -549,7 +628,8 @@ entry_form_find(EntryForm *p_form) {
    GtkWidget *p_value_label = gtk_widget_get_next_sibling(p_name);
    g_assert_true(GTK_IS_LABEL(p_name_label));
    g_assert_true(GTK_IS_LABEL(p_value_label));
-   g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(p_name_label)), ==, "Name");
+   g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(p_name_label)), ==,
+                   "Name  (Alt+n)");
    g_assert_true(gtk_label_get_mnemonic_widget(GTK_LABEL(p_name_label)) ==
                  p_name);
    GtkWidget *p_value = gtk_widget_get_next_sibling(p_value_label);
@@ -596,11 +676,20 @@ test_prefs_preset_graph_is_checked(void) {
    g_assert_nonnull(p_group);
    GtkWidget *p_add = find_tip_button(p_group, "Add entry");
    g_assert_nonnull(p_add);
-   g_signal_emit_by_name(p_add, "clicked");
+   press_local_key(GTK_WIDGET(p_dlg), GDK_KEY_2, GDK_CONTROL_MASK);
+   ggtest_drain_main(200);
+   AdwPreferencesPage *p_page = adw_preferences_dialog_get_visible_page(p_dlg);
+   press_local_key(GTK_WIDGET(p_page), GDK_KEY_4, GDK_ALT_MASK);
    ggtest_drain_main(200);
    EntryForm t_form;
    entry_form_find(&t_form);
-   g_assert_cmpstr(gtk_label_get_text(t_form.p_value_label), ==, "GEGL graph");
+   g_assert_cmpstr(adw_alert_dialog_get_response_label(t_form.p_dlg, "cancel"),
+                   ==, "Cancel  (Esc)");
+   g_assert_cmpstr(adw_alert_dialog_get_response_label(t_form.p_dlg, "ok"), ==,
+                   "Add  (Enter)");
+   g_assert_true(gtk_entry_get_activates_default(GTK_ENTRY(t_form.p_name)));
+   g_assert_cmpstr(gtk_label_get_text(t_form.p_value_label), ==,
+                   "GEGL graph  (Alt+g)");
    gtk_editable_set_text(t_form.p_name, "Mine");
    assert_graph_hint(&t_form, "gegl:saturation scale=1.3", NULL);
    assert_graph_hint(&t_form, "gegl:saturaton scale=1.3",
@@ -652,6 +741,7 @@ main(int i_argc, char **c_argv) {
    enhancer_babl_ready();
 #endif
 
+   g_test_add_func("/settings/prefs_move_entry", test_prefs_move_entry);
    g_test_add_func("/settings/window_thumbnail_size",
                    test_window_uses_thumbnail_size);
    g_test_add_func("/settings/preferences_action_present",

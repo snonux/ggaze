@@ -440,6 +440,40 @@ drag_gesture_of(GgazeViewer *p_v) {
 }
 
 static void
+test_loupe(void) {
+   ViewerFx fx;
+   fx_open(&fx);
+   GgazeViewer *p_v = fx.p_viewer;
+   ggaze_viewer_zoom_in(p_v);
+   g_assert_false(ggaze_viewer_loupe_position(p_v, NULL, NULL));
+   ggtest_fire(fx.p_win, "win.loupe");
+   double d_x, d_y, d_start_x, d_start_y;
+   g_assert_true(ggaze_viewer_loupe_position(p_v, &d_start_x, &d_start_y));
+   ggtest_fire(fx.p_win, "win.loupe-right");
+   ggtest_fire(fx.p_win, "win.loupe-up");
+   g_assert_true(ggaze_viewer_loupe_position(p_v, &d_x, &d_y));
+   g_assert_cmpfloat(d_x, >, d_start_x);
+   g_assert_cmpfloat(d_y, <, d_start_y);
+   GtkGesture *p_drag = drag_gesture_of(p_v);
+   g_signal_emit_by_name(p_drag, "drag-begin", d_start_x, d_start_y);
+   g_signal_emit_by_name(p_drag, "drag-update", -20.0, 30.0);
+   g_signal_emit_by_name(p_drag, "drag-end", -20.0, 30.0);
+   ggtest_drain_main(50);
+   g_assert_true(ggaze_viewer_loupe_position(p_v, &d_x, &d_y));
+   g_assert_cmpfloat_with_epsilon(d_x, d_start_x - 20, 1e-6);
+   g_assert_cmpfloat_with_epsilon(d_y, d_start_y + 30, 1e-6);
+   ggaze_viewer_get_pan(p_v, &d_x, &d_y);
+   g_assert_cmpfloat(d_x, ==, 0);
+   g_assert_cmpfloat(d_y, ==, 0);
+   ggtest_fire(fx.p_win, "win.back");
+   g_assert_false(ggaze_viewer_loupe_position(p_v, NULL, NULL));
+   g_assert_cmpstr(
+      gtk_stack_get_visible_child_name(ggaze_window_get_stack(fx.p_win)), ==,
+      "large");
+   fx_close(&fx);
+}
+
+static void
 overlay_drag_cb(GgazeViewerDragPhase e_phase, gdouble d_x, gdouble d_y,
                 gpointer p_data) {
    (void)e_phase;
@@ -1021,6 +1055,7 @@ main(int i_argc, char **c_argv) {
                    test_zoom_out_action_decreases_scale);
    g_test_add_func("/viewer/zoom_in_then_out_round_trips",
                    test_zoom_in_then_out_round_trips);
+   g_test_add_func("/viewer/loupe", test_loupe);
    g_test_add_func("/viewer/toggle_fit_100", test_toggle_fit_100);
    g_test_add_func("/viewer/scaled_texture_keeps_the_image_geometry",
                    test_scaled_texture_keeps_the_image_geometry);

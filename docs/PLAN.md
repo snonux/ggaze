@@ -23,10 +23,14 @@ No library, no database, no sidecars.
 
 - **Grid** — thumbnail overview of the whole folder, keyboard-navigable;
   thumbnails resize with `+`/`-` and the grid reflows to fit.
-- **Large** — single picture with zoom/pan, fullscreen, slideshow.
+  Visible cells take priority over background thumbnail work.
+- **Large** — single picture with zoom/pan, fullscreen and slideshow.
+  `z` toggles a movable 4× loupe. Hold `Space` to compare edits at the
+  current zoom and pan.
 
 Switch with `Enter` (grid→large) and `Esc`/`Backspace` (large→grid), or `t` to
-toggle. The cursor stays in sync across the switch.
+toggle. The cursor stays in sync across the switch. `Esc` backs out to
+the starting folder. `q` or closing the window quits.
 
 ## Opening files & folders
 
@@ -108,9 +112,9 @@ toggle. The cursor stays in sync across the switch.
 ## Reachability (keyboard + GUI)
 
 Every GUI element has a hotkey, and it's shown on the element (menu items,
-tooltips, popup entries). Conversely, every action is also reachable by
+buttons, dialogs, popup entries). Conversely, every action is also reachable by
 mouse — header-bar buttons for the common ones, the `F10` menu for the rest.
-`?` lists all shortcuts. Neither keyboard nor mouse is a fallback.
+`?` and `F10` support fuzzy searches by action or key.
 
 ## Quality & testing
 
@@ -166,6 +170,7 @@ Decisions made during planning. Newest first.
 
 | # | Date       | Decision                                                                 | Rationale                         |
 |---|------------|--------------------------------------------------------------------------|-----------------------------------|
+| 63 | 2026-12-27 | Show shortcuts on controls. Keep `Esc` as Back and `q` as Quit. Prioritize visible thumbnails. Use `z` for the loupe and hold `Space` to compare at the current zoom. | Keep keyboard controls discoverable and the selected detail in view when judging edits. |
 | 62 | 2026-12-10 | **`/` filters the open folder by image name.** The prompt is a search entry in the header bar. A blank query shows every image; otherwise whitespace-separated fragments match a basename that contains any of them, case-insensitively (the names to keep, not a boolean expression). Sub-folders are not filtered, so browsing still works, and opening another folder drops the query. `Enter` and clicking away keep the filter and close the prompt; `Esc` clears it. With the prompt closed, `Esc` clears a filter that is still on, after slideshow / tool / panel / fullscreen and before marks. While the entry has the keyboard the window's shortcut controller is taken off, so a letter is text and not `l` (next). The filter is a view over the full listing: the monitor still diffs every file, a mark on a hidden file stays, and mark-all / range / extend only touch the files on screen (a range must not trash an image the filter hid). | Typing a few names is how a camera dump is narrowed without tags or a catalog; the listing, the cursor and the header count have to be the same set or `d` and `l` act on pictures the user cannot see. |
 | 61 | 2026-12-10 | **A folder cell previews an image from inside the folder.** The first image directly in it, in the grid's sort and with the same RAW-sidecar hiding, wins. When the folder has none, sub-folders are walked depth-first in name order (dot-folders skipped, a directory never entered twice) until one is found. The walk stops after 8 levels or 256 directories and the cell keeps the folder icon. The preview is that file's ordinary thumbnail, badged as a folder, and it does not hold up the image cells filling from the top. `..` stays an up icon. | A folder of folders otherwise reads as a row of identical icons; the picture you would see on opening it is the useful one, including when it sits a few folders down. |
 | 60 | 2026-11-27 | **Audit 2026-11, second half: what a user notices** (tasks mo4 … so4). *Feedback:* the info card follows the navigation while it is up; a file that cannot be shown keeps its reason on screen and a slow load says *Loading…*; reports name files, counts and the first error (`Deleted 2 images permanently; 1 failed: …`), a move ends with `u to undo`, a failed script quotes its own first stderr line, a started external program is confirmed. *Safety:* `Shift+d` asks whenever a target is not the image on screen and never about a file that is gone; an edit made while the prompt's Save is exporting is kept (the request is dropped), and a Save over an export of the same state joins it instead of writing a second copy; a preset graph is dry-built in Preferences — filters only, no property that names a file — and a failed render steps the edit back and says why. *Reach:* the menu holds every mode-free action (zoom, marks, first / last, back, About), a double-click toggles fit ↔ 100 % and a middle-click fullscreen; an external program entered without `%f` gets the image appended. *Fit:* accent colour and reduced motion are honoured, dialog buttons have mnemonics, Preferences entries have labels, `slideshow-delay` and `thumbnail-size` have ranges; a build without GEGL lists no edit entries in the menu or help. *Loader:* GIF frames are bounded (and the file read for that capped at 64 MiB), a thumbnail cache entry may not declare more than its bucket, an AVIF clean aperture is applied. *Docs:* one full key table (`docs/ui-and-interactions.md`, checked against the bindings by `test_keymodes`), the man page's key section generated from the table at build time. | The audit's usability pass found the gaps by driving the real binary: actions that answered nothing, messages that vanished before they could be read, and documents that had drifted from the code. Kept as they were, on purpose: `Esc` clears marks before leaving the large view (it now says so, and `Backspace` is the way back that keeps them); the info card still hides itself after 5 s; a slideshow that auto-advances still discards an unsaved edit silently (only *starting* one asks). |
@@ -217,7 +222,7 @@ Decisions made during planning. Newest first.
 | 14 | 2026-07-12 | `e` opens the current image in a configurable external program via a popup (auto-assigned hotkeys); `editors` `a(ss)` settings; detached GSubprocess launch. | Hand off to GIMP/identify/etc. without leaving ggaze. |
 | 13 | 2026-07-12 | UI is self-documenting: hotkeys shown on elements, tooltips, `?` overlay, badges/counters/toasts narrate state. | Discoverable without a manual. |
 | 12 | 2026-07-12 | Every action is also reachable through the GUI (button/menu), not only by hotkey. | Keyboard and mouse are equally first-class. |
-| 11 | 2026-07-12 | Hotkeys are shown on the elements themselves (menu items, tooltips, popup entries). | Discoverability; no hidden keys. |
+| 11 | 2026-07-12 | Hotkeys are shown on the elements themselves (menu items, buttons, dialogs, popup entries). | Discoverability; no hidden keys. |
 | 10 | 2026-07-12 | Every GUI element has a hotkey / is keyboard-reachable; full mnemonics. | Fully keyboard-driven, no mouse needed. |
 | 9 | 2026-07-12 | `m` moves marked pictures to a configured destination via a popup with auto-assigned hotkeys; destinations user-configurable; multi-select via marks. | Fast triage of camera dumps into named folders. |
 | 8 | 2026-07-12 | Follow the c-best-practices skill; conventions pinned in coding-conventions.md. | Consistent C style across the project. |

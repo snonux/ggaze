@@ -83,7 +83,11 @@ together.
   folder under the current sort, or else the first a depth-first walk of its
   sub-folders finds — and the cell decodes that file's ordinary thumbnail.
   The preview does not hold up the image cells' top-to-bottom fill. `..`
-  stays an up icon.
+  stays an up icon. Each viewport scan moves queued thumbnails for visible
+  pictures and folder previews to the front of the bounded pool in reading
+  order. Running decodes finish normally. A page below the viewport is
+  prefetched. Only an earlier visible picture can hold up painting, so a
+  scroll past a slow thumbnail releases the new page immediately.
 - **loader** — runs decode in a `GTask` thread, returns a `GdkTexture` on the
   main thread. Format detection by content sniffing. **Applies EXIF
   Orientation** so the texture is upright (GdkPixbuf path:

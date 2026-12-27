@@ -1764,7 +1764,15 @@ static void
 _source_landed(EnhanceCtrl *p_ctrl, EnhancerSource *p_src) {
    g_clear_pointer(&p_ctrl->p_source, enhancer_source_delete);
    p_ctrl->p_source = p_src;
-   _Req *p_wait     = g_steal_pointer(&p_ctrl->p_wait_req);
+   /* The loupe can raise the requested scale during a source build.
+    * Coalescing edit steps alone cannot upgrade the pixels just decoded. */
+   if (p_ctrl->p_wait_req != NULL && p_ctrl->p_enhance_file != NULL &&
+       !_source_ready(p_ctrl, p_ctrl->p_enhance_file)) {
+      p_ctrl->b_relaunch = FALSE;
+      _build_source(p_ctrl, p_ctrl->p_enhance_file);
+      return;
+   }
+   _Req *p_wait = g_steal_pointer(&p_ctrl->p_wait_req);
    if (p_wait != NULL) {
       p_ctrl->b_relaunch = FALSE;
       _launch_render(p_ctrl, p_wait);
@@ -1916,6 +1924,17 @@ _render(EnhanceCtrl *p_ctrl) {
    }
    _drop_inflight(p_ctrl); /* a fresh generation for the new launch */
    _launch(p_ctrl, p_file);
+}
+
+void
+enhance_ctrl_refine_preview(EnhanceCtrl *p_ctrl) {
+   if (!_has_navigator(p_ctrl) || !_render_has_work(p_ctrl)) {
+      return;
+   }
+   GFile *p_file = _current_file(p_ctrl);
+   if (p_file != NULL && !_source_ready(p_ctrl, p_file)) {
+      _render(p_ctrl);
+   }
 }
 
 /* A preset was toggled or a transform committed: switch to the large view

@@ -66,6 +66,19 @@ GtkWidget *ggaze_viewer_new(void);
  * from its first frame, if the widget is mapped; whatever played before
  * stops. */
 void ggaze_viewer_set_texture(GgazeViewer *p_viewer, GdkTexture *p_texture);
+/* A preview of the same photo, including the temporary original under
+ * Space. Keep the inspected area through comparison and loupe renders. */
+void ggaze_viewer_set_preview(GgazeViewer *p_viewer, GdkTexture *p_texture,
+                              gboolean b_original);
+
+#define GGAZE_LOUPE_FACTOR 4
+void ggaze_viewer_set_loupe(GgazeViewer *p_viewer, gboolean b_enabled);
+/* FALSE when inactive. Optional outputs are the sampled point in widget
+ * coordinates. Movement is in widget pixels. */
+gboolean ggaze_viewer_loupe_position(GgazeViewer *p_viewer, double *p_x,
+                                     double *p_y);
+void ggaze_viewer_move_loupe(GgazeViewer *p_viewer, double d_dx, double d_dy);
+
 GdkTexture *
 ggaze_viewer_get_texture(GgazeViewer *p_viewer); /* (transfer none) */
 

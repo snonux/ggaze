@@ -184,6 +184,12 @@ static const ShortcutEntry SHORTCUTS[] = {
    {GDK_KEY_i, 0, "win.info", "Toggle info overlay", "View"},
    {GDK_KEY_slash, 0, "win.filter", "Filter images by name", "View",
     .c_label = "Filter by name"},
+   {GDK_KEY_z, 0, "win.loupe", "Toggle 4× loupe (click or drag to position)",
+    "View", .c_label = "4× loupe"},
+   {GDK_KEY_h, GDK_ALT_MASK, "win.loupe-left", "Move loupe left", "View"},
+   {GDK_KEY_j, GDK_ALT_MASK, "win.loupe-down", "Move loupe down", "View"},
+   {GDK_KEY_k, GDK_ALT_MASK, "win.loupe-up", "Move loupe up", "View"},
+   {GDK_KEY_l, GDK_ALT_MASK, "win.loupe-right", "Move loupe right", "View"},
    {GDK_KEY_F10, 0, "win.menu", "Main menu", "View"},
    /* Selection (marks) */
    {GDK_KEY_v, 0, "win.mark", "Toggle mark on highlighted", "Selection (marks)",
@@ -384,7 +390,7 @@ static const ShortcutEntry SHORTCUTS[] = {
     * preview (x reverts; the gate asks on navigate / quit). */
    {GDK_KEY_Escape, 0, "win.back",
     "Stop slideshow / close the edit panel (keeps the edit) / leave "
-    "fullscreen / clear marks / back to grid / quit (twice in the grid)",
+    "fullscreen / clear marks / back to grid / parent folder",
     "General", _PANEL_HINT(SHORTCUTS_HINT_CLOSE, 91)},
    {GDK_KEY_BackSpace, 0, "win.parent-folder",
     "Stop slideshow / cancel tool / close panel (keeps edits) / leave "
@@ -398,8 +404,7 @@ static const ShortcutEntry SHORTCUTS[] = {
    {GDK_KEY_comma, GDK_CONTROL_MASK, "win.preferences", "Preferences",
     "General"},
    {GDK_KEY_q, 0, "win.quit", "Quit", "General"},
-   {GDK_KEY_q, GDK_CONTROL_MASK, "win.quit", "Quit", "General"},
-   {GDK_KEY_w, GDK_CONTROL_MASK, "win.quit", "Quit", "General"},
+   {GDK_KEY_F2, 0, "win.about", "About ggaze", "General"},
    {GDK_KEY_question, 0, "win.shortcuts", "Show this help", "General",
     .c_label = "Keyboard shortcuts"},
    {GDK_KEY_F1, 0, "win.shortcuts", "Show this help", "General"},
@@ -1085,7 +1090,7 @@ _help_key_cb(GtkEventControllerKey *p_ctrl, guint u_key, guint u_code,
 GtkWindow *
 shortcuts_build_help(GtkWindow *p_parent) {
    GtkWindow *p_win = GTK_WINDOW(gtk_window_new());
-   gtk_window_set_title(p_win, "ggaze — Keyboard shortcuts");
+   gtk_window_set_title(p_win, "ggaze — Keyboard shortcuts (Esc to close)");
    gtk_window_set_default_size(p_win, 660, 580);
    gtk_window_set_modal(p_win, TRUE);
    gtk_window_set_transient_for(p_win, p_parent);

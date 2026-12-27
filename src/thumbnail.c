@@ -615,12 +615,12 @@ thumbnail_delete(Thumbnail *p_t) {
    g_free(p_t);
 }
 
-void
+GTask *
 thumbnail_get_async(Thumbnail *p_t, GFile *p_file, int i_size,
                     GCancellable *p_cancel, GAsyncReadyCallback p_cb,
                     gpointer p_data) {
-   g_return_if_fail(p_t != NULL);
-   g_return_if_fail(G_IS_FILE(p_file));
+   g_return_val_if_fail(p_t != NULL, NULL);
+   g_return_val_if_fail(G_IS_FILE(p_file), NULL);
    int        i_bucket = _bucket_for(i_size);
    ThumbTask *p_tt     = g_new(ThumbTask, 1);
    p_tt->p_shared      = _thumb_shared_ref(p_t->p_shared);
@@ -631,13 +631,23 @@ thumbnail_get_async(Thumbnail *p_t, GFile *p_file, int i_size,
    GTask *p_task       = g_task_new(p_file, p_cancel, p_cb, p_data);
    g_task_set_task_data(p_task, p_tt, _thumb_task_free);
    if (p_t->p_pool != NULL) {
-      /* Push to the bounded pool (transfers our extra ref to the worker). */
-      g_thread_pool_push(p_t->p_pool, g_object_ref(p_task), NULL);
-      g_object_unref(p_task);
+      /* The worker takes our reference and GTask keeps the task alive
+       * through the callback on the initiating context. */
+      g_thread_pool_push(p_t->p_pool, p_task, NULL);
    } else {
       /* Fallback if the pool failed to create: unbounded GTask pool. */
       g_task_run_in_thread(p_task, _thumb_pool_func_wrap);
       g_object_unref(p_task);
+   }
+   return (p_task);
+}
+
+void
+thumbnail_prioritize(Thumbnail *p_t, GTask *p_task) {
+   g_return_if_fail(p_t != NULL);
+   g_return_if_fail(G_IS_TASK(p_task));
+   if (p_t->p_pool != NULL) {
+      g_thread_pool_move_to_front(p_t->p_pool, p_task);
    }
 }
 

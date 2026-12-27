@@ -55,6 +55,7 @@
 #include "histogram-view.h"
 #include "histogram.h"
 #include "loader/animation.h"
+#include "shortcuts.h"
 #include "temp_dir.h"
 #include "viewer.h"
 
@@ -187,6 +188,28 @@ test_unreadable_folder_keeps_its_reason(void) {
    ggtest_cleanup_temp_dir(c_dir);
 }
 
+/* Every menu action, including those below the fold, advertises its
+ * bindings on the button itself. */
+static void
+check_menu_keys(GtkWidget *p_root) {
+   if (GTK_IS_BUTTON(p_root) &&
+       gtk_widget_has_css_class(p_root, "ggaze-shortcut")) {
+      const char *c_action =
+         gtk_actionable_get_action_name(GTK_ACTIONABLE(p_root));
+      char *c_keys = shortcuts_keys_for_action(c_action);
+      g_assert_nonnull(c_keys);
+      GtkWidget *p_box   = gtk_button_get_child(GTK_BUTTON(p_root));
+      GtkWidget *p_badge = gtk_widget_get_last_child(p_box);
+      g_assert_true(gtk_widget_get_visible(p_badge));
+      g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(p_badge)), ==, c_keys);
+      g_free(c_keys);
+   }
+   for (GtkWidget *p_c = gtk_widget_get_first_child(p_root); p_c != NULL;
+        p_c            = gtk_widget_get_next_sibling(p_c)) {
+      check_menu_keys(p_c);
+   }
+}
+
 /* Check the actual actionable rows, including those below the fold. */
 static gboolean
 menu_has_action(GtkWidget *p_root, const char *c_action) {
@@ -229,6 +252,7 @@ test_menu_offers_refresh(void) {
    GtkWidget *p_menu =
       GTK_WIDGET(gtk_menu_button_get_popover(GTK_MENU_BUTTON(p_btn)));
    g_assert_nonnull(p_menu);
+   check_menu_keys(p_menu);
    g_assert_true(menu_has_action(p_menu, "win.open")); /* the walk works */
    g_assert_true(menu_has_action(p_menu, "win.refresh"));
    /* qo4: what else only a key reached -- "every action is reachable two
@@ -236,7 +260,7 @@ test_menu_offers_refresh(void) {
    static const char *const ALSO[] = {
       "win.zoom-in", "win.zoom-out", "win.zoom-reset", "win.mark",
       "win.first",   "win.last",     "win.mark-range", "win.parent-folder",
-      "win.about",   "win.filter",
+      "win.about",   "win.filter",   "win.loupe",
    };
    for (gsize u = 0; u < G_N_ELEMENTS(ALSO); u++) {
       g_assert_true(menu_has_action(p_menu, ALSO[u]));

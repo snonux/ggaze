@@ -134,6 +134,9 @@ _build_preset_card(guint u_idx, const EnhancerPreset *p_pr,
    g_free(c_lbl);
    gtk_widget_set_hexpand(p_label, TRUE);
    gtk_box_append(GTK_BOX(p_row), p_label);
+   if (u_idx >= GGAZE_ENHANCE_DIGIT_PRESETS) {
+      gtk_box_append(GTK_BOX(p_row), _key_badge("j/k · Enter"));
+   }
    if (p_pr->b_tunable) {
       *p_value_out = _value_label();
       gtk_box_append(GTK_BOX(p_row), *p_value_out);

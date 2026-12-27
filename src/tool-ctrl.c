@@ -1001,7 +1001,7 @@ tool_ctrl_key(ToolCtrl *p_tc, guint u_keyval, GdkModifierType e_state) {
       return (FALSE);
    }
    /* The table says which keys are the tool's (a chord only when a row
-    * names it: Ctrl+h shrinks a crop side, Ctrl+q is still quit). */
+    * names it: Ctrl+h shrinks a crop side, Ctrl+s still saves). */
    GgazeKeyOp e_op = shortcuts_mode_op(_key_mode(p_tc), u_keyval, e_state);
    switch (e_op) {
    case GGAZE_KEY_OP_NONE:

@@ -89,8 +89,13 @@ typedef struct {
 } ViewState;
 
 struct _GgazeViewer {
-   GtkWidget           parent_instance;
-   GdkTexture         *p_texture;
+   GtkWidget   parent_instance;
+   GdkTexture *p_texture;
+   gboolean    b_comparing;
+   ViewState   t_before_compare;
+   gboolean    b_loupe;
+   double d_loupe_x; /* fraction of the displayed image, independent of zoom */
+   double d_loupe_y;
    gboolean            b_fit;   /* TRUE = fit-to-window; FALSE = use d_zoom */
    gdouble             d_zoom;  /* 1.0 = 100% (used when !b_fit) */
    gdouble             d_pan_x; /* offset from centred, in widget px */
@@ -532,6 +537,100 @@ _background_rgba(GgazeBackground e_bg) {
    }
 }
 
+/* A click or drag selects an image point. Store image fractions so a
+ * resize, zoom or higher-resolution preview keeps the lens on the detail. */
+static void
+_loupe_at(GgazeViewer *p_v, double d_x, double d_y) {
+   GgazeViewerGeom t_g;
+   if (!isfinite(d_x) || !isfinite(d_y) ||
+       !ggaze_viewer_get_geometry(p_v, &t_g) || t_g.d_scale <= 0) {
+      return;
+   }
+   GtkWidget *p_widget = GTK_WIDGET(p_v);
+   d_x                 = CLAMP(d_x, 0, gtk_widget_get_width(p_widget));
+   d_y                 = CLAMP(d_y, 0, gtk_widget_get_height(p_widget));
+   p_v->d_loupe_x = CLAMP((d_x - t_g.d_x) / (t_g.i_img_w * t_g.d_scale), 0, 1);
+   p_v->d_loupe_y = CLAMP((d_y - t_g.d_y) / (t_g.i_img_h * t_g.d_scale), 0, 1);
+   gtk_widget_queue_draw(p_widget);
+}
+
+void
+ggaze_viewer_set_loupe(GgazeViewer *p_v, gboolean b_enabled) {
+   g_return_if_fail(GGAZE_IS_VIEWER(p_v));
+   if (p_v->b_loupe == b_enabled) {
+      return;
+   }
+   p_v->b_loupe = b_enabled;
+   if (b_enabled) {
+      p_v->d_loupe_x = 0.5;
+      p_v->d_loupe_y = 0.5;
+      _loupe_at(p_v, gtk_widget_get_width(GTK_WIDGET(p_v)) / 2.0,
+                gtk_widget_get_height(GTK_WIDGET(p_v)) / 2.0);
+   }
+   gtk_widget_queue_draw(GTK_WIDGET(p_v));
+}
+
+gboolean
+ggaze_viewer_loupe_position(GgazeViewer *p_v, double *p_x, double *p_y) {
+   g_return_val_if_fail(GGAZE_IS_VIEWER(p_v), FALSE);
+   GgazeViewerGeom t_g;
+   if (!p_v->b_loupe || !ggaze_viewer_get_geometry(p_v, &t_g)) {
+      return (FALSE);
+   }
+   if (p_x != NULL) {
+      *p_x = CLAMP(t_g.d_x + p_v->d_loupe_x * t_g.i_img_w * t_g.d_scale, 0,
+                   gtk_widget_get_width(GTK_WIDGET(p_v)));
+   }
+   if (p_y != NULL) {
+      *p_y = CLAMP(t_g.d_y + p_v->d_loupe_y * t_g.i_img_h * t_g.d_scale, 0,
+                   gtk_widget_get_height(GTK_WIDGET(p_v)));
+   }
+   return (TRUE);
+}
+
+void
+ggaze_viewer_move_loupe(GgazeViewer *p_v, double d_dx, double d_dy) {
+   double d_x, d_y;
+   if (ggaze_viewer_loupe_position(p_v, &d_x, &d_y)) {
+      _loupe_at(p_v, d_x + d_dx, d_y + d_dy);
+   }
+}
+
+/* Draw the same frame again through a circular clip. Keep the entire
+ * lens inside the canvas, even when sampling a corner of the photo. */
+static void
+_draw_loupe(GgazeViewer *p_v, GtkSnapshot *p_snap,
+            const graphene_rect_t *p_image, int i_w, int i_h) {
+   double d_x, d_y;
+   if (!ggaze_viewer_loupe_position(p_v, &d_x, &d_y)) {
+      return;
+   }
+   float           f_r = MIN(116.f, MIN(i_w, i_h) * 0.42f);
+   float           f_x = CLAMP(d_x, f_r, i_w - f_r);
+   float           f_y = CLAMP(d_y, f_r, i_h - f_r);
+   graphene_rect_t t_box =
+      GRAPHENE_RECT_INIT(f_x - f_r, f_y - f_r, 2 * f_r, 2 * f_r);
+   GskRoundedRect t_clip;
+   gsk_rounded_rect_init_from_rect(&t_clip, &t_box, f_r);
+   float           f_zoom = GGAZE_LOUPE_FACTOR;
+   graphene_rect_t t_zoom = GRAPHENE_RECT_INIT(
+      f_x + (p_image->origin.x - d_x) * f_zoom,
+      f_y + (p_image->origin.y - d_y) * f_zoom, p_image->size.width * f_zoom,
+      p_image->size.height * f_zoom);
+   GdkRGBA t_bg = _background_rgba(p_v->e_bg);
+   gtk_snapshot_push_rounded_clip(p_snap, &t_clip);
+   gtk_snapshot_append_color(p_snap, &t_bg, &t_box);
+   gtk_snapshot_append_texture(p_snap, _drawn_texture(p_v), &t_zoom);
+   gtk_snapshot_pop(p_snap);
+   const float f_width[] = {2, 2, 2, 2};
+   for (int i = 0; i < 2; i++) {
+      GdkRGBA t_c        = {i, i, i, 0.9f};
+      GdkRGBA a_colors[] = {t_c, t_c, t_c, t_c};
+      gtk_snapshot_append_border(p_snap, &t_clip, f_width, a_colors);
+      gsk_rounded_rect_shrink(&t_clip, 2, 2, 2, 2);
+   }
+}
+
 static void
 ggaze_viewer_snapshot(GtkWidget *p_widget, GtkSnapshot *p_snap) {
    GgazeViewer *p_v = GGAZE_VIEWER(p_widget);
@@ -557,6 +656,7 @@ ggaze_viewer_snapshot(GtkWidget *p_widget, GtkSnapshot *p_snap) {
    /* The current animation frame, if playing, at the first frame's
     * geometry (the frames are the canvas size, so nothing moves). */
    gtk_snapshot_append_texture(p_snap, _drawn_texture(p_v), &rect);
+   _draw_loupe(p_v, p_snap, &rect, i_w, i_h);
    if (p_v->fn_overlay != NULL) {
       GgazeViewerGeom t_geom;
       if (ggaze_viewer_get_geometry(p_v, &t_geom)) {
@@ -686,6 +786,9 @@ _drag_begin_cb(GtkGestureDrag *p_gesture, gdouble d_x, gdouble d_y,
    /* A drag that starts while two fingers pinch is part of the pinch. */
    p_v->b_drag_dead       = p_v->b_pinching;
    p_v->b_drag_to_overlay = (p_v->fn_drag != NULL && !p_v->b_drag_dead);
+   if (p_v->b_loupe && !p_v->b_drag_dead) {
+      _loupe_at(p_v, d_x, d_y);
+   }
    if (p_v->b_drag_to_overlay) {
       p_v->fn_drag(GGAZE_VIEWER_DRAG_BEGIN, d_x, d_y, p_v->p_overlay_data);
    }
@@ -738,6 +841,10 @@ _drag_update_cb(GtkGestureDrag *p_gesture, gdouble d_dx, gdouble d_dy,
       p_v->d_drag_start_pan_x = p_v->d_pan_x - d_dx;
       p_v->d_drag_start_pan_y = p_v->d_pan_y - d_dy;
       p_v->b_drag_to_overlay  = FALSE;
+   }
+   if (p_v->b_loupe) {
+      _loupe_at(p_v, p_v->d_drag_start_x + d_dx, p_v->d_drag_start_y + d_dy);
+      return;
    }
    p_v->d_pan_x = p_v->d_drag_start_pan_x + d_dx;
    p_v->d_pan_y = p_v->d_drag_start_pan_y + d_dy;
@@ -959,10 +1066,12 @@ _swipe_cb(GtkGestureSwipe *p_g, gdouble d_vx, gdouble d_vy, gpointer p_data) {
 static void
 _click_pressed_cb(GtkGestureClick *p_click, gint n_press, gdouble d_x,
                   gdouble d_y, gpointer p_data) {
-   (void)d_x;
-   (void)d_y;
    guint u_button =
       gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(p_click));
+   if (u_button == GDK_BUTTON_PRIMARY && GGAZE_VIEWER(p_data)->b_loupe) {
+      _loupe_at(GGAZE_VIEWER(p_data), d_x, d_y);
+      return;
+   }
    ggaze_viewer_click(GGAZE_VIEWER(p_data), u_button, n_press);
 }
 
@@ -1030,8 +1139,8 @@ ggaze_viewer_new(void) {
    return (GTK_WIDGET(g_object_new(GGAZE_TYPE_VIEWER, NULL)));
 }
 
-void
-ggaze_viewer_set_texture(GgazeViewer *p_viewer, GdkTexture *p_texture) {
+static void
+_set_texture(GgazeViewer *p_viewer, GdkTexture *p_texture, gboolean b_reset) {
    g_return_if_fail(GGAZE_IS_VIEWER(p_viewer));
    /* Whatever was playing stops with its texture: a still, or the same
     * animation again, starts over from the first frame (the picture is
@@ -1040,16 +1149,42 @@ ggaze_viewer_set_texture(GgazeViewer *p_viewer, GdkTexture *p_texture) {
    g_set_object(&p_viewer->p_texture, p_texture);
    p_viewer->p_anim = animation_lookup(p_texture);
    animation_playback_reset(&p_viewer->st_play);
-   p_viewer->b_fit   = TRUE;
-   p_viewer->d_zoom  = 1.0;
-   p_viewer->d_pan_x = 0.0;
-   p_viewer->d_pan_y = 0.0;
+   if (b_reset) {
+      p_viewer->b_fit   = TRUE;
+      p_viewer->d_zoom  = 1.0;
+      p_viewer->d_pan_x = 0.0;
+      p_viewer->d_pan_y = 0.0;
+   }
    /* A drag or pinch over the old picture is over (_gestures_reset): its
     * pan origin, zoom-at-begin and saved views belong to that picture. */
    _gestures_reset(p_viewer);
    _anim_start(p_viewer);
    gtk_widget_queue_draw(GTK_WIDGET(p_viewer));
-   _zoom_changed(p_viewer); /* back to fit */
+   _zoom_changed(p_viewer);
+}
+
+void
+ggaze_viewer_set_texture(GgazeViewer *p_v, GdkTexture *p_texture) {
+   g_return_if_fail(GGAZE_IS_VIEWER(p_v));
+   p_v->b_comparing = FALSE;
+   _set_texture(p_v, p_texture, TRUE);
+}
+
+void
+ggaze_viewer_set_preview(GgazeViewer *p_v, GdkTexture *p_texture,
+                         gboolean b_original) {
+   g_return_if_fail(GGAZE_IS_VIEWER(p_v));
+   /* An untransformed original can clamp the pan differently. Keep
+    * the exact edited view across even a second, managed original. */
+   gboolean b_returning = p_v->b_comparing && !b_original;
+   if (b_original && !p_v->b_comparing) {
+      _view_save(p_v, &p_v->t_before_compare);
+   }
+   p_v->b_comparing = b_original;
+   _set_texture(p_v, p_texture, !b_original && !b_returning && !p_v->b_loupe);
+   if (b_returning) {
+      _view_restore(p_v, &p_v->t_before_compare);
+   }
 }
 
 GdkTexture *
@@ -1200,6 +1335,9 @@ void
 ggaze_viewer_set_overlay(GgazeViewer *p_viewer, GgazeViewerOverlayFn fn_draw,
                          GgazeViewerDragFn fn_drag, gpointer p_data) {
    g_return_if_fail(GGAZE_IS_VIEWER(p_viewer));
+   if (fn_drag != NULL) {
+      ggaze_viewer_set_loupe(p_viewer, FALSE);
+   }
    p_viewer->fn_overlay     = fn_draw;
    p_viewer->fn_drag        = fn_drag;
    p_viewer->p_overlay_data = p_data;
@@ -1469,7 +1607,7 @@ ggaze_viewer_swipe(GgazeViewer *p_viewer, gdouble d_dx, gdouble d_dy,
     * owns every drag, and navigating would abandon the tool); or the
     * finger was panning a zoomed-in picture. */
    if (p_viewer->p_texture == NULL || p_viewer->fn_drag != NULL ||
-       _pans_horizontally(p_viewer)) {
+       p_viewer->b_loupe || _pans_horizontally(p_viewer)) {
       return (0);
    }
    gint i_dir = gesture_math_swipe_direction(d_dx, d_dy, d_vx, d_vy);

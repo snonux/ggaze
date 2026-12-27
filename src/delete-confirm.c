@@ -173,8 +173,8 @@ _new_dialog(GList *p_files, gboolean b_current_kept) {
                 ? "The image on screen is not marked and will be kept. "
                   "This cannot be undone."
                 : "This cannot be undone.");
-   gtk_alert_dialog_set_buttons(p_dlg,
-                                (const char *[]){"_Cancel", "_Delete", NULL});
+   gtk_alert_dialog_set_buttons(
+      p_dlg, (const char *[]){"_Cancel (Alt+C)", "_Delete (Alt+D)", NULL});
    return (p_dlg);
 }
 
