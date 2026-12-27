@@ -994,8 +994,9 @@ test_shortcut = executable(
    dependencies : ggaze_deps + (gegl_dep.found() ? [gegl_dep] : []),
    link_with : [ggaze_lib, test_helpers_lib], install : false,
 )
+# F10 maps an autohide popover and needs the X11 seat grab.
 test('shortcut', test_shortcut,
-   suite : 'integration', env : fixtures_env)
+   suite : 'integration', env : fixtures_env, is_parallel : false)
 
 test_clipboard = executable(
    'test_clipboard', ['test_clipboard.c', ggaze_conf_h],
