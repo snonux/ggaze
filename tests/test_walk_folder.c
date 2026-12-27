@@ -219,6 +219,59 @@ test_trash_and_delete_on_a_folder_cell_say_so(void) {
    ggtest_cleanup_temp_dir(c_root);
 }
 
+/* ep5: a folder has no image to mark. The navigator still points at the
+ * last image visited, which must not become the end of a range. */
+static void
+test_mark_range_skips_folder_cells(void) {
+   char *c_root = g_dir_make_tmp("ggaze-walk-XXXXXX", NULL);
+   g_assert_nonnull(c_root);
+   char  *c_dir  = g_build_filename(c_root, "images", NULL);
+   GFile *p_root = g_file_new_for_path(c_root);
+   GFile *p_dir  = g_file_new_for_path(c_dir);
+   GFile *p_sub  = g_file_get_child(p_dir, "sub");
+   g_assert_true(g_file_make_directory_with_parents(p_sub, NULL, NULL));
+   copy_fixture(c_dir, "plain.jpg");
+   copy_fixture(c_dir, "rot6.jpg");
+
+   GgazeWindow *p_win = new_window();
+   ggaze_window_open(p_win, p_root);
+   ggtest_drain_main(200);
+   GtkStack  *p_stack = ggaze_window_get_stack(p_win);
+   GgazeGrid *p_grid = GGAZE_GRID(gtk_stack_get_child_by_name(p_stack, "grid"));
+   g_assert_true(ggaze_grid_select_folder(p_grid, p_dir));
+   ggtest_fire(p_win, "win.enter-large");
+   ggtest_drain_main(200);
+   g_assert_cmpstr(visible_page(p_win), ==, "grid");
+   p_grid = GGAZE_GRID(gtk_stack_get_child_by_name(p_stack, "grid"));
+   ggaze_window_first(p_win);
+   ggtest_fire(p_win, "win.mark");
+   assert_title_has(p_win, "✓ 1 marked");
+
+   GFile *p_folders[] = {p_sub, p_root}; /* sub and .. */
+   for (guint u = 0; u < G_N_ELEMENTS(p_folders); u++) {
+      ggaze_window_last(p_win);
+      assert_title_has(p_win, "rot6.jpg");
+      g_assert_true(ggaze_grid_select_folder(p_grid, p_folders[u]));
+      ggtest_fire(p_win, "win.mark-range");
+      ggaze_window_first(p_win);
+      assert_title_has(p_win, "plain.jpg");
+      g_test_message("After V on %s: %s", u == 0 ? "sub" : "..",
+                     gtk_window_get_title(GTK_WINDOW(p_win)));
+      assert_title_has(p_win, "✓ 1 marked"); /* only plain.jpg */
+   }
+   ggaze_window_last(p_win);
+   ggtest_fire(p_win, "win.mark-range");
+   assert_title_has(p_win, "✓ 2 marked");
+
+   gtk_window_destroy(GTK_WINDOW(p_win));
+   ggtest_drain_main(300);
+   g_object_unref(p_sub);
+   g_object_unref(p_dir);
+   g_object_unref(p_root);
+   g_free(c_dir);
+   ggtest_cleanup_temp_dir(c_root);
+}
+
 /* 9o4: nothing to show, nothing to enter. The slideshow key on an empty
  * folder -- and `t` (or a tool key) in a grid that holds only folder cells
  * -- switched to a blank large view, and the page that explained the
@@ -333,6 +386,8 @@ main(int i_argc, char **c_argv) {
    g_test_add_func("/walk/no_image_no_large_view", test_no_image_no_large_view);
    g_test_add_func("/walk/trash_and_delete_on_a_folder_cell_say_so",
                    test_trash_and_delete_on_a_folder_cell_say_so);
+   g_test_add_func("/walk/mark_range_skips_folder_cells",
+                   test_mark_range_skips_folder_cells);
    g_test_add_func("/walk/sample", test_walk_sample);
    return (g_test_run());
 }
