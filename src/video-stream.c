@@ -19,7 +19,9 @@ struct VideoStream {
    GstAppSink *p_sink;
    GstBus     *p_bus;
    VideoState  t_state;
-   gint64      i_step;
+   guint       u_frames;
+   guint64     u_interval;    /* u_frames per interval in microseconds */
+   gint64      i_frame_start; /* stepped frame's nominal position, else -1 */
 };
 
 void
@@ -92,7 +94,9 @@ _open_stream(GFile *p_file, gboolean b_muted, int i_max_px, GError **p_err) {
    }
    p_stream->t_state.b_muted = b_muted;
    p_stream->t_state.d_rate  = 1;
-   p_stream->i_step          = G_USEC_PER_SEC / 30;
+   p_stream->u_frames        = 30;
+   p_stream->u_interval      = G_USEC_PER_SEC;
+   p_stream->i_frame_start   = -1;
    p_stream->p_bus           = gst_element_get_bus(p_stream->p_play);
    if (gst_element_set_state(p_stream->p_play, GST_STATE_PAUSED) ==
        GST_STATE_CHANGE_FAILURE) {
@@ -174,8 +178,8 @@ _pixels(VideoStream *p_stream, GstSample *p_sample, GError **p_err) {
          p_in += GST_VIDEO_FRAME_PLANE_STRIDE(&t_frame, 0);
       }
       if (t_info.fps_n > 0 && t_info.fps_d > 0) {
-         p_stream->i_step = gst_util_uint64_scale_round(
-            G_USEC_PER_SEC, t_info.fps_d, t_info.fps_n);
+         p_stream->u_frames   = t_info.fps_n;
+         p_stream->u_interval = (guint64)G_USEC_PER_SEC * t_info.fps_d;
       }
    }
    gst_video_frame_unmap(&t_frame);
@@ -231,14 +235,23 @@ video_stream_poll(VideoStream *p_stream, VideoState *p_state, GError **p_err) {
          p_now->i_duration = _duration(p_stream);
       }
       gint64 i_ns;
-      if (gst_element_query_position(p_stream->p_play, GST_FORMAT_TIME,
+      if (p_stream->i_frame_start < 0 &&
+          gst_element_query_position(p_stream->p_play, GST_FORMAT_TIME,
                                      &i_ns) &&
           i_ns >= 0) {
          p_now->i_position = i_ns / GST_USECOND;
       }
    }
    *p_state = *p_now;
+   if (p_stream->i_frame_start >= 0) {
+      p_state->i_position = p_stream->i_frame_start;
+   }
    return (TRUE);
+}
+
+static gint64
+_half_frame(VideoStream *p_stream) {
+   return (MAX(1, p_stream->u_interval / p_stream->u_frames / 2));
 }
 
 static gboolean
@@ -248,7 +261,7 @@ _seek(VideoStream *p_stream, gint64 i_position, double d_rate) {
     * still show its last frame, even when timestamps are rounded to ms. */
    gint64 i_max = G_MAXINT64 / GST_USECOND;
    if (p_now->i_duration > 0) {
-      i_max = MAX(0, p_now->i_duration - MAX(1, p_stream->i_step / 2));
+      i_max = MAX(0, p_now->i_duration - _half_frame(p_stream));
    }
    gint64 i_target = CLAMP(i_position, 0, i_max);
    if (!gst_element_seek(p_stream->p_play, d_rate, GST_FORMAT_TIME,
@@ -265,7 +278,11 @@ _seek(VideoStream *p_stream, gint64 i_position, double d_rate) {
 
 gboolean
 video_stream_seek(VideoStream *p_stream, gint64 i_position) {
-   return (_seek(p_stream, i_position, p_stream->t_state.d_rate));
+   if (!_seek(p_stream, i_position, p_stream->t_state.d_rate)) {
+      return (FALSE);
+   }
+   p_stream->i_frame_start = -1;
+   return (TRUE);
 }
 
 void
@@ -277,6 +294,9 @@ video_stream_set_playing(VideoStream *p_stream, gboolean b_playing) {
    gst_element_set_state(p_stream->p_play,
                          b_playing ? GST_STATE_PLAYING : GST_STATE_PAUSED);
    p_stream->t_state.b_playing = b_playing;
+   if (b_playing) {
+      p_stream->i_frame_start = -1;
+   }
 }
 
 void
@@ -294,8 +314,26 @@ video_stream_set_rate(VideoStream *p_stream, double d_rate) {
 gboolean
 video_stream_step(VideoStream *p_stream, int i_dir) {
    video_stream_set_playing(p_stream, FALSE);
-   gint64 i_step = i_dir < 0 ? -p_stream->i_step : p_stream->i_step;
-   return (video_stream_seek(p_stream, p_stream->t_state.i_position + i_step));
+   /* WebM timestamps can round to milliseconds. Seeking to the exact
+    * boundary may return the preceding frame. Seek inside the frame,
+    * but report its start. Scale the index afresh to avoid drift. */
+   VideoState *p_now   = &p_stream->t_state;
+   guint       u_n     = p_stream->u_frames;
+   guint64     u_d     = p_stream->u_interval;
+   gint64      i_frame = gst_util_uint64_scale(p_now->i_position, u_n, u_d);
+   gint64      i_last  = G_MAXINT64;
+   if (p_now->i_duration > 0) {
+      i_last = gst_util_uint64_scale_round(p_now->i_duration, u_n, u_d);
+      i_last = MAX(0, i_last - 1);
+   }
+   i_frame = MIN(i_frame, i_last) + (i_dir < 0 ? -1 : 1);
+   gint64 i_start =
+      gst_util_uint64_scale_round(CLAMP(i_frame, 0, i_last), u_d, u_n);
+   if (!video_stream_seek(p_stream, i_start + _half_frame(p_stream))) {
+      return (FALSE);
+   }
+   p_stream->i_frame_start = i_start;
+   return (TRUE);
 }
 
 GdkPixbuf *

@@ -110,6 +110,45 @@ test_playback(void) {
 }
 
 static void
+test_consecutive_steps(void) {
+   GFile       *p_file   = fixture("clip.webm");
+   VideoStream *p_stream = video_stream_new(p_file, TRUE, NULL);
+   VideoState   t_state  = poll_frame(p_stream, NULL);
+   /* WebM timestamps round fractions of a millisecond. Get independent
+    * reference frames from the middle of each 1/24 second interval. */
+   guint8     *a_frames[11];
+   const gsize u_size = 160 * 90 * 4;
+   for (int i = 0; i <= 10; i++) {
+      g_assert_true(
+         video_stream_seek(p_stream, (2 * i + 1) * G_USEC_PER_SEC / 48));
+      t_state     = poll_frame(p_stream, t_state.p_frame);
+      a_frames[i] = g_malloc(u_size);
+      gdk_texture_download(t_state.p_frame, a_frames[i], 160 * 4);
+      if (i > 0) {
+         g_assert_cmpint(memcmp(a_frames[i - 1], a_frames[i], u_size), !=, 0);
+      }
+   }
+   g_assert_true(video_stream_seek(p_stream, 0));
+   t_state = poll_frame(p_stream, t_state.p_frame);
+   guint8 a_pixels[160 * 90 * 4];
+   for (int i = 1; i <= 20; i++) {
+      int i_frame = i <= 10 ? i : 20 - i;
+      g_assert_true(video_stream_step(p_stream, i <= 10 ? 1 : -1));
+      t_state = poll_frame(p_stream, t_state.p_frame);
+      gdk_texture_download(t_state.p_frame, a_pixels, 160 * 4);
+      g_test_message("step %d, expected frame %d", i, i_frame);
+      g_assert_cmpmem(a_pixels, u_size, a_frames[i_frame], u_size);
+      g_assert_cmpint(ABS(t_state.i_position - i_frame * G_USEC_PER_SEC / 24),
+                      <=, 1);
+   }
+   for (int i = 0; i <= 10; i++) {
+      g_free(a_frames[i]);
+   }
+   video_stream_delete(p_stream);
+   g_object_unref(p_file);
+}
+
+static void
 test_seek_bounds(void) {
    GFile       *p_file   = fixture("clip.webm");
    VideoStream *p_stream = video_stream_new(p_file, TRUE, NULL);
@@ -191,6 +230,7 @@ main(int i_argc, char **c_argv) {
    g_test_add_func("/video_stream/thumbnail", test_thumbnail);
    g_test_add_func("/video_stream/playback", test_playback);
    g_test_add_func("/video_stream/seek_bounds", test_seek_bounds);
+   g_test_add_func("/video_stream/consecutive_steps", test_consecutive_steps);
    g_test_add_func("/video_stream/replay", test_replay);
    g_test_add_func("/video_stream/bad_input", test_bad_input);
    g_test_add_func("/video_stream/decode_error", test_decode_error);
