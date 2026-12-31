@@ -4789,6 +4789,58 @@ plain_hint(GgazeWindow *p_win) {
    return (c_out);
 }
 
+/* Toggle in place. Tool buttons and the current crop and angle remain
+ * available when keyboard reminders are off. */
+static void
+test_toggle_edit_hints(void) {
+   ToolFx fx;
+   tool_fx_open(&fx, TRUE);
+   fire(fx.p_win, "win.enhance");
+   GtkWidget *p_panel = find_panel(fx.p_win);
+   GtkWidget *p_crop  = find_action_button(p_panel, "win.crop");
+   GtkWidget *p_key   = ggtest_find_label_prefix(p_crop, "c");
+   GtkWidget *p_name  = ggtest_find_label_prefix(find_card(p_panel, 0), "1");
+   GtkWidget *p_keys  = ggtest_find_label_prefix(GTK_WIDGET(fx.p_win), "1–8");
+   g_assert_true(gtk_widget_is_visible(p_keys));
+   g_assert_nonnull(p_name);
+   g_assert_true(gtk_widget_is_visible(p_key));
+   Settings  *p_cfg      = settings_new();
+   GSettings *p_settings = settings_get_gsettings(p_cfg);
+   g_assert_true(g_settings_set_boolean(p_settings, "show-hints", FALSE));
+   g_assert_null(plain_hint(fx.p_win));
+   g_assert_false(gtk_widget_is_visible(p_keys));
+   g_assert_false(gtk_widget_is_visible(p_key));
+   g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(p_name)), ==, "Auto-fix");
+   g_assert_cmpstr(gtk_widget_get_tooltip_text(p_crop), ==, "Crop");
+   g_assert_null(
+      strstr(gtk_widget_get_tooltip_text(find_original(p_panel)), "Space"));
+   g_assert_true(ggaze_window_edit_key(fx.p_win, GDK_KEY_u, 0));
+   g_assert_cmpstr(status_text(fx.p_win), ==, "No edit to undo");
+   fire(fx.p_win, "win.crop");
+   g_assert_null(plain_hint(fx.p_win));
+   g_assert_false(gtk_widget_is_visible(p_keys));
+   g_assert_null(strstr(status_text(fx.p_win), "Enter"));
+   click_tool(fx.p_win, "Aspect");
+   g_assert_cmpstr(status_text(fx.p_win), ==, "Crop aspect: 1:1");
+   click_tool(fx.p_win, "Apply");
+   g_assert_cmpstr(status_text(fx.p_win), ==, "Cropped");
+   wait_for_texture_size(fx.p_win, TOOL_H, TOOL_H);
+   fire(fx.p_win, "win.straighten");
+   g_assert_nonnull(strstr(status_text(fx.p_win), "auto-crop on"));
+   g_assert_null(strstr(status_text(fx.p_win), "Enter"));
+   GtkWidget *p_cancel = ggtest_find_button(GTK_WIDGET(fx.p_win), "Cancel");
+   g_assert_nonnull(p_cancel);
+   g_settings_reset(p_settings, "show-hints");
+   g_assert_true(gtk_widget_is_visible(p_keys));
+   g_assert_cmpstr(gtk_button_get_label(GTK_BUTTON(p_cancel)), ==,
+                   "Cancel (Esc)");
+   g_assert_true(gtk_widget_is_visible(p_key));
+   g_assert_true(g_str_has_prefix(gtk_label_get_text(GTK_LABEL(p_name)), "1"));
+   click_tool(fx.p_win, "Cancel (Esc)");
+   settings_delete(p_cfg);
+   tool_fx_close(&fx);
+}
+
 /* The key-hint bar follows the key mode: hidden while browsing, the
  * panel's keys while it is open, a tool's while that is up, back to the
  * panel's when the tool ends, hidden in the grid and when the panel
@@ -6886,6 +6938,7 @@ add_tool_review_tests(void) {
                    test_crop_shift_and_ctrl_move_every_side);
    g_test_add_func("/enhance_flow/hint_bar_follows_the_mode",
                    test_hint_bar_follows_the_mode);
+   g_test_add_func("/enhance_flow/toggle_edit_hints", test_toggle_edit_hints);
    g_test_add_func("/enhance_flow/caps_lock_keys_in_the_crop_tool",
                    test_caps_lock_keys_in_the_crop_tool);
    g_test_add_func("/enhance_flow/hidden_panel_in_the_grid_is_inert",

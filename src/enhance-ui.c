@@ -14,6 +14,7 @@
 #include <string.h>
 
 #include "enhancer.h"
+#include "hints.h"
 #include "popup_list.h"
 #include "shortcuts.h"
 
@@ -58,6 +59,7 @@ _section_label(const char *c_text) {
 static GtkWidget *
 _key_badge(const char *c_keys) {
    GtkWidget *p_key = gtk_label_new(c_keys);
+   hints_bind(p_key);
    gtk_widget_add_css_class(p_key, GGAZE_ENHANCE_KEY_CLASS);
    gtk_widget_add_css_class(p_key, "dim-label");
    return (p_key);
@@ -131,6 +133,10 @@ _build_preset_card(guint u_idx, const EnhancerPreset *p_pr,
    }
    char      *c_lbl   = _card_label(u_idx, p_pr->c_name);
    GtkWidget *p_label = _line_label(c_lbl, PANGO_ELLIPSIZE_END);
+   if (u_idx < GGAZE_ENHANCE_DIGIT_PRESETS) {
+      hints_bind_text(p_label, "label", c_lbl,
+                      p_pr->c_name != NULL ? p_pr->c_name : "(unnamed)");
+   }
    g_free(c_lbl);
    gtk_widget_set_hexpand(p_label, TRUE);
    gtk_box_append(GTK_BOX(p_row), p_label);
@@ -214,14 +220,16 @@ _build_original(gboolean b_thumbnail, GtkWidget **p_pic_out) {
    gtk_box_append(GTK_BOX(p_text),
                   _line_label("Original", PANGO_ELLIPSIZE_END));
    GtkWidget *p_hint = _line_label("Hold here or Space", PANGO_ELLIPSIZE_END);
+   hints_bind_text(p_hint, "label", "Hold here or Space", "Hold here");
    gtk_widget_add_css_class(p_hint, "caption");
    gtk_box_append(GTK_BOX(p_text), p_hint);
    gtk_box_append(GTK_BOX(p_row), p_text);
    gtk_widget_add_css_class(p_row, "dim-label");
    gtk_widget_add_css_class(p_row, GGAZE_ENHANCE_ORIGINAL_CLASS);
    gtk_widget_set_cursor_from_name(p_row, "pointer");
-   gtk_widget_set_tooltip_text(
-      p_row, "Hold here or hold Space to compare with the original");
+   hints_bind_text(p_row, "tooltip-text",
+                   "Hold here or hold Space to compare with the original",
+                   "Hold here to compare with the original");
    return (p_row);
 }
 
@@ -263,7 +271,9 @@ _actionable(const char *c_action, GtkWidget *p_child, const char *c_tip) {
    gtk_actionable_set_action_name(GTK_ACTIONABLE(p_btn), c_action);
    char *c_own =
       c_tip == NULL ? shortcuts_tooltip_for_action(c_action) : g_strdup(c_tip);
-   gtk_widget_set_tooltip_text(p_btn, c_own);
+   hints_bind_text(p_btn, "tooltip-text", c_own,
+                   c_tip == NULL ? shortcuts_label_for_action(c_action)
+                                 : "Close");
    g_free(c_own);
    gtk_widget_set_can_focus(p_btn, FALSE);
    return (p_btn);

@@ -11,6 +11,7 @@
 #include <glib.h>
 #include <gtk/gtk.h>
 
+#include "hints.h"
 #include "shortcuts.h"
 
 struct EditMode {
@@ -48,6 +49,7 @@ _tool_button(EditMode *p_em, GgazeKeyOp e_op, const char *c_name) {
    char      *c_key   = shortcuts_key_label(u_key, 0);
    char      *c_label = g_strdup_printf("%s (%s)", c_name, c_key);
    GtkWidget *p_btn   = gtk_button_new_with_label(c_label);
+   hints_bind_text(p_btn, "label", c_label, c_name);
    g_free(c_label);
    g_free(c_key);
    gtk_widget_set_focusable(p_btn, FALSE);
@@ -87,6 +89,7 @@ static void
 _build_bar(EditMode *p_em) {
    p_em->p_bar       = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
    GtkWidget *p_line = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+   hints_bind(p_line);
    gtk_widget_add_css_class(p_em->p_bar, GGAZE_HINT_BAR_CLASS);
    gtk_widget_set_visible(p_em->p_bar, FALSE);
    p_em->p_title = gtk_label_new(NULL);
@@ -222,6 +225,11 @@ edit_mode_sync(EditMode *p_em, gboolean b_large) {
    if (e_mode == p_em->e_shown && u_n == p_em->u_shown_presets) {
       return;
    }
+   /* In panel mode the whole bar is a hint. Tools must keep their
+    * controls available even when the keyboard line is hidden. */
+   if (p_em->e_shown == GGAZE_KEY_MODE_PANEL) {
+      g_settings_unbind(p_em->p_bar, "visible");
+   }
    p_em->e_shown         = e_mode;
    p_em->u_shown_presets = u_n;
    _sync_controls(p_em);
@@ -233,13 +241,17 @@ edit_mode_sync(EditMode *p_em, gboolean b_large) {
    gtk_label_set_markup(GTK_LABEL(p_em->p_keys), c_markup);
    g_free(c_markup);
    gtk_label_set_text(GTK_LABEL(p_em->p_title), shortcuts_mode_title(e_mode));
-   gtk_widget_set_visible(p_em->p_bar, TRUE);
+   if (e_mode == GGAZE_KEY_MODE_PANEL) {
+      hints_bind(p_em->p_bar);
+   } else {
+      gtk_widget_set_visible(p_em->p_bar, TRUE);
+   }
 }
 
 char *
 edit_mode_get_hint_text(EditMode *p_em) {
    g_return_val_if_fail(p_em != NULL, NULL);
-   if (p_em->e_shown == GGAZE_KEY_MODE_NONE) {
+   if (p_em->e_shown == GGAZE_KEY_MODE_NONE || !hints_enabled()) {
       return (NULL);
    }
    return (g_strdup_printf("%s: %s",

@@ -17,6 +17,7 @@
 #include <gtk/gtk.h>
 
 #include "croprect.h"
+#include "hints.h"
 #include "transform.h"
 #include "shortcuts.h"
 
@@ -28,9 +29,7 @@
 /* The straighten grid: lines at every 1/8 of the image. */
 #define _GRID_DIVISIONS 8
 
-/* The start-of-tool status lines say what the mouse does; the keys are on
- * the key-hint bar under the image (edit-mode.c, from shortcuts.c's table),
- * so they are not repeated -- and cannot go stale -- here. */
+/* Keep the current tool and any errors visible with hints disabled. */
 static const char *_CROP_HINT =
    "Crop — drag inside to move, drag an edge or corner to resize · "
    "Enter applies, Esc cancels";
@@ -39,10 +38,6 @@ static const char *_RENDERING =
 static const char *_NO_PICTURE =
    "No picture on screen yet — wait for the image, or press Esc to leave "
    "the tool";
-static const char *_FINISH_FIRST =
-   "Finish the current tool first (Enter applies, Esc cancels)";
-static const char *_RELEASE_SPACE =
-   "Release Space first — the tools work on the preview, not the original";
 
 struct ToolCtrl {
    EnhanceCtrl           *p_ec;   /* borrowed: the transform being edited */
@@ -100,6 +95,21 @@ _status(ToolCtrl *p_tc, const char *c_msg) {
    p_tc->p_ops->show_status(p_tc->p_host, c_msg);
 }
 
+static void
+_finish_first(ToolCtrl *p_tc) {
+   _status(p_tc,
+           hints_enabled()
+              ? "Finish the current tool first (Enter applies, Esc cancels)"
+              : "Finish the current tool first");
+}
+
+static void
+_release_compare(ToolCtrl *p_tc) {
+   _status(p_tc, hints_enabled() ? "Release Space first — the tools work on "
+                                   "the preview, not the original"
+                                 : "End the comparison first");
+}
+
 static GFile *
 _current_file(ToolCtrl *p_tc) {
    return (p_tc->p_ops->get_current_file(p_tc->p_host));
@@ -143,7 +153,7 @@ static void
 _say_not_ready(ToolCtrl *p_tc) {
    GgazeViewer *p_v = _viewer(p_tc);
    if (p_v == NULL || ggaze_viewer_get_texture(p_v) == NULL) {
-      _status(p_tc, _NO_PICTURE);
+      _status(p_tc, hints_enabled() ? _NO_PICTURE : "No picture on screen yet");
    } else {
       _status(p_tc, _RENDERING);
    }
@@ -448,7 +458,7 @@ _start_crop(ToolCtrl *p_tc) {
    enhance_ctrl_set_preview_transform(p_tc->p_ec, &p_tc->t_work);
    _ensure_rect(p_tc); /* now if the size is known, else on first use */
    _redraw(p_tc);
-   _status(p_tc, _CROP_HINT);
+   _status(p_tc, hints_enabled() ? _CROP_HINT : "Crop");
 }
 
 /* The angle as the status lines say it: "0.0°", "1.5° CW", "2.0° CCW" --
@@ -480,11 +490,13 @@ _crop_outside(ToolCtrl *p_tc) {
  * every change so the angle is always readable. */
 static void
 _straighten_status(ToolCtrl *p_tc) {
-   char *c_angle = _angle_text(p_tc->t_work.d_degrees);
-   char *c_msg =
-      g_strdup_printf("Straighten %s — drag along the horizon · auto-crop "
-                      "%s · Enter applies, Esc cancels%s",
-                      c_angle, p_tc->t_work.b_autocrop ? "on" : "off",
+   char    *c_angle = _angle_text(p_tc->t_work.d_degrees);
+   gboolean b_hints = hints_enabled();
+   char    *c_msg =
+      g_strdup_printf("Straighten %s%s · auto-crop %s%s%s", c_angle,
+                      b_hints ? " — drag along the horizon" : "",
+                      p_tc->t_work.b_autocrop ? "on" : "off",
+                      b_hints ? " · Enter applies, Esc cancels" : "",
                       _crop_outside(p_tc) ? " · crop outside the view at "
                                             "this angle (nothing cropped)"
                                           : "");
@@ -560,9 +572,16 @@ _rect_aspect_cycle(ToolCtrl *p_tc) {
                        p_tc->i_base_h);
    p_tc->t_aspect_out = p_tc->t_rect;
    _redraw(p_tc);
-   char *c_msg = g_strdup_printf(
-      "Crop aspect: %s (a: next is %s)", croprect_aspect_name(p_tc->e_aspect),
-      croprect_aspect_name(croprect_aspect_next(p_tc->e_aspect)));
+   const char *c_aspect = croprect_aspect_name(p_tc->e_aspect);
+   char       *c_msg;
+   if (hints_enabled()) {
+      const char *c_next =
+         croprect_aspect_name(croprect_aspect_next(p_tc->e_aspect));
+      c_msg =
+         g_strdup_printf("Crop aspect: %s (a: next is %s)", c_aspect, c_next);
+   } else {
+      c_msg = g_strdup_printf("Crop aspect: %s", c_aspect);
+   }
    _status(p_tc, c_msg);
    g_free(c_msg);
 }
@@ -640,7 +659,7 @@ static gboolean
 _crop_editable(ToolCtrl *p_tc, gboolean b_say) {
    if (enhance_ctrl_is_hold_original(p_tc->p_ec)) {
       if (b_say) {
-         _status(p_tc, _RELEASE_SPACE);
+         _release_compare(p_tc);
       }
       return (FALSE);
    }
@@ -752,9 +771,11 @@ _apply_crop(ToolCtrl *p_tc) {
    enhance_ctrl_record_tool_step(p_tc->p_ec, EDIT_STEP_CROP,
                                  t_new.b_crop ? "crop" : "crop removed",
                                  &t_from);
-   _status(p_tc, t_new.b_crop ? "Cropped — s saves a copy, u undoes, x "
-                                "reverts every edit"
-                              : "Crop removed (the whole image)");
+   const char *c_cropped =
+      hints_enabled()
+         ? "Cropped — s saves a copy, u undoes, x reverts every edit"
+         : "Cropped";
+   _status(p_tc, t_new.b_crop ? c_cropped : "Crop removed (the whole image)");
    return (TRUE);
 }
 
@@ -817,7 +838,7 @@ _straighten_op(ToolCtrl *p_tc, GgazeKeyOp e_op) {
 static gboolean
 _horizon_measurable(ToolCtrl *p_tc) {
    if (enhance_ctrl_is_hold_original(p_tc->p_ec)) {
-      _status(p_tc, _RELEASE_SPACE);
+      _release_compare(p_tc);
       return (FALSE);
    }
    if (!_original_known(p_tc) || !_shown_is_current(p_tc)) {
@@ -885,9 +906,10 @@ _apply_straighten(ToolCtrl *p_tc) {
    char     *c_label = g_strdup_printf("straighten %s", c_angle);
    Transform t_from  = p_tc->t_saved; /* _leave ends the session */
 
-   char *c_msg = g_strdup_printf("Straightened %s — s saves a copy, u "
-                                 "undoes, x reverts every edit",
-                                 c_angle);
+   char *c_msg = g_strdup_printf(
+      "Straightened %s%s", c_angle,
+      hints_enabled() ? " — s saves a copy, u undoes, x reverts every edit"
+                      : "");
    _leave(p_tc);
    enhance_ctrl_record_tool_step(p_tc->p_ec, EDIT_STEP_STRAIGHTEN, c_label,
                                  &t_from);
@@ -920,7 +942,7 @@ _tool_action_key(ToolCtrl *p_tc, const char *c_action) {
    if (e_own != GGAZE_TOOL_NONE && e_own == p_tc->e_tool) {
       tool_ctrl_cancel(p_tc);
    } else {
-      _status(p_tc, _FINISH_FIRST);
+      _finish_first(p_tc);
    }
    return (TRUE);
 }
@@ -976,7 +998,7 @@ tool_ctrl_toggle_crop(ToolCtrl *p_tc) {
    if (p_tc->e_tool == GGAZE_TOOL_CROP) {
       tool_ctrl_cancel(p_tc);
    } else if (p_tc->e_tool == GGAZE_TOOL_STRAIGHTEN) {
-      _status(p_tc, _FINISH_FIRST);
+      _finish_first(p_tc);
    } else {
       _start_crop(p_tc);
    }
@@ -988,7 +1010,7 @@ tool_ctrl_toggle_straighten(ToolCtrl *p_tc) {
    if (p_tc->e_tool == GGAZE_TOOL_STRAIGHTEN) {
       tool_ctrl_cancel(p_tc);
    } else if (p_tc->e_tool == GGAZE_TOOL_CROP) {
-      _status(p_tc, _FINISH_FIRST);
+      _finish_first(p_tc);
    } else {
       _start_straighten(p_tc);
    }

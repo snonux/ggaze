@@ -19,6 +19,7 @@
 #include "edit-history.h"
 #include "enhance-ui.h"
 #include "enhancer-gegl.h"
+#include "hints.h"
 #include "pathutil.h"
 #include "preset-strength.h"
 #include "preview-scale.h"
@@ -1547,8 +1548,10 @@ _apply_landed(EnhanceCtrl *p_ctrl, const _Req *p_req, GdkTexture *p_tex,
    if (p_req->b_hint) {
       /* Without the panel nothing on screen says how to compare or keep
        * the result; say it once, when the first preview of a file lands. */
-      _show_status(p_ctrl, "Edited preview — hold Space to compare, "
-                           "s saves a copy, a shows the presets");
+      _show_status(p_ctrl, hints_enabled()
+                              ? "Edited preview — hold Space to compare, "
+                                "s saves a copy, a shows the presets"
+                              : "Edited preview");
    }
    /* A scaled-preview warning at manual zoom takes priority. */
    _show_texture(p_ctrl, p_tex);
@@ -1599,9 +1602,10 @@ _is_user_graph_error(EnhanceCtrl *p_ctrl, const GError *p_err) {
  * the preset in Preferences (,)", or just the cause. */
 static void
 _say_failed(EnhanceCtrl *p_ctrl, const GError *p_err, gboolean b_user_graph) {
-   char *c_msg = g_strdup_printf(
-      "Edit failed: %s%s", _cause(p_err),
-      b_user_graph ? " — fix the preset in Preferences (,)" : "");
+   char *c_msg =
+      g_strdup_printf("Edit failed: %s%s%s", _cause(p_err),
+                      b_user_graph ? " — fix the preset in Preferences" : "",
+                      b_user_graph && hints_enabled() ? " (,)" : "");
    _show_status(p_ctrl, c_msg);
    g_free(c_msg);
 }
@@ -2397,9 +2401,11 @@ _step(EnhanceCtrl *p_ctrl, gboolean b_redo) {
       /* The panel stays open across files, and a trash / move always
        * changes file (clearing this history), so "d, oops, u" lands here:
        * say where the file undo lives rather than a bare refusal. */
-      _show_status(p_ctrl, b_redo ? "Nothing to redo"
-                                  : "No edit to undo \u2014 close the panel "
-                                    "(a) and u undoes the last trash / move");
+      const char *c_undo = hints_enabled()
+                              ? "No edit to undo \u2014 close the panel (a) "
+                                "and u undoes the last trash / move"
+                              : "No edit to undo";
+      _show_status(p_ctrl, b_redo ? "Nothing to redo" : c_undo);
       return (FALSE);
    }
    /* Both borrowed from the history, which nothing below changes. */
@@ -2819,7 +2825,9 @@ enhance_ctrl_repeat(EnhanceCtrl *p_ctrl) {
    g_return_if_fail(p_ctrl != NULL);
    guint32 u_mask = p_ctrl->u_repeat_mask;
    if (u_mask == 0) {
-      _show_status(p_ctrl, "Save a photo with presets first (s)");
+      _show_status(p_ctrl, hints_enabled()
+                              ? "Save a photo with presets first (s)"
+                              : "Save a photo with presets first");
       return;
    }
    if (p_ctrl->u_enhance_mask == u_mask &&
@@ -2924,10 +2932,11 @@ enhance_ctrl_nudge_strength(EnhanceCtrl *p_ctrl, gint i_steps) {
       return (FALSE);
    }
    if (!p_pr->b_tunable) {
-      char *c_msg = g_strdup_printf("%s has no strength to adjust "
-                                    "(on / off only \u2014 Enter toggles it; "
-                                    "\u2190/\u2192 or PgUp/PgDn change image)",
-                                    p_pr->c_name);
+      char *c_msg = g_strdup_printf(
+         "%s has no strength to adjust (on / off only%s)", p_pr->c_name,
+         hints_enabled() ? " \u2014 Enter toggles it; "
+                           "\u2190/\u2192 or PgUp/PgDn change image"
+                         : "");
       _show_status(p_ctrl, c_msg);
       g_free(c_msg);
       return (FALSE);
