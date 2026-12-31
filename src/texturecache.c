@@ -92,11 +92,17 @@ static const char *const c_stamp_attributes = G_FILE_ATTRIBUTE_TIME_MODIFIED
  * either. */
 void
 texturecache_stamp_read(GFile *p_file, TextureStamp *p_stamp) {
-   GFileInfo *p_info = g_file_query_info(p_file, c_stamp_attributes,
-                                         G_FILE_QUERY_INFO_NONE, NULL, NULL);
+   texturecache_stamp_query(p_file, p_stamp, NULL, NULL);
+}
+
+gboolean
+texturecache_stamp_query(GFile *p_file, TextureStamp *p_stamp,
+                         GCancellable *p_cancel, GError **p_err) {
+   GFileInfo *p_info = g_file_query_info(
+      p_file, c_stamp_attributes, G_FILE_QUERY_INFO_NONE, p_cancel, p_err);
    memset(p_stamp, 0, sizeof(*p_stamp));
    if (p_info == NULL) {
-      return;
+      return (FALSE);
    }
    p_stamp->b_valid = TRUE;
    p_stamp->u_mtime =
@@ -107,6 +113,7 @@ texturecache_stamp_read(GFile *p_file, TextureStamp *p_stamp) {
    p_stamp->u_inode =
       g_file_info_get_attribute_uint64(p_info, G_FILE_ATTRIBUTE_UNIX_INODE);
    g_object_unref(p_info);
+   return (TRUE);
 }
 
 /* Equal iff both are valid and every part matches: a file that can no

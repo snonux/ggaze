@@ -38,6 +38,8 @@ typedef struct {
 /* The same source identity check for pending and completed saves. A
  * missing or unqueryable file never matches, even with an invalid stamp. */
 void     texturecache_stamp_read(GFile *p_file, TextureStamp *p_stamp);
+gboolean texturecache_stamp_query(GFile *p_file, TextureStamp *p_stamp,
+                                  GCancellable *p_cancel, GError **p_err);
 gboolean texturecache_stamp_matches(GFile *p_file, const TextureStamp *p_stamp);
 
 /* For two decodes of the same path, even after eviction. TRUE only

@@ -39,6 +39,7 @@
 #include <glib/gstdio.h>
 #include <unistd.h>
 
+#include "texturecache.h"
 #include "loader/detect.h"
 #include "loader/loader.h"
 #include "loader/pixbuf-util.h"
@@ -464,17 +465,13 @@ _thumb_run(GTask *p_task) {
     * task's cancellable like every other call here: a request cancelled
     * between the bail above and this line is refused by GIO instead of
     * going on to create the bucket directory for nothing. */
-   GFileInfo *p_info =
-      g_file_query_info(p_tt->p_file, "standard::size,time::modified",
-                        G_FILE_QUERY_INFO_NONE, p_cancel, &p_err);
-   if (p_info == NULL) {
+   TextureStamp t_stamp;
+   if (!texturecache_stamp_query(p_tt->p_file, &t_stamp, p_cancel, &p_err)) {
       g_task_return_error(p_task, p_err);
       return;
    }
-   gint64 i_mtime = (gint64)g_file_info_get_attribute_uint64(
-      p_info, G_FILE_ATTRIBUTE_TIME_MODIFIED);
-   gint64 i_size = (gint64)g_file_info_get_size(p_info);
-   g_object_unref(p_info);
+   gint64 i_mtime = (gint64)t_stamp.u_mtime;
+   gint64 i_size  = t_stamp.i_size;
 
    _ensure_cache_dir(p_tt->c_cache_path);
 
@@ -495,6 +492,8 @@ _thumb_run(GTask *p_task) {
    if (p_tex == NULL) {
       g_task_return_error(p_task, p_err);
    } else {
+      g_object_set_data_full(G_OBJECT(p_tex), "ggaze-thumb-source",
+                             g_memdup2(&t_stamp, sizeof(t_stamp)), g_free);
       g_task_return_pointer(p_task, p_tex, (GDestroyNotify)g_object_unref);
    }
 }
@@ -661,4 +660,10 @@ GdkTexture *
 thumbnail_get_finish(GAsyncResult *p_res, GError **p_err) {
    g_return_val_if_fail(G_IS_TASK(p_res), NULL);
    return ((GdkTexture *)g_task_propagate_pointer((GTask *)p_res, p_err));
+}
+gboolean
+thumbnail_is_current(GdkTexture *p_tex, GFile *p_file) {
+   const TextureStamp *p_stamp =
+      g_object_get_data(G_OBJECT(p_tex), "ggaze-thumb-source");
+   return (p_stamp != NULL && texturecache_stamp_matches(p_file, p_stamp));
 }

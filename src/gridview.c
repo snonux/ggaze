@@ -361,11 +361,18 @@ ggaze_grid_get_preview(GgazeGrid *p_grid, GFile *p_file) {
    if (!p_d->b_done || p_d->b_stale) {
       return (NULL);
    }
-   if (p_d->p_ready != NULL) {
-      return (p_d->p_ready);
+   GdkTexture *p_tex = p_d->p_ready;
+   if (p_tex == NULL) {
+      GdkPaintable *p_image = gtk_picture_get_paintable(GTK_PICTURE(p_pic));
+      if (!GDK_IS_TEXTURE(p_image)) {
+         return (NULL);
+      }
+      p_tex = GDK_TEXTURE(p_image);
    }
-   GdkPaintable *p_image = gtk_picture_get_paintable(GTK_PICTURE(p_pic));
-   return (GDK_IS_TEXTURE(p_image) ? GDK_TEXTURE(p_image) : NULL);
+   /* Never wait on remote I/O for a speculative preview. */
+   return (g_file_is_native(p_file) && thumbnail_is_current(p_tex, p_file)
+              ? p_tex
+              : NULL);
 }
 
 /* Paint in flow order within the viewport. An unfinished offscreen

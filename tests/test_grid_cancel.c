@@ -291,6 +291,15 @@ test_grid_loads_newly_visible_after_resize(void) {
    g_assert_cmpint(gtk_widget_get_height(GTK_WIDGET(p_grid)), >,
                    i_initial_height);
    g_assert_true(wait_for_paintable(p_last, 5000));
+   /* Refresh is synchronous. The monitor has not yet told the grid
+    * about this rewrite when the preview is requested. */
+   GFile *p_other = g_file_new_build_filename(g_getenv("GGAZE_FIXTURES_DIR"),
+                                              "rot6.jpg", NULL);
+   g_assert_true(g_file_copy(p_other, p_photo, G_FILE_COPY_OVERWRITE, NULL,
+                             NULL, NULL, NULL));
+   navigator_rescan(p_nav);
+   g_assert_null(ggaze_grid_get_preview(p_grid, p_photo));
+   g_object_unref(p_other);
    navigator_set_name_filter(p_nav, "no-file-matches");
    g_assert_null(ggaze_grid_get_preview(p_grid, p_photo));
    g_object_unref(p_photo);

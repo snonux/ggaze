@@ -82,6 +82,9 @@ GdkTexture *thumbnail_get_finish(GAsyncResult *p_res, GError **p_err);
  * naming and drifting from it. Returns a newly allocated string (g_free). */
 char *thumbnail_cache_path(GFile *p_file, int i_size);
 
+/* Check the pre-decode stamp before reusing a thumbnail for scanning. */
+gboolean thumbnail_is_current(GdkTexture *p_tex, GFile *p_file);
+
 G_END_DECLS
 
 #endif /* GGAZE_THUMBNAIL_H */
