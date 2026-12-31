@@ -122,6 +122,8 @@ const char *shortcuts_title_for_action(const char *c_action);
 /* Human-readable keys bound to c_action, " / "-joined ("l / Right"), or
  * NULL. Caller frees. */
 char *shortcuts_keys_for_action(const char *c_action);
+/* Caller frees. NULL when none of this action's keys are live. */
+char *shortcuts_live_keys(const char *c_action, GgazeKeyMode e_mode);
 /* "Title (keys)" for a button tooltip, or NULL. Caller frees. */
 char *shortcuts_tooltip_for_action(const char *c_action);
 /* The short menu label of c_action ("Crop", "Rotate left"; borrowed): the

@@ -209,7 +209,7 @@ _build(BatchExport *p_batch, guint u_skipped, const char *c_edits) {
    gtk_box_append(GTK_BOX(p_box), GTK_WIDGET(p_batch->p_label));
    if (c_edits == NULL && p_batch->u_mask != 0) {
       p_batch->p_apply = GTK_CHECK_BUTTON(
-         gtk_check_button_new_with_mnemonic("Apply active _presets (Alt+P)"));
+         gtk_check_button_new_with_mnemonic("Apply active _presets (Alt+p)"));
       gtk_box_append(GTK_BOX(p_box), GTK_WIDGET(p_batch->p_apply));
    }
    p_batch->p_bar = GTK_PROGRESS_BAR(gtk_progress_bar_new());

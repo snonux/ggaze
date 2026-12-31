@@ -756,17 +756,17 @@ _preset_list_spec(Settings *p_s) {
  * configuring presets that can never run was a trap. */
 static void
 _init_lists(PrefsLists *p_l, Settings *p_s) {
-   p_l->t_specs[p_l->u_n++] =
-      (ListSpec){.p_s            = p_s,
-                 .c_title        = "Move destinations",
-                 .c_description  = "Press m to choose a folder or Alt+1–9 "
-                                   "to move directly. Use ./Keep for a Keep "
-                                   "subfolder beside the photos.",
-                 .c_value_label  = "_Folder",
-                 .c_placeholder  = "./Keep or /home/me/Photos/Keep",
-                 .b_require_path = TRUE,
-                 .get            = settings_get_destinations,
-                 .set            = settings_set_destinations};
+   p_l->t_specs[p_l->u_n++] = (ListSpec){
+      .p_s            = p_s,
+      .c_title        = "Move destinations",
+      .c_description  = "In the viewer, use m to choose a folder or Alt+1–9 "
+                        "to move directly. Use ./Keep for a Keep "
+                        "subfolder beside the photos.",
+      .c_value_label  = "_Folder",
+      .c_placeholder  = "./Keep or /home/me/Photos/Keep",
+      .b_require_path = TRUE,
+      .get            = settings_get_destinations,
+      .set            = settings_set_destinations};
    p_l->t_specs[p_l->u_n++] =
       (ListSpec){.p_s           = p_s,
                  .c_title       = "External programs",

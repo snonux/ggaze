@@ -21,6 +21,10 @@ GtkWidget *search_list_new(GtkWidget *p_entry, GtkWidget *p_groups);
 GtkWidget *search_list_row(const char *c_group, const char *c_title,
                            const char *c_keys, const char *c_action);
 
+/* Update both the key badge and the index before filtering a menu.
+ * NULL omits this action until the next mode change. */
+void search_list_row_keys(GtkWidget *p_row, const char *c_keys);
+
 G_END_DECLS
 
 #endif /* GGAZE_SEARCH_LIST_H */

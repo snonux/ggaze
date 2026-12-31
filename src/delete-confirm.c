@@ -175,7 +175,7 @@ _new_dialog(GList *p_files, gboolean b_current_kept) {
                   "This cannot be undone."
                 : "This cannot be undone.");
    gtk_alert_dialog_set_buttons(
-      p_dlg, (const char *[]){"_Cancel (Alt+C)", "_Delete (Alt+D)", NULL});
+      p_dlg, (const char *[]){"_Cancel (Alt+c)", "_Delete (Alt+d)", NULL});
    return (p_dlg);
 }
 

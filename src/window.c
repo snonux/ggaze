@@ -256,7 +256,7 @@ static void _on_viewer_toggle_info(GgazeViewer *p_v, gpointer p_data);
 static gboolean _space_pressed_cb(GtkEventControllerKey *p_c, guint u_keyval,
                                   guint u_kc, GdkModifierType e_state,
                                   gpointer p_data);
-static gboolean _space_released_cb(GtkEventControllerKey *p_c, guint u_keyval,
+static void     _space_released_cb(GtkEventControllerKey *p_c, guint u_keyval,
                                    guint u_kc, GdkModifierType e_state,
                                    gpointer p_data);
 static void     _init_enhance_state(GgazeWindow *p_win);
@@ -523,6 +523,24 @@ _get_view(GgazeWindow *p_win) {
    return (GGAZE_VIEW_EMPTY);
 }
 
+#if GGAZE_HAVE_GEGL
+static void
+_navigation_key(GtkLabel *p_key, const char *c_arrow, const char *c_letter,
+                GgazeKeyMode e_mode) {
+   GtkWidget *p_btn =
+      gtk_widget_get_ancestor(GTK_WIDGET(p_key), GTK_TYPE_BUTTON);
+   const char *c_action = gtk_actionable_get_action_name(GTK_ACTIONABLE(p_btn));
+   char       *c_keys   = shortcuts_live_keys(c_action, e_mode);
+   char       *c_tip =
+      g_strdup_printf("%s (%s)", shortcuts_title_for_action(c_action), c_keys);
+   gtk_widget_set_tooltip_text(p_btn, c_tip);
+   gtk_label_set_text(p_key,
+                      e_mode == GGAZE_KEY_MODE_NONE ? c_letter : c_arrow);
+   g_free(c_tip);
+   g_free(c_keys);
+}
+#endif
+
 /* Bring the key-hint bar in line with the key mode (a tool, the open edit
  * panel, neither) and the view: it is about the large view's picture, so
  * it shows only there, like the panel. Called on every view switch and
@@ -535,10 +553,9 @@ _sync_edit_mode(GgazeWindow *p_win) {
 #if GGAZE_HAVE_GEGL
    if (p_win->p_edit_mode != NULL && !p_win->b_disposed) {
       edit_mode_sync(p_win->p_edit_mode, _get_view(p_win) == GGAZE_VIEW_LARGE);
-      gboolean b_edit =
-         edit_mode_get_mode(p_win->p_edit_mode) != GGAZE_KEY_MODE_NONE;
-      gtk_label_set_text(p_win->p_prev_key, b_edit ? "←" : "h");
-      gtk_label_set_text(p_win->p_next_key, b_edit ? "→" : "l");
+      GgazeKeyMode e_mode = edit_mode_get_mode(p_win->p_edit_mode);
+      _navigation_key(p_win->p_prev_key, "←", "h", e_mode);
+      _navigation_key(p_win->p_next_key, "→", "l", e_mode);
    }
 #else
    (void)p_win;
@@ -1719,9 +1736,9 @@ _action_about(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    GtkWidget *p_links = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
    gtk_widget_set_halign(p_links, GTK_ALIGN_CENTER);
    GtkWidget *p_site = gtk_link_button_new_with_label(
-      "https://codeberg.org/snonux/ggaze", "_Website (Alt+W)");
+      "https://codeberg.org/snonux/ggaze", "_Website (Alt+w)");
    GtkWidget *p_license = gtk_link_button_new_with_label(
-      "https://www.gnu.org/licenses/gpl-3.0.html", "_License (Alt+L)");
+      "https://www.gnu.org/licenses/gpl-3.0.html", "_License (Alt+l)");
    gtk_button_set_use_underline(GTK_BUTTON(p_site), TRUE);
    gtk_button_set_use_underline(GTK_BUTTON(p_license), TRUE);
    gtk_box_append(GTK_BOX(p_links), p_site);
@@ -1758,7 +1775,7 @@ static void
 _set_grid_removed_hint(GgazeWindow *p_win) {
    char *c_keys = shortcuts_keys_for_action("win.refresh");
    char *c_hint = g_strdup_printf("Press %s\nto refresh",
-                                  (c_keys != NULL) ? c_keys : "Ctrl+R");
+                                  (c_keys != NULL) ? c_keys : "Ctrl+r");
    ggaze_grid_set_removed_hint(p_win->p_grid, c_hint);
    g_free(c_hint);
    g_free(c_keys);
@@ -2641,17 +2658,26 @@ _space_pressed_cb(GtkEventControllerKey *p_c, guint u_keyval, guint u_kc,
    return (GDK_EVENT_PROPAGATE);
 }
 
-static gboolean
+/* A dialog or an application switch can take the Space release away. */
+static void
+_window_activity_changed(GgazeWindow *p_win, GParamSpec *p_pspec,
+                         gpointer p_data) {
+   (void)p_pspec;
+   (void)p_data;
+   if (!p_win->b_disposed && !gtk_window_is_active(GTK_WINDOW(p_win))) {
+      ggaze_window_set_hold_original(p_win, FALSE);
+   }
+}
+
+static void
 _space_released_cb(GtkEventControllerKey *p_c, guint u_keyval, guint u_kc,
                    GdkModifierType e_state, gpointer p_data) {
    (void)p_c;
    (void)u_kc;
    (void)e_state;
-   if (u_keyval == GDK_KEY_space &&
-       !_filter_entry_focused(GGAZE_WINDOW(p_data))) {
+   if (u_keyval == GDK_KEY_space) {
       ggaze_window_set_hold_original(GGAZE_WINDOW(p_data), FALSE);
    }
-   return (GDK_EVENT_PROPAGATE);
 }
 #else /* !GGAZE_HAVE_GEGL */
 /* What every edit key answers in a build without GEGL. In the user's
@@ -3729,6 +3755,8 @@ _pause_shortcuts(GgazeWindow *p_win, gboolean b_pause) {
    }
    p_win->b_keys_paused = b_pause;
    if (b_pause) {
+      /* A search field or popover can consume the Space release. */
+      ggaze_window_set_hold_original(p_win, FALSE);
       g_object_ref(p_win->p_shortcuts);
       gtk_widget_remove_controller(GTK_WIDGET(p_win), p_win->p_shortcuts);
       return;
@@ -4373,7 +4401,7 @@ _action_empty_trash(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
       u_n == 1 ? "" : "s");
    gtk_alert_dialog_set_detail(p_dlg, "This cannot be undone.");
    gtk_alert_dialog_set_buttons(
-      p_dlg, (const char *[]){"_Cancel (Alt+C)", "_Empty Trash (Alt+E)", NULL});
+      p_dlg, (const char *[]){"_Cancel (Alt+c)", "_Empty Trash (Alt+e)", NULL});
    gtk_alert_dialog_set_cancel_button(p_dlg, 0);
    _EmptyTrashCtx *p_ctx = g_new0(_EmptyTrashCtx, 1);
    p_ctx->p_win          = g_object_ref(p_win);
@@ -5006,6 +5034,8 @@ static void
 _init_enhance_state(GgazeWindow *p_win) {
    p_win->p_enhance_ctrl = enhance_ctrl_new(&_ENHANCE_OPS, p_win);
 
+   g_signal_connect(p_win, "notify::is-active",
+                    G_CALLBACK(_window_activity_changed), NULL);
    GtkEventController *p_space_kc = gtk_event_controller_key_new();
    gtk_event_controller_set_propagation_phase(p_space_kc, GTK_PHASE_CAPTURE);
    g_signal_connect(p_space_kc, "key-pressed", G_CALLBACK(_space_pressed_cb),
@@ -5555,6 +5585,34 @@ static const MenuEntry *const _MENU_SECTIONS[] = {
    _MENU_APP,
 };
 
+/* Run before search_list filters the opening menu. A key such as Ctrl+z
+ * must only find the action that is available in this context. */
+static void
+_menu_update_keys(GtkWidget *p_entry, GtkWidget *p_groups) {
+   GgazeWindow *p_win  = GGAZE_WINDOW(gtk_widget_get_root(p_entry));
+   GgazeKeyMode e_mode = GGAZE_KEY_MODE_NONE;
+#if GGAZE_HAVE_GEGL
+   e_mode = edit_mode_get_mode(p_win->p_edit_mode);
+#endif
+   if (_showing_video(p_win)) {
+      e_mode = GGAZE_KEY_MODE_VIDEO;
+   }
+   for (GtkWidget *p_group       = gtk_widget_get_first_child(p_groups);
+        p_group != NULL; p_group = gtk_widget_get_next_sibling(p_group)) {
+      for (GtkWidget *p_row     = gtk_widget_get_first_child(p_group);
+           p_row != NULL; p_row = gtk_widget_get_next_sibling(p_row)) {
+         if (!GTK_IS_BUTTON(p_row)) {
+            continue;
+         }
+         const char *c_action =
+            gtk_actionable_get_action_name(GTK_ACTIONABLE(p_row));
+         char *c_keys = shortcuts_live_keys(c_action, e_mode);
+         search_list_row_keys(p_row, c_keys);
+         g_free(c_keys);
+      }
+   }
+}
+
 /* Keep typing in the menu isolated from the window's GLOBAL bindings.
  * Resume them before a chosen action can open another prompt. */
 static void
@@ -5690,6 +5748,8 @@ _build_main_menu(GgazeWindow *p_win) {
    GtkWidget *p_entry = gtk_search_entry_new();
    gtk_search_entry_set_placeholder_text(GTK_SEARCH_ENTRY(p_entry),
                                          "Search actions or keys");
+   g_signal_connect_object(p_entry, "map", G_CALLBACK(_menu_update_keys),
+                           p_groups, 0);
    GtkWidget *p_list = search_list_new(p_entry, p_groups);
    gtk_widget_set_size_request(p_list, 360, 420);
    gtk_popover_set_child(GTK_POPOVER(p_menu), p_list);

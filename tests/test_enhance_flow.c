@@ -1166,6 +1166,12 @@ test_hold_space_compares_then_restores(void) {
    g_assert_true(ggtest_viewer_texture(p_win) == p_enhanced_tex);
 
    assert_crop_enter_refused_under_hold(p_win, p_orig_tex, p_enhanced_tex);
+   /* Starting text input can consume the release. End comparison as soon
+    * as the viewer yields the keyboard to a search field. */
+   ggaze_window_set_hold_original(p_win, TRUE);
+   fire(p_win, "win.filter");
+   g_assert_false(enhance_ctrl_is_hold_original(ctrl(p_win)));
+   g_assert_true(ggtest_viewer_texture(p_win) == p_enhanced_tex);
 
    g_object_unref(p_file);
    gtk_window_destroy(GTK_WINDOW(p_win));

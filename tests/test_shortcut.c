@@ -1102,6 +1102,43 @@ find_action_button(GtkWidget *p_root, const char *c_action) {
    return (NULL);
 }
 
+#if GGAZE_HAVE_GEGL
+static void
+test_menu_edit_keys(void) {
+   char        *c_dir = NULL;
+   GgazeWindow *p_win = open_shortcut_folder(&c_dir);
+   press_key(p_win, GDK_KEY_Return, 0);
+   GGTEST_WAIT_FOR_VIEW(p_win, 6, 3);
+   for (int i = 0; i < 3; i++) {
+      if (i != 0) {
+         press_key(p_win, GDK_KEY_a, 0);
+      }
+      gboolean b_panel = i == 1;
+      press_key(p_win, GDK_KEY_F10, 0);
+      GtkWidget *p_focus = gtk_root_get_focus(GTK_ROOT(p_win));
+      GtkWidget *p_pop   = gtk_widget_get_ancestor(p_focus, GTK_TYPE_POPOVER);
+      GtkWidget *p_entry =
+         gtk_widget_get_ancestor(p_focus, GTK_TYPE_SEARCH_ENTRY);
+      gtk_editable_set_text(GTK_EDITABLE(p_entry), "Ctrl+z");
+      g_assert_cmpint(
+         gtk_widget_get_visible(find_action_button(p_pop, "win.undo")), ==,
+         !b_panel);
+      g_assert_cmpint(
+         gtk_widget_get_visible(find_action_button(p_pop, "win.edit-undo")), ==,
+         b_panel);
+      gtk_editable_set_text(GTK_EDITABLE(p_entry), "");
+      GtkWidget *p_next = find_action_button(p_pop, "win.next");
+      g_assert_nonnull(
+         find_visible(p_next, GTK_TYPE_LABEL, b_panel ? "Right" : "l / Right"));
+      gtk_popover_popdown(GTK_POPOVER(p_pop));
+      ggtest_drain_main(200);
+   }
+   gtk_window_destroy(GTK_WINDOW(p_win));
+   ggtest_drain_main(300);
+   ggtest_cleanup_temp_dir(c_dir);
+}
+#endif
+
 /* F10 takes the window shortcuts off while the menu owns focus. Drive the
  * popover's capture controller directly, before GTK's own entry bindings. */
 static void
@@ -1312,6 +1349,8 @@ test_about_keys(void) {
       GtkWidget *p_link = ggtest_find_button(p_root, a_names[u]);
       g_assert_true(GTK_IS_LINK_BUTTON(p_link));
       g_assert_true(gtk_button_get_use_underline(GTK_BUTTON(p_link)));
+      g_assert_nonnull(strstr(gtk_button_get_label(GTK_BUTTON(p_link)),
+                              u == 0 ? "Alt+w" : "Alt+l"));
    }
    ggtest_click_dialog_button(GTK_WINDOW(p_win), "Close (Esc)");
    ggtest_drain_main(300);
@@ -1417,6 +1456,9 @@ main(int i_argc, char **c_argv) {
    g_test_add_func("/shortcut/photo_help", test_photo_help);
    g_test_add_func("/shortcut/help_overlay", test_help_overlay);
    g_test_add_func("/shortcut/photo_menu", test_photo_menu);
+#if GGAZE_HAVE_GEGL
+   g_test_add_func("/shortcut/menu_edit_keys", test_menu_edit_keys);
+#endif
    g_test_add_func("/shortcut/menu_keys", test_menu_keys);
    g_test_add_func("/shortcut/help_window_from_table",
                    test_help_window_from_table);

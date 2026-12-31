@@ -47,6 +47,7 @@ _filter(GtkWidget *p_groups, char **a_words, gboolean b_descriptions) {
          char **a_fields = g_object_get_data(G_OBJECT(p_row), "search-fields");
          if (a_fields != NULL) {
             gboolean b_match =
+               !g_object_get_data(G_OBJECT(p_row), "inactive-mode") &&
                gtk_widget_get_sensitive(p_row) &&
                _matches(a_fields, a_words,
                         b_descriptions || !GTK_IS_BUTTON(p_row));
@@ -143,4 +144,21 @@ search_list_row(const char *c_group, const char *c_title, const char *c_keys,
    g_object_set_data_full(G_OBJECT(p_row), "search-fields", a_fields,
                           (GDestroyNotify)g_strfreev);
    return (p_row);
+}
+
+void
+search_list_row_keys(GtkWidget *p_row, const char *c_keys) {
+   /* A row with no keys in the active mode must stay out of searches. */
+   g_object_set_data(G_OBJECT(p_row), "inactive-mode",
+                     GINT_TO_POINTER(c_keys == NULL));
+   if (c_keys != NULL) {
+      GtkWidget *p_box   = gtk_button_get_child(GTK_BUTTON(p_row));
+      GtkLabel  *p_label = GTK_LABEL(gtk_widget_get_last_child(p_box));
+      if (!g_str_equal(gtk_label_get_text(p_label), c_keys)) {
+         gtk_label_set_text(p_label, c_keys);
+         char **a_fields = g_object_get_data(G_OBJECT(p_row), "search-fields");
+         g_free(a_fields[2]);
+         a_fields[2] = g_utf8_casefold(c_keys, -1);
+      }
+   }
 }

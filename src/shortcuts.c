@@ -519,7 +519,7 @@ static const ShortcutEntry SHORTCUTS[] = {
     "Toggle fit / 100% (large), reset thumbnail size (grid)", "Zoom"},
    /* Keys local to a search field, a menu or a dialog. */
    {GDK_KEY_F10, 0, NULL,
-    "Right-click the grid or photo for the main menu, even in fullscreen",
+    "Right-click for the main menu. The current selection stays active",
     "Mouse and touch"},
    {GDK_KEY_v, 0, NULL, "Middle-click a thumbnail to toggle its mark",
     "Mouse and touch"},
@@ -549,6 +549,13 @@ static const ShortcutEntry SHORTCUTS[] = {
    {GDK_KEY_j, 0, NULL, "Next row unless j is a listed hotkey",
     "Move, program and script choosers"},
    {GDK_KEY_k, 0, NULL, "Previous row unless k is a listed hotkey",
+    "Move, program and script choosers"},
+   {GDK_KEY_n, GDK_CONTROL_MASK, NULL, "Next row",
+    "Move, program and script choosers"},
+   {GDK_KEY_p, GDK_CONTROL_MASK, NULL, "Previous row",
+    "Move, program and script choosers"},
+   {GDK_KEY_Tab, 0, NULL, "Next row", "Move, program and script choosers"},
+   {GDK_KEY_Tab, GDK_SHIFT_MASK, NULL, "Previous row",
     "Move, program and script choosers"},
    {GDK_KEY_Down, 0, NULL, "Next row", "Move, program and script choosers"},
    {GDK_KEY_Up, 0, NULL, "Previous row", "Move, program and script choosers"},
@@ -736,12 +743,36 @@ _keys_list_has(const char *c_list, const char *c_label) {
    return (b_has);
 }
 
-char *
-shortcuts_keys_for_action(const char *c_action) {
+/* A tool or the edit panel can claim an otherwise global key. Keep the
+ * menu and header in sync with what pressing it would actually do. */
+static gboolean
+_active_key(const ShortcutEntry *p_row, GgazeKeyMode e_mode) {
+   if (p_row->u_scope != 0) {
+      return ((p_row->u_scope & GGAZE_KEY_MODE_BIT(e_mode)) != 0);
+   }
+   if (e_mode == GGAZE_KEY_MODE_NONE) {
+      return (TRUE);
+   }
+   if ((e_mode == GGAZE_KEY_MODE_CROP || e_mode == GGAZE_KEY_MODE_STRAIGHTEN) &&
+       g_str_equal(p_row->c_action, "win.undo")) {
+      return (FALSE);
+   }
+   return (shortcuts_mode_action(e_mode, p_row->u_keyval, p_row->e_mods) ==
+              NULL &&
+           (p_row->u_keyval == GDK_KEY_Escape ||
+            shortcuts_mode_op(e_mode, p_row->u_keyval, p_row->e_mods) ==
+               GGAZE_KEY_OP_NONE));
+}
+
+static char *
+_action_keys(const char *c_action, gboolean b_live, GgazeKeyMode e_mode) {
    g_return_val_if_fail(c_action != NULL, NULL);
    GString *p_out = g_string_new(NULL);
    for (gsize u_i = 0; u_i < G_N_ELEMENTS(SHORTCUTS); u_i++) {
       if (g_strcmp0(SHORTCUTS[u_i].c_action, c_action) != 0) {
+         continue;
+      }
+      if (b_live && !_active_key(&SHORTCUTS[u_i], e_mode)) {
          continue;
       }
       /* The notation of the hint bar and the status lines ("d",
@@ -764,6 +795,16 @@ shortcuts_keys_for_action(const char *c_action) {
       return (NULL);
    }
    return (g_string_free(p_out, FALSE));
+}
+
+char *
+shortcuts_keys_for_action(const char *c_action) {
+   return (_action_keys(c_action, FALSE, GGAZE_KEY_MODE_NONE));
+}
+
+char *
+shortcuts_live_keys(const char *c_action, GgazeKeyMode e_mode) {
+   return (_action_keys(c_action, TRUE, e_mode));
 }
 
 char *

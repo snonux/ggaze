@@ -87,14 +87,15 @@ ggtest_fire(GgazeWindow *p_win, const char *c_action) {
 }
 
 /* Tests name a button by its action. A dialog mnemonic must also
- * advertise the chord, e.g. "_Discard (Alt+D)". */
+ * advertise the chord, e.g. "_Discard (Alt+d)". */
 static gboolean
 _label_reads(const char *c_have, const char *c_want) {
    if (c_have == NULL || c_have[0] != '_') {
       return (g_strcmp0(c_have, c_want) == 0);
    }
-   char    *c_expected = g_strdup_printf("_%s (Alt+%c)", c_want, c_want[0]);
-   gboolean b_match    = g_str_equal(c_have, c_expected);
+   char *c_expected =
+      g_strdup_printf("_%s (Alt+%c)", c_want, g_ascii_tolower(c_want[0]));
+   gboolean b_match = g_str_equal(c_have, c_expected);
    g_free(c_expected);
    return (b_match);
 }
