@@ -147,6 +147,87 @@ test_trash_marked_only(void) {
    fx_teardown(&fx);
 }
 
+typedef struct {
+   guint u_listing;
+   guint u_cursor;
+} ChangeCount;
+
+static void
+count_changes_cb(Navigator *p_nav, guint u_flags, gpointer p_data) {
+   (void)p_nav;
+   ChangeCount *p_count = p_data;
+   if ((u_flags & GGAZE_NAV_LISTING) != 0) {
+      p_count->u_listing++;
+   }
+   if ((u_flags & GGAZE_NAV_CURSOR) != 0) {
+      p_count->u_cursor++;
+   }
+}
+
+/* A flush waits until all results are ready, so this is one drain.
+ * The grid should reconcile once and the viewer see only the final
+ * cursor, never another image that has already gone to the bin. */
+static void
+test_trash_marked_only_batch(void) {
+   Fx fx = {0};
+   fx_setup(&fx);
+   navigator_mark_all(fx.p_nav);
+   navigator_set_marked_only(fx.p_nav, TRUE);
+   ChangeCount t_count = {0};
+   g_signal_connect(fx.p_nav, "changed", G_CALLBACK(count_changes_cb),
+                    &t_count);
+   GList *p_files = fileops_capture_targets(fx.p_fo);
+   fileops_trash_async(fx.p_fo, p_files);
+   g_list_free_full(p_files, g_object_unref);
+   fileops_flush(fx.p_fo);
+   g_assert_cmpuint(t_count.u_listing, ==, 1);
+   g_assert_cmpuint(t_count.u_cursor, ==, 1);
+   g_assert_null(navigator_get_current(fx.p_nav));
+   g_assert_cmpuint(navigator_get_mark_count(fx.p_nav), ==, 0);
+   g_assert_cmpuint(navigator_get_removed_count(fx.p_nav), ==, 3);
+   g_assert_cmpuint(fx.u_reports, ==, 1);
+   g_assert_cmpstr(fx.c_last, ==, "Trashed 3 images — u to undo");
+   fileops_undo(fx.p_fo);
+   g_assert_cmpstr(fx.c_last, ==, "Restored 3 images from Trash");
+   navigator_set_marked_only(fx.p_nav, FALSE);
+   g_assert_cmpuint(navigator_get_remaining(fx.p_nav), ==, 3);
+   fx_teardown(&fx);
+}
+
+/* A single drain may contain two jobs. The final result is a failure:
+ * still publish the successes, and keep each report and undo separate. */
+static void
+test_marked_only_two_jobs(void) {
+   Fx fx = {0};
+   fx_setup(&fx);
+   navigator_mark_all(fx.p_nav);
+   navigator_set_marked_only(fx.p_nav, TRUE);
+   ChangeCount t_count = {0};
+   g_signal_connect(fx.p_nav, "changed", G_CALLBACK(count_changes_cb),
+                    &t_count);
+   GList t_a = {nav_file(&fx, 0), NULL, NULL};
+   fileops_trash_async(fx.p_fo, &t_a);
+   GFile *p_missing = g_file_get_child(fx.p_dir, "missing.jpg");
+   GList *p_delete  = g_list_prepend(NULL, p_missing);
+   p_delete         = g_list_prepend(p_delete, nav_file(&fx, 2));
+   p_delete         = g_list_prepend(p_delete, nav_file(&fx, 1));
+   delete_now(&fx, p_delete);
+   g_list_free(p_delete);
+   g_assert_cmpuint(t_count.u_listing, ==, 2);
+   g_assert_cmpuint(t_count.u_cursor, ==, 2);
+   g_assert_cmpuint(fx.u_reports, ==, 2);
+   g_assert_true(
+      g_str_has_prefix(fx.c_last, "Deleted 2 images permanently; 1 failed: "));
+   g_assert_false(navigator_is_removed(fx.p_nav, p_missing));
+   g_assert_null(navigator_get_current(fx.p_nav));
+   fileops_undo(fx.p_fo);
+   g_assert_cmpstr(fx.c_last, ==, "Restored a.jpg from Trash");
+   g_assert_false(exists(fx.c_dir, "b.jpg"));
+   g_assert_false(exists(fx.c_dir, "c.jpg"));
+   g_object_unref(p_missing);
+   fx_teardown(&fx);
+}
+
 /* The window's `d` / `D`: the disk work runs on a worker and is applied
  * from the main loop -- here by the flush -- file by file: dimmed, stepped
  * off, and reported once the set is through. A
@@ -1204,6 +1285,9 @@ main(int i_argc, char **c_argv) {
    g_test_add_func("/fileops/trash_advances_and_reports",
                    test_trash_advances_and_reports);
    g_test_add_func("/fileops/trash_marked_only", test_trash_marked_only);
+   g_test_add_func("/fileops/trash_marked_only_batch",
+                   test_trash_marked_only_batch);
+   g_test_add_func("/fileops/marked_only_two_jobs", test_marked_only_two_jobs);
    g_test_add_func("/fileops/delete_reports", test_delete_reports);
    g_test_add_func("/fileops/async_trash_and_delete",
                    test_async_trash_and_delete);

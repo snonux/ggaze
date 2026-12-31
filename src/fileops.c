@@ -235,10 +235,10 @@ _report_delete(FileOps *p_fo, GList *p_files, guint u_failed,
  * files) runs on ONE worker thread, in key-press order, so the UI never
  * waits for it. Everything else stays on the main thread: the worker hands
  * each finished file back through p_done, and a short poll that only runs
- * while jobs are pending applies it, file by file -- dim the cell, step off
- * it if it was current (_leave_removed_current), record the undo -- and
- * says how the whole job went after its last one. A file is dimmed within
- * milliseconds of leaving the disk, usually before the rescan for it comes.
+ * while jobs are pending applies the results. Normally a cell is dimmed in
+ * place. A marked-only view removes cells, so it gets one listing update
+ * per job per poll. Each job reports once after its last file. A file is
+ * dimmed within milliseconds of leaving the disk, usually before the rescan.
  * Usually is not always -- a debounced rescan for some EARLIER change can
  * fire in the gap between the worker's rename and the poll -- so every
  * queued file is announced to the navigator as "removal pending" until its
@@ -417,11 +417,21 @@ _leave_placeholder(FileOps *p_fo, Job *p_job, GFile *p_file) {
    }
 }
 
+/* Successful files borrowed from one job. Publish them before the job
+ * reports and frees them, or when the worker queue runs dry mid-job. */
+static void
+_publish_removals(FileOps *p_fo, GList **pp_removed) {
+   if (*pp_removed != NULL) {
+      navigator_mark_removed_list(p_fo->p_nav, *pp_removed);
+      g_clear_pointer(pp_removed, g_list_free);
+   }
+}
+
 /* Main thread: one file of a job is done. Applied only while the folder
  * the job was started in is still the open one; after a folder change the
  * file is removed on disk all the same and there is nothing to update. */
 static void
-_job_apply(FileOps *p_fo, JobDone *p_d) {
+_job_apply(FileOps *p_fo, JobDone *p_d, GList **pp_removed) {
    Job     *p_job  = p_d->p_job;
    gboolean b_here = (p_fo->p_nav != NULL && p_fo->p_nav == p_job->p_nav);
    g_hash_table_remove(p_fo->p_busy, p_d->p_file);
@@ -439,8 +449,15 @@ _job_apply(FileOps *p_fo, JobDone *p_d) {
          _leave_placeholder(p_fo, p_job, p_d->p_file);
       }
    } else if (b_here) {
-      navigator_mark_removed(p_fo->p_nav, p_d->p_file); /* dim */
-      _leave_placeholder(p_fo, p_job, p_d->p_file);
+      if (navigator_get_marked_only(p_fo->p_nav)) {
+         /* The filter moves the cursor itself. Applying results one at
+          * a time would rebuild the grid and load another doomed image
+          * on every removal. */
+         *pp_removed = g_list_prepend(*pp_removed, p_d->p_file);
+      } else {
+         navigator_mark_removed(p_fo->p_nav, p_d->p_file); /* dim */
+         _leave_placeholder(p_fo, p_job, p_d->p_file);
+      }
       /* Once per job: its files are ONE batch on the Trash's undo stack,
        * and the coordinator counts batches. Recorded per file, a marked
        * set of three counted as three steps newer than an earlier move. */
@@ -450,6 +467,7 @@ _job_apply(FileOps *p_fo, JobDone *p_d) {
       }
    }
    if (p_d->b_last) {
+      _publish_removals(p_fo, pp_removed);
       if (b_here) {
          _job_report(p_fo, p_job);
       }
@@ -459,14 +477,17 @@ _job_apply(FileOps *p_fo, JobDone *p_d) {
    g_free(p_d);
 }
 
-/* Main thread: apply everything the worker has handed back so far. */
+/* One worker processes one job at a time, so results from different
+ * jobs cannot interleave. */
 static void
 _drain(FileOps *p_fo) {
+   GList   *p_removed = NULL;
    JobDone *p_d;
    while (p_fo->p_done != NULL &&
           (p_d = (JobDone *)g_async_queue_try_pop(p_fo->p_done)) != NULL) {
-      _job_apply(p_fo, p_d);
+      _job_apply(p_fo, p_d, &p_removed);
    }
+   _publish_removals(p_fo, &p_removed);
 }
 
 static gboolean
