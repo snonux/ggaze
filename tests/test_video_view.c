@@ -140,6 +140,33 @@ _frame_released(gpointer p_data) {
    return (*(gpointer *)p_data == NULL);
 }
 
+/* Compare every channel to the displayed frame. A JPEG can preserve size
+ * and brightness perfectly while discarding all the source chroma. */
+static void
+_assert_colour(const char *c_path, GBytes *p_frame, gsize u_stride) {
+   GError    *p_err   = NULL;
+   GdkPixbuf *p_image = gdk_pixbuf_new_from_file(c_path, &p_err);
+   g_assert_no_error(p_err);
+   g_assert_nonnull(p_image);
+   const guint8 *p_src      = g_bytes_get_data(p_frame, NULL);
+   const guint8 *p_jpg      = gdk_pixbuf_read_pixels(p_image);
+   int           i_channels = gdk_pixbuf_get_n_channels(p_image);
+   guint         u_diff[3]  = {0};
+   for (int y = 0; y < 90; y++) {
+      for (int x = 0; x < 160; x++) {
+         for (int c = 0; c < 3; c++) {
+            u_diff[c] += ABS(p_src[x * 4 + c] - p_jpg[x * i_channels + c]);
+         }
+      }
+      p_src += u_stride;
+      p_jpg += gdk_pixbuf_get_rowstride(p_image);
+   }
+   for (int c = 0; c < 3; c++) {
+      g_assert_cmpuint(u_diff[c] / (160 * 90), <, 16);
+   }
+   g_object_unref(p_image);
+}
+
 /* Once submitted, a save survives closing the view. The worker must
  * release its snapshot and never replace the photo already in the way. */
 static void
@@ -157,7 +184,12 @@ test_save(void) {
    GtkWidget *p_root = video_view_widget(p_view);
    video_view_open(p_view, p_file);
    g_assert_true(ggtest_wait_until(_ready, p_root, 5 * G_USEC_PER_SEC));
-   gpointer p_snapshot = _frame(p_root);
+   gpointer              p_snapshot = _frame(p_root);
+   GdkTextureDownloader *p_dl       = gdk_texture_downloader_new(p_snapshot);
+   gdk_texture_downloader_set_format(p_dl, GDK_MEMORY_R8G8B8A8);
+   gsize   u_stride = 0;
+   GBytes *p_frame  = gdk_texture_downloader_download_bytes(p_dl, &u_stride);
+   gdk_texture_downloader_free(p_dl);
    g_object_add_weak_pointer(G_OBJECT(p_snapshot), &p_snapshot);
    video_view_action(p_view, "video-save");
    video_view_delete(p_view);
@@ -175,6 +207,8 @@ test_save(void) {
    g_assert_cmpstr(c_format, ==, "jpeg");
    g_assert_cmpint(i_w, ==, 160);
    g_assert_cmpint(i_h, ==, 90);
+   _assert_colour(c_out, p_frame, u_stride);
+   g_bytes_unref(p_frame);
    g_free(c_format);
    g_object_unref(p_src);
    g_object_unref(p_file);

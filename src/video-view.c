@@ -66,12 +66,14 @@ static gboolean
 _encode_frame(GdkTexture *p_frame, char **pc_bytes, gsize *p_size,
               GError **p_err) {
    GdkTextureDownloader *p_dl = gdk_texture_downloader_new(p_frame);
-   gdk_texture_downloader_set_format(p_dl, GDK_MEMORY_R8G8B8A8);
+   /* JPEG has no alpha. Passing RGBA here made Fedora's GdkPixbuf
+    * encoder write a grayscale JPEG for a full-colour frame. */
+   gdk_texture_downloader_set_format(p_dl, GDK_MEMORY_R8G8B8);
    gsize   u_stride = 0;
    GBytes *p_bytes  = gdk_texture_downloader_download_bytes(p_dl, &u_stride);
    gdk_texture_downloader_free(p_dl);
    GdkPixbuf *p_pix = gdk_pixbuf_new_from_bytes(
-      p_bytes, GDK_COLORSPACE_RGB, TRUE, 8, gdk_texture_get_width(p_frame),
+      p_bytes, GDK_COLORSPACE_RGB, FALSE, 8, gdk_texture_get_width(p_frame),
       gdk_texture_get_height(p_frame), (int)u_stride);
    g_bytes_unref(p_bytes);
    gboolean b_ok = gdk_pixbuf_save_to_buffer(p_pix, pc_bytes, p_size, "jpeg",
