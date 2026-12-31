@@ -1,4 +1,4 @@
-.TH GGAZE 1 "2026-12-31" "ggaze @VERSION@" "User Commands"
+.TH GGAZE 1 "2027-01-01" "ggaze @VERSION@" "User Commands"
 .SH NAME
 ggaze \- fast native image viewer for culling camera shoots
 .SH SYNOPSIS
@@ -93,6 +93,22 @@ to search the action menu. Type letters in order, skipping any in between.
 Use \fBCtrl+n\fR and \fBCtrl+p\fR to scroll help or move through menu
 results. Once a menu item has focus, \fBj\fR and \fBk\fR move between items.
 Press \fBEnter\fR on a menu item to run it, or \fBEsc\fR to close.
+In fullscreen, help stays over the current photo. Ctrl++, Ctrl+\- and
+Ctrl+0 enlarge, shrink and reset text in help or the action menu.
+.PP
+F3 toggles keyboard hints. F1 still shows all the keys.
+In the grid, hold Shift and use the arrows or h, j, k, l to select a range.
+Release Shift and press v to keep it before moving on to another range.
+Without a live range, v toggles one mark.
+.PP
+Shift+t toggles compact thumbnails. Select or hover over a photo to see
+its full frame above the grid. In large view, z opens a square loupe.
+The wheel changes its magnification. Hold Ctrl when scrolling to resize it.
+.PP
+With GEGL, editing preserves the current zoom. Press 0 to return to fit
+from a manual zoom. Hold Space and move the pointer to compare the
+original on the left with the edit on the right. Press x to revert the
+visible photo, even if the edit panel is closed.
 @KEYBINDINGS@
 .SH ENHANCE PRESETS
 Your own presets (Preferences, key \fB,\fR; stored in the \fBenhance\-presets\fR

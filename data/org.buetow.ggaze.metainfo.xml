@@ -43,6 +43,11 @@
   </recommends>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.6.1" date="2027-01-01">
+      <description>
+        <p>Inspect photos in a compact grid or a resizable square loupe. Keep zoom while editing, compare across a movable divider, and search larger help text in fullscreen. Press v to keep a Shift selection and F3 to hide keyboard hints.</p>
+      </description>
+    </release>
     <release version="0.6.0" date="2026-12-31">
       <description>
         <p>Browse local videos alongside photos and mark, move or trash them
