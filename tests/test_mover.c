@@ -69,6 +69,49 @@ test_move_and_undo(void) {
 }
 
 static void
+test_relative_move_and_undo(void) {
+   char  *c_a          = make_tmp_dir();
+   char  *c_b          = make_tmp_dir();
+   GFile *p_a          = write_file(c_a, "a.jpg");
+   GFile *p_b          = write_file(c_b, "a.jpg");
+   GFile *p_c          = write_file(c_b, "c.jpg");
+   GList *p_files      = g_list_prepend(NULL, p_a);
+   p_files             = g_list_prepend(g_list_prepend(p_files, p_b), p_c);
+   Mover       *p_m    = mover_new();
+   SettingsPair t_dest = {"Print", "./Keep/For print"};
+   GError      *p_err  = NULL;
+   g_assert_true(mover_move(p_m, p_files, &t_dest, &p_err));
+   g_assert_no_error(p_err);
+   g_assert_cmpuint(mover_get_moved_count(p_m), ==, 3);
+   g_assert_false(g_file_query_exists(p_a, NULL));
+   GFile *p_out_a =
+      g_file_new_build_filename(c_a, "Keep", "For print", "a.jpg", NULL);
+   GFile *p_out_b =
+      g_file_new_build_filename(c_b, "Keep", "For print", "a.jpg", NULL);
+   g_assert_true(g_file_query_exists(p_out_a, NULL));
+   g_assert_true(g_file_query_exists(p_out_b, NULL));
+   g_assert_true(mover_undo_last(p_m, NULL, NULL, &p_err));
+   g_assert_no_error(p_err);
+   g_assert_true(g_file_query_exists(p_a, NULL));
+   g_assert_true(g_file_query_exists(p_b, NULL));
+   g_assert_true(g_file_query_exists(p_c, NULL));
+   /* Reusing existing subfolders also works without an error output. */
+   g_assert_true(mover_move(p_m, p_files, &t_dest, NULL));
+   g_assert_true(mover_undo_last(p_m, NULL, NULL, NULL));
+   g_object_unref(p_out_a);
+   g_object_unref(p_out_b);
+   g_list_free(p_files);
+   mover_delete(p_m);
+   g_object_unref(p_a);
+   g_object_unref(p_b);
+   g_object_unref(p_c);
+   cleanup_dir(g_build_filename(c_a, "Keep", NULL));
+   cleanup_dir(g_build_filename(c_b, "Keep", NULL));
+   cleanup_dir(c_a);
+   cleanup_dir(c_b);
+}
+
+static void
 test_collision(void) {
    char        *src_dir = make_tmp_dir();
    char        *dst_dir = make_tmp_dir();
@@ -115,6 +158,20 @@ test_move_rejects_symlink_dest(void) {
    GError      *e     = NULL;
    g_assert_false(mover_move(m, files, &dest, &e));
    g_assert_error(e, G_IO_ERROR, G_IO_ERROR_NOT_DIRECTORY);
+   g_clear_error(&e);
+
+   /* Reject a symlink at an intermediate component before creating a
+    * subfolder, and refuse a direct caller's invalid path as well. */
+   dest.c_value = "./dst-link/Print";
+   g_assert_false(mover_move(m, files, &dest, &e));
+   g_assert_error(e, G_IO_ERROR, G_IO_ERROR_NOT_DIRECTORY);
+   g_clear_error(&e);
+   GFile *p_print = g_file_new_build_filename(outside_dir, "Print", NULL);
+   g_assert_false(g_file_query_exists(p_print, NULL));
+   g_object_unref(p_print);
+   dest.c_value = "./dst-link/../Print";
+   g_assert_false(mover_move(m, files, &dest, &e));
+   g_assert_error(e, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT);
    g_clear_error(&e);
 
    /* a.jpg must still be at its original path -- never moved through the
@@ -480,6 +537,7 @@ int
 main(int argc, char **argv) {
    g_test_init(&argc, &argv, NULL);
    g_test_add_func("/mover/move_undo", test_move_and_undo);
+   g_test_add_func("/mover/relative_move_undo", test_relative_move_and_undo);
    g_test_add_func("/mover/moved_count_is_per_call",
                    test_moved_count_is_per_call);
    g_test_add_func("/mover/collision", test_collision);

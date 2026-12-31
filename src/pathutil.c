@@ -24,6 +24,23 @@ pathutil_display_basename(GFile *p_file) {
    return (c_display);
 }
 
+char **
+pathutil_split_subfolder(const char *c_path) {
+   if (!g_str_has_prefix(c_path, "./") || c_path[2] == '\0') {
+      return (NULL);
+   }
+   char **a_parts = g_strsplit(c_path + 2, "/", -1);
+   for (guint u = 0; a_parts[u] != NULL; u++) {
+      const char *c_part = a_parts[u];
+      if (*c_part == '\0' || g_str_equal(c_part, ".") ||
+          g_str_equal(c_part, "..")) {
+         g_strfreev(a_parts);
+         return (NULL);
+      }
+   }
+   return (a_parts);
+}
+
 void
 pathutil_split_ext(const char *c_base, char **pc_stem, const char **pc_ext) {
    g_return_if_fail(c_base != NULL);
@@ -63,13 +80,16 @@ pathutil_dir_is_safe(GFile *p_dir, GError **p_err) {
 gboolean
 pathutil_ensure_dir(GFile *p_dir, GError **p_err) {
    g_return_val_if_fail(G_IS_FILE(p_dir), FALSE);
-   gboolean b_ok = g_file_make_directory_with_parents(p_dir, NULL, p_err);
-   if (!b_ok && p_err != NULL &&
-       g_error_matches(*p_err, G_IO_ERROR, G_IO_ERROR_EXISTS)) {
-      g_clear_error(p_err);
-      b_ok = pathutil_dir_is_safe(p_dir, p_err);
+   GError *p_local = NULL;
+   if (g_file_make_directory_with_parents(p_dir, NULL, &p_local)) {
+      return (TRUE);
    }
-   return (b_ok);
+   if (g_error_matches(p_local, G_IO_ERROR, G_IO_ERROR_EXISTS)) {
+      g_error_free(p_local);
+      return (pathutil_dir_is_safe(p_dir, p_err));
+   }
+   g_propagate_error(p_err, p_local);
+   return (FALSE);
 }
 
 GFile *

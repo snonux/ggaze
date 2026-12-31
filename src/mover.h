@@ -4,7 +4,7 @@
 /*:*
  * ggaze — configurable move destinations with undo
  *
- * Holds an ordered list of destinations (SettingsPair: name + absolute path)
+ * Holds an ordered list of destinations (SettingsPair: name + folder path)
  * read from GSettings, and a one-level undo of the last move. Plain-C.
  *
  * Copyright (c) 2026 ggaze contributors
@@ -27,7 +27,9 @@ void             mover_set_dests(Mover *p_m, const GPtrArray *p_dests);
 const GPtrArray *mover_get_dests(Mover *p_m);
 
 /* Move p_files into p_dest->c_value (creating it if needed), stopping at the
- * first file that will not move. Records the move for mover_undo_last() --
+ * first file that will not move. Absolute paths are shared destinations.
+ * ./subfolder paths resolve below each source file's parent, refusing
+ * symlinks in the subfolder path. Records the move for mover_undo_last() --
  * what it moved, as soon as it moved at least one file, also when it then
  * failed. A call that moves NOTHING (refused destination, a file that will
  * not move) leaves the record of the previous move as it was: that move is

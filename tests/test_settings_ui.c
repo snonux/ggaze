@@ -481,7 +481,7 @@ static void
 test_prefs_move_entry(void) {
    Settings  *p_cfg = settings_new();
    GSettings *p_gs  = settings_get_gsettings(p_cfg);
-   GVariant  *p_in  = g_variant_new_parsed("[('A', '/a'), ('B', '/b')]");
+   GVariant  *p_in  = g_variant_new_parsed("[('A', './a'), ('B', '/b')]");
    g_assert_true(g_settings_set_value(p_gs, "destinations", p_in));
    GgazeWindow          *p_win       = new_window();
    AdwPreferencesDialog *p_dlg       = prefs_build_dialog(p_cfg);
@@ -502,7 +502,7 @@ test_prefs_move_entry(void) {
    g_signal_emit_by_name(p_down, "clicked");
    GVariant *p_now = g_settings_get_value(p_gs, "destinations");
    GVariant *p_expect =
-      g_variant_ref_sink(g_variant_new_parsed("[('B', '/b'), ('A', '/a')]"));
+      g_variant_ref_sink(g_variant_new_parsed("[('B', '/b'), ('A', './a')]"));
    g_assert_true(g_variant_equal(p_now, p_expect));
    g_variant_unref(p_expect);
    g_variant_unref(p_now);
@@ -511,7 +511,7 @@ test_prefs_move_entry(void) {
    press_local_key(p_row, GDK_KEY_k, GDK_ALT_MASK);
    p_now = g_settings_get_value(p_gs, "destinations");
    p_expect =
-      g_variant_ref_sink(g_variant_new_parsed("[('A', '/a'), ('B', '/b')]"));
+      g_variant_ref_sink(g_variant_new_parsed("[('A', './a'), ('B', '/b')]"));
    g_assert_true(g_variant_equal(p_now, p_expect));
    g_variant_unref(p_expect);
    g_variant_unref(p_now);

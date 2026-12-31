@@ -1,7 +1,7 @@
 /*:*
  * ggaze — configurable move destinations (undoable)
  *
- * Holds the ordered destination list (SettingsPair: name + absolute folder)
+ * Holds the ordered destination list (SettingsPair: name + folder path)
  * read from GSettings, moves a target set into one of them with the shared
  * "<stem>-<n><ext>" collision rule (pathutil_unique_child), and remembers the
  * last move so `u` can move the set back. Plain-C, unit-testable.
@@ -94,6 +94,28 @@ _move_one(GFile *p_ddir, GFile *p_src, GPtrArray *p_srcs, GPtrArray *p_dsts,
    return (TRUE);
 }
 
+/* Check each existing component before descending. A single mkdir -p on
+ * the final path could follow an intermediate symlink out of the shoot. */
+static GFile *
+_subfolder(GFile *p_src, char **a_parts, GError **p_err) {
+   GFile *p_dir = g_file_get_parent(p_src);
+   if (p_dir == NULL) {
+      g_set_error_literal(p_err, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+                          "No source folder for relative destination");
+      return (NULL);
+   }
+   for (guint u = 0; a_parts[u] != NULL; u++) {
+      GFile *p_child = g_file_get_child(p_dir, a_parts[u]);
+      g_object_unref(p_dir);
+      if (!pathutil_ensure_dir(p_child, p_err)) {
+         g_object_unref(p_child);
+         return (NULL);
+      }
+      p_dir = p_child;
+   }
+   return (p_dir);
+}
+
 gboolean
 mover_move(Mover *p_m, GList *p_files, const SettingsPair *p_dest,
            GError **p_err) {
@@ -102,11 +124,22 @@ mover_move(Mover *p_m, GList *p_files, const SettingsPair *p_dest,
    /* Per call, and reset before anything can fail: a move that moves
     * nothing keeps the PREVIOUS move's undo record (below), which must not
     * be read as this call's count. */
-   p_m->u_moved  = 0;
-   GFile *p_ddir = g_file_new_for_path(p_dest->c_value);
-   if (!pathutil_ensure_dir(p_ddir, p_err)) {
-      g_object_unref(p_ddir);
-      return (FALSE);
+   p_m->u_moved   = 0;
+   GFile *p_ddir  = NULL;
+   char **a_parts = NULL;
+   if (g_path_is_absolute(p_dest->c_value)) {
+      p_ddir = g_file_new_for_path(p_dest->c_value);
+      if (!pathutil_ensure_dir(p_ddir, p_err)) {
+         g_object_unref(p_ddir);
+         return (FALSE);
+      }
+   } else {
+      a_parts = pathutil_split_subfolder(p_dest->c_value);
+      if (a_parts == NULL) {
+         g_set_error_literal(p_err, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+                             "Invalid relative move destination");
+         return (FALSE);
+      }
    }
    /* This call's pairs are collected apart and replace the undo record
     * only once a file has really moved. The record used to be cleared
@@ -118,9 +151,15 @@ mover_move(Mover *p_m, GList *p_files, const SettingsPair *p_dest,
    GPtrArray *p_dsts = g_ptr_array_new_with_free_func(g_object_unref);
    gboolean   b_ok   = TRUE;
    for (GList *p_it = p_files; b_ok && p_it != NULL; p_it = p_it->next) {
-      b_ok = _move_one(p_ddir, G_FILE(p_it->data), p_srcs, p_dsts, p_err);
+      GFile *p_src = G_FILE(p_it->data);
+      if (a_parts != NULL) {
+         g_clear_object(&p_ddir);
+         p_ddir = _subfolder(p_src, a_parts, p_err);
+      }
+      b_ok = p_ddir != NULL && _move_one(p_ddir, p_src, p_srcs, p_dsts, p_err);
    }
-   g_object_unref(p_ddir);
+   g_clear_object(&p_ddir);
+   g_strfreev(a_parts);
    p_m->u_moved = p_srcs->len;
    if (p_m->u_moved > 0) {
       g_ptr_array_unref(p_m->p_last_src);

@@ -506,7 +506,9 @@ _pair_ok(const ListSpec *p_spec, gint i_index, const char *c_name,
          g_strdup(p_spec->b_require_path ? "A folder path is required."
                                          : "A command is required.");
    } else if (!settings_pair_valid(c_name, c_value, p_spec->b_require_path)) {
-      *c_why_out = g_strdup("The path must be absolute (start with /).");
+      *c_why_out = g_strdup("Use an absolute path or ./Keep. After ./, "
+                            "each name must be nonempty and cannot be "
+                            "‘.’ or ‘..’.");
    } else if (p_spec->check != NULL) {
       p_spec->check(c_value, c_why_out);
    }
@@ -755,9 +757,11 @@ _init_lists(PrefsLists *p_l, Settings *p_s) {
    p_l->t_specs[p_l->u_n++] =
       (ListSpec){.p_s            = p_s,
                  .c_title        = "Move destinations",
-                 .c_description  = "Folders the m key offers",
+                 .c_description  = "Press m to choose a folder or Alt+1–9 "
+                                   "to move directly. Use ./Keep for a Keep "
+                                   "subfolder beside the photos.",
                  .c_value_label  = "_Folder",
-                 .c_placeholder  = "Absolute path, e.g. /home/me/Photos/keep",
+                 .c_placeholder  = "./Keep or /home/me/Photos/Keep",
                  .b_require_path = TRUE,
                  .get            = settings_get_destinations,
                  .set            = settings_set_destinations};

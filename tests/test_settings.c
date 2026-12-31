@@ -121,7 +121,17 @@ test_pair_valid(void) {
    g_assert_false(settings_pair_valid("x", "", TRUE));
    g_assert_false(settings_pair_valid(NULL, "/x", TRUE));
    g_assert_false(settings_pair_valid("x", NULL, TRUE));
-   /* destinations require an absolute path. */
+   /* Relative destinations explicitly name a child of the source folder. */
+   g_assert_true(settings_pair_valid("Rel", "./Keep", TRUE));
+   g_assert_true(settings_pair_valid("Rel", "./Edit/For print", TRUE));
+   g_assert_false(settings_pair_valid("Rel", ".", TRUE));
+   g_assert_false(settings_pair_valid("Rel", "./", TRUE));
+   g_assert_false(settings_pair_valid("Rel", "./Keep/", TRUE));
+   g_assert_false(settings_pair_valid("Rel", ".//Keep", TRUE));
+   g_assert_false(settings_pair_valid("Rel", "./Keep//Print", TRUE));
+   g_assert_false(settings_pair_valid("Rel", "./Keep/.", TRUE));
+   g_assert_false(settings_pair_valid("Rel", "./Keep/../Print", TRUE));
+   g_assert_false(settings_pair_valid("Rel", "./../Print", TRUE));
    g_assert_false(settings_pair_valid("Rel", "relative/path", TRUE));
    g_assert_true(settings_pair_valid("Rel", "relative/path", FALSE));
 }
@@ -155,7 +165,7 @@ test_destinations_roundtrip(void) {
    g_assert_cmpint(p->len, ==, 0);
    g_ptr_array_unref(p);
 
-   const char *const specs[] = {"Photos", "/home/p/Photos", "Out", "/tmp/out"};
+   const char *const specs[] = {"Photos", "/home/p/Photos", "Out", "./Picks"};
    GPtrArray        *in      = make_pairs(specs, 2);
    guint             u_ok    = settings_set_destinations(p_s, in);
    g_assert_cmpuint(u_ok, ==, 2);
@@ -170,10 +180,10 @@ test_destinations_roundtrip(void) {
 static void
 test_destinations_reject_bad(void) {
    Settings *p_s = new_settings();
-   /* mixed valid/invalid: empty name, relative path, empty value. */
+   /* mixed valid/invalid: empty name, bare path, empty value. */
    const char *const specs[] = {
       "",      "/home/p/Photos", /* bad: empty name */
-      "Rel",   "relative",       /* bad: relative path */
+      "Rel",   "relative",       /* bad: no ./ prefix */
       "Good",  "/tmp/g",         /* good */
       "Empty", "",               /* bad: empty value */
       "Also",  "/var/x",         /* good */

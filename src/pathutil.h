@@ -21,6 +21,11 @@ G_BEGIN_DECLS
  * so keep the GFile or its original basename for file operations. */
 char *pathutil_display_basename(GFile *p_file);
 
+/* Components below "./" for a relative move destination. Reject bare
+ * paths and any empty, "." or ".." component. Free with g_strfreev().
+ * Returns NULL when invalid. */
+char **pathutil_split_subfolder(const char *c_path);
+
 /* Split a basename into its stem and extension: "a.jpg" -> ("a", ".jpg"),
  * "a" -> ("a", ""), ".hidden" -> (".hidden", ""). *pc_stem is a new string
  * the caller frees; *pc_ext points into c_base (borrowed) or to "". */

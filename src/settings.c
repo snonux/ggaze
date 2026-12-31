@@ -11,6 +11,8 @@
 
 #include <glib.h>
 
+#include "pathutil.h"
+
 struct Settings {
    GSettings *p_gs;
 };
@@ -25,8 +27,7 @@ _new_pair_array(void) {
  * yields a zero-length array. Entries that settings_pair_valid refuses are
  * left out, exactly as _set_pairs leaves them out when writing: the store
  * can be edited behind the setters' back (gsettings set, dconf-editor), and
- * an unchecked destination such as "~/keep" or "rel/x" would be taken by
- * the mover as a path relative to the process's working directory. */
+ * a relative destination must use the explicit "./" prefix. */
 static GPtrArray *
 _get_pairs(GSettings *p_gs, const char *c_key, gboolean b_require_path) {
    GPtrArray   *p_out = _new_pair_array();
@@ -54,7 +55,11 @@ settings_pair_valid(const char *c_name, const char *c_value,
       return (FALSE);
    }
    if (b_require_path && !g_path_is_absolute(c_value)) {
-      return (FALSE);
+      char **a_parts = pathutil_split_subfolder(c_value);
+      if (a_parts == NULL) {
+         return (FALSE);
+      }
+      g_strfreev(a_parts);
    }
    return (TRUE);
 }

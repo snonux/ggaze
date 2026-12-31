@@ -88,18 +88,18 @@ GPtrArray *settings_get_scripts(Settings *p_s);
 GPtrArray *settings_get_enhance_presets(Settings *p_s);
 
 /* Replace the stored list with the given pairs, validating each entry. Invalid
- * entries (empty name / empty value, or non-absolute path when b_require_path)
+ * entries (empty name / empty value, or invalid move destination)
  * are dropped; the rest are persisted in order. p_pairs may be NULL or empty
  * to clear the key. Returns the number of entries actually stored. The
- * destinations key requires absolute paths; editors/scripts/enhance-presets
- * accept any non-empty command/graph string. */
+ * destinations key accepts absolute paths or ./subfolder paths.
+ * Editors/scripts/enhance-presets accept any non-empty command/graph. */
 guint settings_set_destinations(Settings *p_s, const GPtrArray *p_pairs);
 guint settings_set_editors(Settings *p_s, const GPtrArray *p_pairs);
 guint settings_set_scripts(Settings *p_s, const GPtrArray *p_pairs);
 guint settings_set_enhance_presets(Settings *p_s, const GPtrArray *p_pairs);
 
 /* Validate one (name, value) pair. b_require_path additionally requires value
- * to be an absolute filesystem path. Exposed for tests and the Preferences UI
+ * to be a valid move destination. Exposed for tests and the Preferences UI
  * to give immediate feedback before a write. */
 gboolean settings_pair_valid(const char *c_name, const char *c_value,
                              gboolean b_require_path);
