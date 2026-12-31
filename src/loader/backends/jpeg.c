@@ -53,6 +53,7 @@
 #include <libexif/exif-format.h>
 #include <libexif/exif-tag.h>
 #include <setjmp.h>
+#include <string.h>
 
 #include "../detect.h"
 #include "../loader.h"
@@ -71,6 +72,15 @@ _jerr_exit(j_common_ptr p_cinfo) {
    longjmp(p_ej->buf, 1);
 }
 
+/* The default warning handler invents pixels for missing scans. Leave
+ * recovery to the same GdkPixbuf decoder used for the full picture. */
+static void
+_jerr_message(j_common_ptr p_cinfo, int i_level) {
+   if (i_level < 0) {
+      _jerr_exit(p_cinfo);
+   }
+}
+
 /* Read straight into the RGB pixbuf. A decoder error can longjmp after
  * allocation, so keep its owner volatile until the last libjpeg call. */
 static GdkPixbuf *
@@ -80,6 +90,7 @@ _decode_at_scale(const guint8 *p_data, gsize u_len, int i_denom,
    struct _jerr_jmp              jerr;
    cinfo.err                 = jpeg_std_error(&jerr.pub);
    jerr.pub.error_exit       = _jerr_exit;
+   jerr.pub.emit_message     = _jerr_message;
    GdkPixbuf *volatile p_pix = NULL;
    if (setjmp(jerr.buf)) {
       jpeg_destroy_decompress(&cinfo);
@@ -90,7 +101,17 @@ _decode_at_scale(const guint8 *p_data, gsize u_len, int i_denom,
    }
    jpeg_create_decompress(&cinfo);
    jpeg_mem_src(&cinfo, p_data, u_len);
+   /* Keep only the APP2 signature, never the whole profile. Let the
+    * normal decoder handle colour profiles just as in large view. */
+   jpeg_save_markers(&cinfo, JPEG_APP0 + 2, sizeof("ICC_PROFILE"));
    jpeg_read_header(&cinfo, TRUE);
+   for (jpeg_saved_marker_ptr p = cinfo.marker_list; p != NULL; p = p->next) {
+      if (p->data_length >= sizeof("ICC_PROFILE") &&
+          memcmp(p->data, "ICC_PROFILE", sizeof("ICC_PROFILE")) == 0) {
+         jpeg_destroy_decompress(&cinfo);
+         return (NULL);
+      }
+   }
    cinfo.scale_num       = 1;
    cinfo.scale_denom     = (unsigned int)i_denom;
    cinfo.out_color_space = JCS_RGB;

@@ -25,6 +25,7 @@
  *:*/
 
 #include "loader/loader.h"
+#include "loader/backends/jpeg.h"
 
 #include <gdk-pixbuf/gdk-pixbuf.h>
 #include <gdk/gdk.h>
@@ -657,6 +658,42 @@ test_jpeg_cancelled(void) {
    g_free(c_path);
 }
 
+/* The installed loader decides whether to colour-manage a JPEG. Its
+ * thumbnail and full decode must agree on both generations of GdkPixbuf. */
+static void
+test_scaled_icc(void) {
+   const char *a_names[] = {"swapped.jpg", "swapped-rot6.jpg",
+                            "swapped-prog.jpg", "grey-icc.jpg"};
+   for (guint u = 0; u < G_N_ELEMENTS(a_names); u++) {
+      GFile  *p_file = g_file_new_build_filename(g_getenv("GGAZE_FIXTURES_DIR"),
+                                                 a_names[u], NULL);
+      GError *p_err  = NULL;
+      GdkTexture *p_full = loader_load(p_file, NULL, &p_err);
+      g_assert_no_error(p_err);
+      GdkPixbuf *p_pix = loader_load_pixbuf_scaled(p_file, 256, NULL, &p_err);
+      g_assert_no_error(p_err);
+      _assert_same_pixels(p_full, p_pix);
+      g_object_unref(p_pix);
+      g_object_unref(p_full);
+      g_object_unref(p_file);
+   }
+}
+
+/* A decoder may fill a missing scan with grey and report success.
+ * A recovered frame must not become a thumbnail for the grid cache. */
+static void
+test_scaled_incomplete(void) {
+   gchar *c_path =
+      g_build_filename(g_getenv("GGAZE_FIXTURES_DIR"), "rot6-corner.jpg", NULL);
+   gchar *c_bytes = NULL;
+   gsize  u_len   = 0;
+   g_assert_true(g_file_get_contents(c_path, &c_bytes, &u_len, NULL));
+   g_assert_cmpuint(u_len, >, 40);
+   g_assert_null(jpeg_thumbnail((guint8 *)c_bytes, u_len - 40, 256, NULL));
+   g_free(c_bytes);
+   g_free(c_path);
+}
+
 /* The direct scaled decode stays RGB all the way to the thumbnail. The
  * old full-size texture download introduced an opaque alpha channel. */
 static void
@@ -700,6 +737,8 @@ main(int i_argc, char **c_argv) {
       return (g_test_run());
    }
    g_test_add_func("/loader/jpeg/progressive", test_progressive_jpeg);
+   g_test_add_func("/loader/jpeg/scaled_incomplete", test_scaled_incomplete);
+   g_test_add_func("/loader/jpeg/scaled_icc", test_scaled_icc);
    g_test_add_func("/loader/jpeg/scaled_rgb", test_scaled_rgb);
    for (guint u = 1; u <= 8; u++) { /* every EXIF orientation */
       gchar *c_test = g_strdup_printf("/loader/jpeg/progressive_rotated/%u", u);
