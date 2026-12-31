@@ -147,7 +147,13 @@ struct EnhanceCtrl {
                                                           * strengths ... */
    Transform t_saved_xf;   /* ... and this transform */
    char     *c_saved_name; /* basename of that export, for the panel */
-   guint     u_list_gen;   /* bumped whenever a Preferences change moved
+
+   /* Last successful save with presets, across images in this window. */
+   guint   u_repeat_seq;
+   guint32 u_repeat_mask;
+   gdouble d_repeat_strength[GGAZE_ENHANCE_MAX_PRESETS];
+
+   guint u_list_gen;       /* bumped whenever a Preferences change moved
                             * the preset rows (_carry_edit): an export
                             * launched before it recorded its mask in the
                             * old rows, so it must not become the saved
@@ -559,27 +565,17 @@ _move_snapshot(EditSnapshot *p_s, gpointer p_data) {
    p_s->u_mask = _move_state(p_data, p_s->u_mask, p_s->d_strength);
 }
 
-/* The saved state, carried -- and forgotten when what it renders changed
- * with the list (a preset it had on was removed, or its graph edited):
- * the copy on disk is no longer a state the panel can come back to, so
- * nothing may call the screen "saved" by it. */
-static void
-_move_saved(EnhanceCtrl *p_ctrl, const _PresetMove *p_mv) {
-   if (!p_ctrl->b_have_saved) {
-      return;
-   }
-   char *c_was = enhancer_chain_key(p_mv->p_old, p_ctrl->u_saved_mask,
-                                    p_ctrl->d_saved_strength);
-   p_ctrl->u_saved_mask =
-      _move_state(p_mv, p_ctrl->u_saved_mask, p_ctrl->d_saved_strength);
-   char *c_now = enhancer_chain_key(p_mv->p_new, p_ctrl->u_saved_mask,
-                                    p_ctrl->d_saved_strength);
-   if (g_strcmp0(c_was, c_now) != 0) {
-      p_ctrl->b_have_saved = FALSE;
-      g_clear_pointer(&p_ctrl->c_saved_name, g_free);
-   }
+/* Carry one stack to its new rows. TRUE when the rendered chain changed
+ * (e.g. an enabled preset was removed or its graph edited). */
+static gboolean
+_remap_chain(const _PresetMove *p_mv, guint32 *p_mask, gdouble *p_strength) {
+   char *c_was        = enhancer_chain_key(p_mv->p_old, *p_mask, p_strength);
+   *p_mask            = _move_state(p_mv, *p_mask, p_strength);
+   char    *c_now     = enhancer_chain_key(p_mv->p_new, *p_mask, p_strength);
+   gboolean b_changed = g_strcmp0(c_was, c_now) != 0;
    g_free(c_was);
    g_free(c_now);
+   return (b_changed);
 }
 
 /* The selection follows its preset; a removed one's row goes to the row
@@ -604,24 +600,27 @@ static void _rebuild_panel(EnhanceCtrl *p_ctrl);
  * changed. */
 static void
 _carry_edit(EnhanceCtrl *p_ctrl, const _PresetMove *p_mv) {
-   char *c_was = enhancer_chain_key(p_mv->p_old, p_ctrl->u_enhance_mask,
-                                    p_ctrl->d_strength);
-   p_ctrl->u_enhance_mask =
-      _move_state(p_mv, p_ctrl->u_enhance_mask, p_ctrl->d_strength);
-   char *c_now = enhancer_chain_key(p_mv->p_new, p_ctrl->u_enhance_mask,
-                                    p_ctrl->d_strength);
-   _move_saved(p_ctrl, p_mv);
+   gboolean b_changed =
+      _remap_chain(p_mv, &p_ctrl->u_enhance_mask, p_ctrl->d_strength);
+   /* Never call a different chain saved or replay it as the last export. */
+   if (p_ctrl->b_have_saved &&
+       _remap_chain(p_mv, &p_ctrl->u_saved_mask, p_ctrl->d_saved_strength)) {
+      p_ctrl->b_have_saved = FALSE;
+      g_clear_pointer(&p_ctrl->c_saved_name, g_free);
+   }
+   if (p_ctrl->u_repeat_mask != 0 &&
+       _remap_chain(p_mv, &p_ctrl->u_repeat_mask, p_ctrl->d_repeat_strength)) {
+      p_ctrl->u_repeat_mask = 0;
+   }
    p_ctrl->u_list_gen++; /* an export in flight is in the old rows */
    edit_history_remap(p_ctrl->p_history, _move_snapshot, (gpointer)p_mv);
    _move_selection(p_ctrl, p_mv);
    _refresh_saved(p_ctrl);
    _rebuild_panel(p_ctrl);
-   if (g_strcmp0(c_was, c_now) != 0) {
+   if (b_changed) {
       _render(p_ctrl); /* not _apply_async: Preferences switches no view */
    }
    _update_header(p_ctrl);
-   g_free(c_was);
-   g_free(c_now);
 }
 
 /* A new list arrives on EVERY Preferences change (the window reloads the
@@ -1053,6 +1052,15 @@ _save_landed(EnhanceCtrl *p_ctrl, const _SaveReq *p_req, gboolean b_ok,
    _save_report(p_ctrl, p_req->p_out, b_ok, p_err);
    if (b_ok && _save_is_the_saved_state(p_ctrl, p_req)) {
       _record_saved(p_ctrl, p_req);
+   }
+   /* An export can finish after navigation. Repeat follows request order
+    * across files, independently of this image's saved state. */
+   if (b_ok && p_req->u_mask != 0 && p_req->u_list_gen == p_ctrl->u_list_gen &&
+       p_req->u_seq > p_ctrl->u_repeat_seq) {
+      p_ctrl->u_repeat_seq  = p_req->u_seq;
+      p_ctrl->u_repeat_mask = p_req->u_mask;
+      memcpy(p_ctrl->d_repeat_strength, p_req->d_strength,
+             sizeof(p_ctrl->d_repeat_strength));
    }
    _sync_panel(p_ctrl); /* "Saving …" goes, whatever the outcome */
    /* The reserved name is on disk now, or free again: -1, -2 ... */
@@ -2711,6 +2719,33 @@ enhance_ctrl_toggle_preset(EnhanceCtrl *p_ctrl, gint i_idx) {
    _push_step(p_ctrl, EDIT_STEP_PRESET, c_label, &t_before);
    g_free(c_label);
    _apply_async(p_ctrl);
+}
+
+void
+enhance_ctrl_repeat(EnhanceCtrl *p_ctrl) {
+   g_return_if_fail(p_ctrl != NULL);
+   guint32 u_mask = p_ctrl->u_repeat_mask;
+   if (u_mask == 0) {
+      _show_status(p_ctrl, "Save a photo with presets first (s)");
+      return;
+   }
+   if (p_ctrl->u_enhance_mask == u_mask &&
+       _strengths_equal(p_ctrl->d_strength, p_ctrl->d_repeat_strength,
+                        u_mask)) {
+      _show_status(p_ctrl, "Saved presets already applied");
+      return;
+   }
+   EditSnapshot t_before;
+   _snapshot(p_ctrl, &t_before);
+   p_ctrl->u_enhance_mask = u_mask;
+   for (guint u = 0; u < GGAZE_ENHANCE_MAX_PRESETS; u++) {
+      if ((u_mask & GGAZE_ENHANCE_BIT(u)) != 0) {
+         p_ctrl->d_strength[u] = p_ctrl->d_repeat_strength[u];
+      }
+   }
+   _push_step(p_ctrl, EDIT_STEP_PRESET, "Repeat enhancement", &t_before);
+   _apply_async(p_ctrl);
+   _show_status(p_ctrl, "Applied last saved presets");
 }
 
 /* --- selection and strength (8i2) ---------------------------------------- */

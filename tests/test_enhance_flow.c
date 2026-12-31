@@ -8505,9 +8505,78 @@ test_preferences_change_during_a_save(void) {
    reset_user_presets();
 }
 
+/* Repeat replaces the preset stack in one undoable step. Each picture
+ * keeps its own geometry, even when the source had a different turn. */
+static void
+test_repeat_enhance(void) {
+   ToolFx fx;
+   tool_fx_open_with_sibling(&fx);
+   fire(fx.p_win, "win.repeat-enhance");
+   assert_status_prefix(fx.p_win, "Save a photo with presets");
+   g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win));
+   fire_and_wait(fx.p_win, "win.rotate-cw");
+   edit_key_and_wait(fx.p_win, GDK_KEY_2, 0);
+   edit_key_and_wait(fx.p_win, GDK_KEY_l, 0);
+   edit_key_and_wait(fx.p_win, GDK_KEY_3, 0);
+   fire(fx.p_win, "win.prev");
+   GtkWindow *p_own = GTK_WINDOW(fx.p_win);
+   GGTEST_ASSERT_DIALOG_UP(p_own, "Save");
+   g_assert_true(ggtest_click_dialog_button(p_own, "Save"));
+   wait_for_load(fx.p_win, PLAIN_JPG_W, PLAIN_JPG_H);
+   assert_showing(fx.p_win, "a.jpg");
+   fire_and_wait(fx.p_win, "win.rotate-ccw");
+   fire(fx.p_win, "win.enhance-save"); /* geometry alone keeps the presets */
+   wait_for_status_prefix(fx.p_win, "Saved a-enhanced.jpg");
+   edit_key_and_wait(fx.p_win, GDK_KEY_1, 0);
+   fire_and_wait(fx.p_win, "win.repeat-enhance");
+   wait_for_title(fx.p_win, "Brightness +0.6, Contrast");
+   wait_for_title(fx.p_win, "90° CCW");
+   g_assert_false(card_on(fx.p_win, 0));
+   g_assert_cmpstr(card_value(fx.p_win, 1), ==, "+0.6");
+   g_assert_true(ggaze_window_enhance_is_dirty(fx.p_win));
+   fire(fx.p_win, "win.repeat-enhance"); /* no duplicate step */
+   fire_and_wait(fx.p_win, "win.edit-undo");
+   wait_for_title(fx.p_win, "Auto-fix");
+   wait_for_title(fx.p_win, "90° CCW");
+   g_assert_false(card_on(fx.p_win, 1) || card_on(fx.p_win, 2));
+   fire_and_wait(fx.p_win, "win.edit-redo");
+   wait_for_title(fx.p_win, "Brightness +0.6, Contrast");
+   tool_fx_close(&fx);
+}
+
+/* A reorder that keeps the saved chain intact can still be repeated.
+ * Removing an enabled preset makes that recipe unavailable. */
+static void
+test_repeat_after_preferences(void) {
+   static const char *const ABG[] = {_ALPHA, _BETA, _GAMMA};
+   static const char *const BGA[] = {_BETA, _GAMMA, _ALPHA};
+   set_user_presets(ABG, 3);
+   ToolFx fx;
+   tool_fx_open_with_sibling(&fx);
+   carry_setup(fx.p_win);
+   fire(fx.p_win, "win.prev");
+   wait_for_load(fx.p_win, PLAIN_JPG_W, PLAIN_JPG_H);
+   set_user_presets(BGA, 3);
+   wait_for_settled(fx.p_win);
+   fire_and_wait(fx.p_win, "win.repeat-enhance");
+   wait_for_title(fx.p_win, "Beta, Gamma 0.6");
+   g_assert_true(card_on(fx.p_win, 8) && card_on(fx.p_win, 9));
+   fire_and_wait(fx.p_win, "win.edit-undo");
+   set_user_presets(BGA, 1);
+   wait_for_settled(fx.p_win);
+   fire(fx.p_win, "win.repeat-enhance");
+   assert_status_prefix(fx.p_win, "Save a photo with presets");
+   g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win));
+   tool_fx_close(&fx);
+   reset_user_presets();
+}
+
 /* ai2: the user presets as panel rows. */
 static void
 add_user_preset_tests(void) {
+   g_test_add_func("/enhance_flow/repeat_enhance", test_repeat_enhance);
+   g_test_add_func("/enhance_flow/repeat_after_preferences",
+                   test_repeat_after_preferences);
    g_test_add_func("/enhance_flow/user_presets_are_panel_rows",
                    test_user_presets_are_panel_rows);
    g_test_add_func("/enhance_flow/user_presets_scroll_and_cap",

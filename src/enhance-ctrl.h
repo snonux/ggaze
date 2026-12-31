@@ -416,6 +416,10 @@ gboolean enhance_ctrl_close(EnhanceCtrl *p_ctrl);
  * selected row (any row, ai2): toggle preset i_idx on/off (layered), then
  * re-apply asynchronously. A row with no preset is a silent no-op. */
 void enhance_ctrl_toggle_preset(EnhanceCtrl *p_ctrl, gint i_idx);
+/* Shift+a: replace the enabled presets and their strengths with those of
+ * this window's last successful single-image save with presets. Keep this
+ * photo's transform. The whole change is one undo step. */
+void enhance_ctrl_repeat(EnhanceCtrl *p_ctrl);
 /* --- the selected card and preset strengths (8i2) ----------------------- */
 /* The panel's selected preset row (0-based, any row -- the user presets
  * past the digits' eight included, ai2): j / k move it, Enter toggles
