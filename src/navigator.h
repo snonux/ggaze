@@ -67,8 +67,8 @@ void navigator_delete(Navigator *p_nav);
 
 /* --- listing ------------------------------------------------------------- */
 /* The count, the file at an index and the current index are the listing
- * the views walk. A name filter narrows that to the matching images;
- * sub-folders are a separate list and are not narrowed. */
+ * the views walk. The name and marked-only filters narrow that listing.
+ * The separate sub-folder list is hidden in marked-only mode. */
 GFile *navigator_get_dir(Navigator *p_nav); /* (transfer none) */
 guint  navigator_get_count(Navigator *p_nav);
 /* navigator_get_file: (transfer none) */
@@ -112,16 +112,21 @@ void      navigator_set_hide_raw(Navigator *p_nav, gboolean b_hide_raw);
  * separated fragments, and the basename matches when it contains any
  * fragment, ignoring case. NULL basename matches only a blank query. */
 gboolean navigator_name_matches(const char *c_basename, const char *c_query);
-/* The current name filter (borrowed), or NULL when the listing is not
- * narrowed. */
+/* The current name filter (borrowed), or NULL when no name filter is set. */
 const char *navigator_get_name_filter(Navigator *p_nav);
 /* Narrow the listing to images whose basename matches c_query (see
- * navigator_name_matches). NULL or a blank query shows every image again.
+ * navigator_name_matches). NULL or a blank query clears the name filter.
  * Folders are untouched. The cursor stays on the current file when it
  * still matches, otherwise the nearest that does. Emits "changed"
  * (LISTING, plus CURSOR when the current file changed). Setting the same
  * query again emits nothing. */
 void navigator_set_name_filter(Navigator *p_nav, const char *c_query);
+/* Show only marked pictures matching the current name filter, hiding
+ * folders too. Preserves all marks. The view tracks subsequent changes
+ * to the mark set, even when it becomes empty. Signals as for a change
+ * to the name filter. */
+gboolean navigator_get_marked_only(Navigator *p_nav);
+void     navigator_set_marked_only(Navigator *p_nav, gboolean b_marked_only);
 /* Whether c_name (a basename) carries one of the RAW extensions the
  * hide-raw preference prunes when a JPEG twin exists. Pure: needs no
  * navigator, so window.c can tell "hidden RAW sidecar" from "not an image"
@@ -143,8 +148,11 @@ const char *navigator_get_hidden_raw_twin(Navigator *p_nav, GFile *p_file);
 
 /* --- marks (path-based; survive re-sort; cleared on remove) ------------- */
 gboolean navigator_is_marked(Navigator *p_nav, GFile *p_file);
-void     navigator_toggle_mark(Navigator *p_nav, GFile *p_file);
-void     navigator_mark_range(Navigator *p_nav, GFile *p_from, GFile *p_to);
+/* A single toggle normally emits nothing so its caller can update only
+ * the affected cell. In marked-only mode it changes the listing and emits
+ * synchronously with MARKS, LISTING and, when needed, CURSOR. */
+void navigator_toggle_mark(Navigator *p_nav, GFile *p_file);
+void navigator_mark_range(Navigator *p_nav, GFile *p_from, GFile *p_to);
 /* A Shift+cursor selection stretching from p_anchor that ended on p_from
  * now ends on p_to: mark everything from p_anchor to p_to (inclusive) and
  * unmark what only the old stretch covered, so moving back towards the

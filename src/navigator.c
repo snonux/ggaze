@@ -45,6 +45,7 @@ struct _Navigator {
    GgazeSort   e_sort;
    gboolean    b_wrap;
    gboolean    b_hide_raw;
+   gboolean    b_marked_only;
    GHashTable *p_marks;     /* GFile* (owned refs) -> presence */
    GHashTable *p_removed;   /* GFile* (owned refs): trashed/deleted, dimmed */
    GHashTable *p_pending;   /* GFile* (owned refs): being removed right now
@@ -225,7 +226,7 @@ _is_live_index(Navigator *p_nav, guint u_index) {
    return (!g_hash_table_contains(p_nav->p_removed, p_file));
 }
 
-/* Shown index of a p_files index, or -1 when the name filter hides it.
+/* Shown index of a p_files index, or -1 when either filter hides it.
  * With no filter every index is shown, as itself. */
 static gint
 _shown_pos(Navigator *p_nav, gint i_file) {
@@ -243,7 +244,7 @@ _shown_pos(Navigator *p_nav, gint i_file) {
    return (-1);
 }
 
-/* TRUE when the name filter (if any) keeps this p_files index. */
+/* TRUE when the active filters keep this p_files index. */
 static gboolean
 _is_shown_index(Navigator *p_nav, guint u_index) {
    if (p_nav->p_shown == NULL) {
@@ -253,7 +254,7 @@ _is_shown_index(Navigator *p_nav, guint u_index) {
 }
 
 /* A file the cursor, prev/next and "n/total" may land on: still on disk
- * (not a removed placeholder) and not hidden by the name filter. */
+ * (not a removed placeholder) and not hidden by either filter. */
 static gboolean
 _is_pickable(Navigator *p_nav, guint u_index) {
    return (_is_live_index(p_nav, u_index) && _is_shown_index(p_nav, u_index));
@@ -649,13 +650,14 @@ _file_name_matches(Navigator *p_nav, GFile *p_file) {
 static void
 _rebuild_shown(Navigator *p_nav) {
    g_clear_pointer(&p_nav->p_shown, g_array_unref);
-   if (p_nav->p_needles == NULL) {
+   if (p_nav->p_needles == NULL && !p_nav->b_marked_only) {
       return;
    }
    p_nav->p_shown = g_array_new(FALSE, FALSE, sizeof(guint));
    for (guint u_i = 0; u_i < p_nav->p_files->len; u_i++) {
       GFile *p_file = (GFile *)g_ptr_array_index(p_nav->p_files, u_i);
-      if (_file_name_matches(p_nav, p_file)) {
+      if ((!p_nav->b_marked_only || navigator_is_marked(p_nav, p_file)) &&
+          _file_name_matches(p_nav, p_file)) {
          g_array_append_val(p_nav->p_shown, u_i);
       }
    }
@@ -726,6 +728,28 @@ _relist(Navigator *p_nav) {
 static void
 _emit_changed(Navigator *p_nav, guint u_flags) {
    g_signal_emit(p_nav, u_changed_signal, 0, u_flags);
+}
+
+/* The underlying file order is unchanged, so the two cursor indexes
+ * identify the same file exactly when they are equal. */
+static guint
+_refilter(Navigator *p_nav) {
+   gint i_before = p_nav->i_current;
+   _rebuild_shown(p_nav);
+   _clamp_to_shown(p_nav);
+   return (GGAZE_NAV_LISTING |
+           (i_before != p_nav->i_current ? GGAZE_NAV_CURSOR : 0));
+}
+
+/* Finish each mark operation once, after any range has been walked using
+ * its original indexes. A marked-only view must already reflect the new
+ * set when the first handler sees the signal. */
+static void
+_emit_mark_change(Navigator *p_nav, guint u_flags) {
+   if (p_nav->b_marked_only && (u_flags & GGAZE_NAV_MARKS) != 0) {
+      u_flags |= _refilter(p_nav);
+   }
+   _emit_changed(p_nav, u_flags);
 }
 
 /* --- monitor / debounce -------------------------------------------------- */
@@ -1150,7 +1174,7 @@ navigator_mark_removed(Navigator *p_nav, GFile *p_file) {
     * p_removed, then removing it again). */
    guint u_flags = _mark_removed_quietly(p_nav, p_file);
    if (u_flags != 0) {
-      _emit_changed(p_nav, u_flags);
+      _emit_mark_change(p_nav, u_flags);
    }
 }
 
@@ -1172,7 +1196,7 @@ navigator_mark_removed_list(Navigator *p_nav, GList *p_files) {
    }
    g_hash_table_unref(p_listed);
    if (u_flags != 0) {
-      _emit_changed(p_nav, u_flags); /* once, for the whole selection */
+      _emit_mark_change(p_nav, u_flags); /* once, for the whole selection */
    }
 }
 
@@ -1427,13 +1451,20 @@ navigator_get_name_filter(Navigator *p_nav) {
    return (p_nav->c_name_filter);
 }
 
-/* TRUE when the two files are the same path, NULLs included. */
-static gboolean
-_same_current(GFile *p_a, GFile *p_b) {
-   if (p_a == NULL || p_b == NULL) {
-      return (p_a == p_b);
+gboolean
+navigator_get_marked_only(Navigator *p_nav) {
+   g_return_val_if_fail(GGAZE_IS_NAVIGATOR(p_nav), FALSE);
+   return (p_nav->b_marked_only);
+}
+
+void
+navigator_set_marked_only(Navigator *p_nav, gboolean b_marked_only) {
+   g_return_if_fail(GGAZE_IS_NAVIGATOR(p_nav));
+   if (p_nav->b_marked_only == b_marked_only) {
+      return;
    }
-   return (g_file_equal(p_a, p_b));
+   p_nav->b_marked_only = b_marked_only;
+   _emit_changed(p_nav, _refilter(p_nav));
 }
 
 void
@@ -1454,16 +1485,7 @@ navigator_set_name_filter(Navigator *p_nav, const char *c_query) {
    p_nav->c_name_filter = c_store;
    g_clear_pointer(&p_nav->p_needles, g_ptr_array_unref);
    p_nav->p_needles = p_needles;
-
-   GFile *p_before = navigator_get_current(p_nav);
-   if (p_before != NULL) {
-      g_object_ref(p_before);
-   }
-   _rebuild_shown(p_nav);
-   _clamp_to_shown(p_nav);
-   gboolean b_moved = !_same_current(p_before, navigator_get_current(p_nav));
-   g_clear_object(&p_before);
-   _emit_changed(p_nav, GGAZE_NAV_LISTING | (b_moved ? GGAZE_NAV_CURSOR : 0));
+   _emit_changed(p_nav, _refilter(p_nav));
 }
 
 /* --- marks --------------------------------------------------------------- */
@@ -1493,6 +1515,9 @@ navigator_toggle_mark(Navigator *p_nav, GFile *p_file) {
       g_hash_table_add(p_nav->p_marks, g_object_ref(p_file));
       /* Remember this as the anchor for a later `V` range-mark. */
       g_set_object(&p_nav->p_last_mark, p_file);
+   }
+   if (p_nav->b_marked_only) {
+      _emit_mark_change(p_nav, GGAZE_NAV_MARKS);
    }
 }
 
@@ -1565,7 +1590,7 @@ navigator_extend_marks(Navigator *p_nav, GFile *p_anchor, GFile *p_from,
        !g_hash_table_contains(p_nav->p_marks, p_nav->p_last_mark)) {
       g_clear_object(&p_nav->p_last_mark); /* the `V` anchor was given back */
    }
-   _emit_changed(p_nav, GGAZE_NAV_MARKS);
+   _emit_mark_change(p_nav, GGAZE_NAV_MARKS);
 }
 
 void
@@ -1581,7 +1606,7 @@ navigator_unmark_range(Navigator *p_nav, GFile *p_from, GFile *p_to) {
        !g_hash_table_contains(p_nav->p_marks, p_nav->p_last_mark)) {
       g_clear_object(&p_nav->p_last_mark); /* the `V` anchor went with it */
    }
-   _emit_changed(p_nav, GGAZE_NAV_MARKS);
+   _emit_mark_change(p_nav, GGAZE_NAV_MARKS);
 }
 
 void
@@ -1596,7 +1621,7 @@ navigator_clear_marks(Navigator *p_nav) {
    g_return_if_fail(GGAZE_IS_NAVIGATOR(p_nav));
    g_hash_table_remove_all(p_nav->p_marks);
    g_clear_object(&p_nav->p_last_mark);
-   _emit_changed(p_nav, GGAZE_NAV_MARKS);
+   _emit_mark_change(p_nav, GGAZE_NAV_MARKS);
 }
 
 guint
@@ -1677,13 +1702,13 @@ navigator_remove(Navigator *p_nav, GFile *p_file) {
 guint
 navigator_get_subdir_count(Navigator *p_nav) {
    g_return_val_if_fail(GGAZE_IS_NAVIGATOR(p_nav), 0);
-   return (p_nav->p_subdirs->len);
+   return (p_nav->b_marked_only ? 0 : p_nav->p_subdirs->len);
 }
 
 GFile *
 navigator_get_subdir(Navigator *p_nav, guint u_index) {
    g_return_val_if_fail(GGAZE_IS_NAVIGATOR(p_nav), NULL);
-   if (u_index >= p_nav->p_subdirs->len) {
+   if (u_index >= navigator_get_subdir_count(p_nav)) {
       return (NULL);
    }
    return ((GFile *)g_ptr_array_index(p_nav->p_subdirs, u_index));

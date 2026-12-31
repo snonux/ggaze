@@ -951,6 +951,113 @@ test_name_filter_steps(void) {
    ggtest_cleanup_temp_dir(c_dir);
 }
 
+/* The two filters intersect. Turning one off leaves the other and all
+ * marks untouched, including a mark hidden by the search. */
+static void
+test_marked_only_listing(void) {
+   char *c_dir = make_temp_dir();
+   touch_file(c_dir, "a.jpg");
+   touch_file(c_dir, "b.png");
+   touch_file(c_dir, "c.jpg");
+   char *c_sub = g_build_filename(c_dir, "album", NULL);
+   g_assert_cmpint(g_mkdir(c_sub, 0700), ==, 0);
+   g_free(c_sub);
+   GFile     *p_dir = g_file_new_for_path(c_dir);
+   Navigator *p_nav = navigator_new(p_dir, GGAZE_SORT_NAME, TRUE, TRUE);
+   GFile     *p_a   = navigator_get_file(p_nav, 0);
+   navigator_toggle_mark(p_nav, navigator_get_file(p_nav, 1));
+   navigator_toggle_mark(p_nav, navigator_get_file(p_nav, 2));
+   NameLog st = {0, 0};
+   g_signal_connect(p_nav, "changed", G_CALLBACK(name_log_cb), &st);
+   g_assert_false(navigator_get_marked_only(p_nav));
+   navigator_set_marked_only(p_nav, TRUE);
+   navigator_set_marked_only(p_nav, TRUE);
+   g_assert_cmpuint(st.u_n, ==, 1);
+   g_assert_cmpuint(st.u_flags, ==, GGAZE_NAV_LISTING | GGAZE_NAV_CURSOR);
+   g_assert_cmpuint(navigator_get_count(p_nav), ==, 2);
+   g_assert_cmpuint(navigator_get_subdir_count(p_nav), ==, 0);
+   g_assert_null(navigator_get_subdir(p_nav, 0));
+   g_assert_false(navigator_set_current_file(p_nav, p_a));
+   assert_name(navigator_get_current(p_nav), "b.png");
+   g_assert_true(navigator_prev(p_nav)); /* wrap */
+   assert_name(navigator_get_current(p_nav), "c.jpg");
+   navigator_set_name_filter(p_nav, ".jpg");
+   g_assert_cmpuint(st.u_flags, ==, GGAZE_NAV_LISTING);
+   g_assert_cmpuint(navigator_get_remaining(p_nav), ==, 1);
+   g_assert_cmpuint(navigator_get_live_position(p_nav), ==, 1);
+   g_assert_false(navigator_next(p_nav));
+   touch_file(c_dir, "new.jpg");
+   navigator_rescan(p_nav);
+   g_assert_true(navigator_get_marked_only(p_nav));
+   g_assert_cmpuint(navigator_get_count(p_nav), ==, 1);
+   assert_name(navigator_get_file(p_nav, 0), "c.jpg");
+   navigator_set_marked_only(p_nav, FALSE);
+   g_assert_cmpuint(st.u_flags, ==, GGAZE_NAV_LISTING);
+   g_assert_cmpuint(navigator_get_mark_count(p_nav), ==, 2);
+   g_assert_cmpuint(navigator_get_count(p_nav), ==, 3);
+   g_assert_cmpuint(navigator_get_subdir_count(p_nav), ==, 1);
+   assert_name(navigator_get_current(p_nav), "c.jpg");
+   navigator_delete(p_nav);
+   g_object_unref(p_dir);
+   ggtest_cleanup_temp_dir(c_dir);
+}
+
+/* The last unmark parks the cursor. A new mark or leaving the filtered
+ * view picks a live file again, even after removals. */
+static void
+test_marked_only_changes(void) {
+   char *c_dir = make_temp_dir();
+   touch_file(c_dir, "a.jpg");
+   touch_file(c_dir, "b.png");
+   touch_file(c_dir, "c.jpg");
+   GFile     *p_dir = g_file_new_for_path(c_dir);
+   Navigator *p_nav = navigator_new(p_dir, GGAZE_SORT_NAME, TRUE, TRUE);
+   GFile     *p_a   = navigator_get_file(p_nav, 0);
+   GFile     *p_b   = navigator_get_file(p_nav, 1);
+   GFile     *p_c   = navigator_get_file(p_nav, 2);
+   navigator_mark_all(p_nav);
+   navigator_set_marked_only(p_nav, TRUE);
+   NameLog st = {0, 0};
+   g_signal_connect(p_nav, "changed", G_CALLBACK(name_log_cb), &st);
+   navigator_toggle_mark(p_nav, p_a);
+   g_assert_cmpuint(st.u_n, ==, 1);
+   g_assert_cmpuint(st.u_flags, ==,
+                    GGAZE_NAV_MARKS | GGAZE_NAV_LISTING | GGAZE_NAV_CURSOR);
+   assert_name(navigator_get_current(p_nav), "b.png");
+   g_assert_cmpint(navigator_get_current_index(p_nav), ==, 0);
+   navigator_unmark_range(p_nav, p_b, p_c);
+   g_assert_cmpuint(navigator_get_count(p_nav), ==, 0);
+   g_assert_null(navigator_get_current(p_nav));
+   navigator_toggle_mark(p_nav, p_c);
+   assert_name(navigator_get_current(p_nav), "c.jpg");
+   navigator_toggle_mark(p_nav, p_b);
+   navigator_mark_removed(p_nav, p_c);
+   g_assert_cmpuint(st.u_flags & GGAZE_NAV_REMOVED, !=, 0);
+   assert_name(navigator_get_current(p_nav), "b.png");
+   navigator_clear_marks(p_nav);
+   g_assert_null(navigator_get_current(p_nav));
+   navigator_set_marked_only(p_nav, FALSE);
+   assert_name(navigator_get_current(p_nav), "a.jpg");
+   navigator_set_marked_only(p_nav, TRUE);
+   g_assert_null(navigator_get_current(p_nav));
+   navigator_toggle_mark(p_nav, p_a);
+   navigator_toggle_mark(p_nav, p_b);
+   GList *p_marks = navigator_get_marks(p_nav);
+   st.u_n         = 0;
+   navigator_mark_removed_list(p_nav, p_marks);
+   g_list_free_full(p_marks, g_object_unref);
+   g_assert_cmpuint(st.u_n, ==, 1);
+   g_assert_null(navigator_get_current(p_nav));
+   g_assert_cmpuint(navigator_get_count(p_nav), ==, 0);
+   navigator_set_marked_only(p_nav, FALSE);
+   g_assert_cmpuint(navigator_get_count(p_nav), ==, 3);
+   g_assert_cmpuint(navigator_get_remaining(p_nav), ==, 0);
+   g_assert_null(navigator_get_current(p_nav));
+   navigator_delete(p_nav);
+   g_object_unref(p_dir);
+   ggtest_cleanup_temp_dir(c_dir);
+}
+
 static void
 on_changed_cb(Navigator *p_nav, guint u_flags, gpointer p_data) {
    (void)p_nav;
@@ -1685,6 +1792,8 @@ main(int i_argc, char **c_argv) {
    g_test_add_func("/navigator/name_filter_marks", test_name_filter_marks);
    g_test_add_func("/navigator/name_filter_range", test_name_filter_range);
    g_test_add_func("/navigator/name_filter_steps", test_name_filter_steps);
+   g_test_add_func("/navigator/marked_only_listing", test_marked_only_listing);
+   g_test_add_func("/navigator/marked_only_changes", test_marked_only_changes);
    g_test_add_func("/navigator/hide_raw_sidecars", test_hide_raw_sidecars);
    g_test_add_func("/navigator/is_raw_name", test_is_raw_name);
    g_test_add_func("/navigator/sort_time_and_size", test_sort_time_and_size);
