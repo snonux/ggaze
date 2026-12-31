@@ -8,7 +8,7 @@
 #   make update          git pull --ff-only, then rebuild and install
 #   make clean           delete $(BUILDDIR)
 #
-# Meson feature options (raw, gegl, jxl, avif, heif, jpeg) stay `auto`: whatever
+# Meson feature options (raw, gegl, jxl, avif, heif, jpeg, video) stay `auto`: whatever
 # -devel packages are present get used. Pass extra ones via MESON_OPTS, e.g.
 #   make MESON_OPTS="-Dgegl=disabled"
 

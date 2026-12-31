@@ -13,6 +13,10 @@ ggaze_mimetypes = [
    'image/bmp', 'image/svg+xml', 'image/vnd.microsoft.icon',
    'image/avif', 'image/heif', 'image/heic',
 ]
+if have_video
+   ggaze_mimetypes += ['video/mp4', 'video/x-m4v', 'video/quicktime',
+      'video/webm', 'video/x-matroska', 'video/x-msvideo']
+endif
 if raw_dep.found()
    ggaze_mimetypes += ['image/x-fuji-raf', 'image/x-adobe-dng']
 endif

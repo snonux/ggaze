@@ -45,6 +45,12 @@ heif_dep    = dependency('libheif',  required : get_option('heif'))
 # GdkPixbuf backend decodes JPEG.
 libjpeg_dep = dependency('libjpeg',  required : get_option('jpeg'))
 
+gst_app = dependency('gstreamer-app-1.0', version : '>=1.20',
+   required : get_option('video'))
+gst_video = dependency('gstreamer-video-1.0', version : '>=1.20',
+   required : get_option('video'))
+have_video = gst_app.found() and gst_video.found()
+
 # --- Generated config header (app id, version, feature flags) ---
 conf = configuration_data()
 conf.set_quoted('GGAZE_VERSION', meson.project_version())
@@ -54,6 +60,7 @@ conf.set('GGAZE_HAVE_RAW', raw_dep.found() ? 1 : 0)
 conf.set('GGAZE_HAVE_JXL',  jxl_dep.found()  ? 1 : 0)
 conf.set('GGAZE_HAVE_AVIF', avif_dep.found() ? 1 : 0)
 conf.set('GGAZE_HAVE_HEIF', heif_dep.found() ? 1 : 0)
+conf.set('GGAZE_HAVE_VIDEO', have_video ? 1 : 0)
 conf.set('GGAZE_HAVE_JPEG', libjpeg_dep.found() ? 1 : 0)
 
 ggaze_conf_h = configure_file(
@@ -134,6 +141,10 @@ endif
 if heif_dep.found()
    ggaze_src += files('src/loader/backends/heif.c')
    ggaze_extra_deps += heif_dep
+endif
+if have_video
+   ggaze_src += files('src/video-stream.c', 'src/video-view.c')
+   ggaze_extra_deps += [gst_app, gst_video]
 endif
 if libjpeg_dep.found()
    ggaze_src += files('src/loader/backends/jpeg.c')

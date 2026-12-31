@@ -46,6 +46,9 @@
 #include "undo.h"
 #include "viewer.h"
 #include "viewload.h"
+#if GGAZE_HAVE_VIDEO
+#include "video-view.h"
+#endif
 #include "enhance-ctrl.h"
 #if GGAZE_HAVE_GEGL
 #include "edit-mode.h"
@@ -85,9 +88,13 @@ struct _GgazeWindow {
    PopupList *p_run_script_pop; /* `!` run-script popover (NULL when none) */
    PopupList *p_move_pop;       /* `m` move-to-destination popover (NULL when
                                  * none) */
-   Undo      *p_undo;           /* unified-undo coordinator (Trash vs Mover) */
-   FileOps   *p_fileops;        /* trash/delete/move/undo policy (fileops.h) */
-   GtkWidget *p_viewer;         /* GgazeViewer — the large view */
+   Undo    *p_undo;             /* unified-undo coordinator (Trash vs Mover) */
+   FileOps *p_fileops;          /* trash/delete/move/undo policy (fileops.h) */
+#if GGAZE_HAVE_VIDEO
+   VideoView *p_video;
+   gboolean   b_clip_selected;
+#endif
+   GtkWidget *p_viewer;    /* GgazeViewer — the large view */
    GgazeGrid *p_grid;      /* the thumbnail grid (the "grid" stack child) */
    int        i_grid_size; /* current thumbnail size (64-512, decision T) */
    GtkWidget *p_overlay;   /* GtkOverlay wrapping the stack (for info label) */
@@ -483,8 +490,23 @@ _grid_select_gate(GgazeGrid *p_grid, GFile *p_file, GFile *p_extend_from,
 
 /* --- view mode ----------------------------------------------------------- */
 
+static gboolean
+_showing_video(GgazeWindow *p_win) {
+#if GGAZE_HAVE_VIDEO
+   return (p_win->p_video != NULL &&
+           gtk_stack_get_visible_child(GTK_STACK(p_win->p_stack)) ==
+              video_view_widget(p_win->p_video));
+#else
+   (void)p_win;
+   return (FALSE);
+#endif
+}
+
 static GgazeViewMode
 _get_view(GgazeWindow *p_win) {
+   if (_showing_video(p_win)) {
+      return (GGAZE_VIEW_LARGE);
+   }
    const char *c_cur =
       gtk_stack_get_visible_child_name(GTK_STACK(p_win->p_stack));
    for (gsize u = 0; u < G_N_ELEMENTS(VIEW_NAMES); u++) {
@@ -517,6 +539,53 @@ _sync_edit_mode(GgazeWindow *p_win) {
 #endif
 }
 
+#if GGAZE_HAVE_VIDEO
+/* Keep image operations out of the video path, even if triggered from
+ * the menu or a global accelerator. Only rescan actions on a transition. */
+static gboolean
+_photo_action(const char *c_name) {
+   return (g_str_has_prefix(c_name, "enhance") ||
+           g_str_has_prefix(c_name, "edit-") ||
+           g_str_has_prefix(c_name, "rotate-") ||
+           g_str_has_prefix(c_name, "loupe") ||
+           g_str_equal(c_name, "repeat-enhance") ||
+           g_str_equal(c_name, "crop") || g_str_equal(c_name, "straighten") ||
+           g_str_equal(c_name, "info"));
+}
+
+static void
+_sync_media_actions(GgazeWindow *p_win, gboolean b_clip, gboolean b_playback) {
+   GActionGroup *p_group = G_ACTION_GROUP(p_win);
+   if (p_win->b_clip_selected == b_clip &&
+       g_action_group_get_action_enabled(p_group, "video-play") == b_playback) {
+      return;
+   }
+   p_win->b_clip_selected = b_clip;
+   char **a_names         = g_action_group_list_actions(p_group);
+   for (guint u = 0; a_names[u] != NULL; u++) {
+      const char *c_name  = a_names[u];
+      gboolean    b_video = g_str_has_prefix(c_name, "video-");
+      gboolean    b_zoom  = g_str_has_prefix(c_name, "zoom-");
+      if (b_video || b_zoom || _photo_action(c_name)) {
+         GAction *p_action =
+            g_action_map_lookup_action(G_ACTION_MAP(p_win), c_name);
+         gboolean b_enabled =
+            b_video ? b_playback : !(b_zoom ? b_playback : b_clip);
+         g_simple_action_set_enabled(G_SIMPLE_ACTION(p_action), b_enabled);
+      }
+   }
+   g_strfreev(a_names);
+}
+
+static void
+_leave_video(GgazeWindow *p_win) {
+   if (_showing_video(p_win)) {
+      video_view_close(p_win->p_video);
+      _sync_media_actions(p_win, p_win->b_clip_selected, FALSE);
+   }
+}
+#endif
+
 static void
 _set_view(GgazeWindow *p_win, GgazeViewMode e_view) {
    if (e_view != GGAZE_VIEW_LARGE && p_win->p_viewer != NULL) {
@@ -534,6 +603,9 @@ _set_view(GgazeWindow *p_win, GgazeViewMode e_view) {
    if (e_view != GGAZE_VIEW_LARGE && p_win->p_tool_ctrl != NULL) {
       tool_ctrl_abandon(p_win->p_tool_ctrl);
    }
+#endif
+#if GGAZE_HAVE_VIDEO
+   _leave_video(p_win);
 #endif
    gtk_stack_set_visible_child_name(GTK_STACK(p_win->p_stack),
                                     VIEW_NAMES[e_view]);
@@ -1033,10 +1105,18 @@ _action_open(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    (void)p_v;
    GgazeWindow   *p_win = GGAZE_WINDOW(p_data);
    GtkFileDialog *p_dlg = gtk_file_dialog_new();
-   gtk_file_dialog_set_title(p_dlg, "Open image (Esc to cancel)");
+   gtk_file_dialog_set_title(p_dlg, "Open file (Esc to cancel)");
    gtk_file_dialog_set_accept_label(p_dlg, "Open (Enter)");
    GtkFileFilter *p_images = gtk_file_filter_new();
+#if GGAZE_HAVE_VIDEO
+   gtk_file_filter_set_name(p_images, "Images and videos");
+   const char *a_video[] = {"mp4", "m4v", "mov", "webm", "mkv", "avi"};
+   for (guint u = 0; u < G_N_ELEMENTS(a_video); u++) {
+      gtk_file_filter_add_suffix(p_images, a_video[u]);
+   }
+#else
    gtk_file_filter_set_name(p_images, "Images");
+#endif
    gtk_file_filter_add_mime_type(p_images, "image/*");
 #if GGAZE_HAVE_RAW
    gtk_file_filter_add_suffix(p_images, "dng");
@@ -1285,7 +1365,8 @@ _enter_large_from_grid(GgazeWindow *p_win) {
    gboolean b_moved =
       p_win->p_grid != NULL && ggaze_grid_sync_current(p_win->p_grid);
    _set_view(p_win, GGAZE_VIEW_LARGE);
-   if (!b_moved) {
+   if (!b_moved ||
+       navigator_is_video_file(navigator_get_current(p_win->p_nav))) {
       _load_current(p_win);
    }
 }
@@ -1557,6 +1638,8 @@ _action_copy(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
          g_strdup_printf("Copied %u image%s", u_marks, u_marks == 1 ? "" : "s");
       _show_status(p_win, c_msg);
       g_free(c_msg);
+   } else if (navigator_is_video_file(navigator_get_current(p_win->p_nav))) {
+      _show_status(p_win, "Copied video file");
    } else {
       char *c_msg = _copied_text(
          p_win, ggaze_viewer_get_texture(GGAZE_VIEWER(p_win->p_viewer)));
@@ -2471,6 +2554,9 @@ ggaze_window_edit_key(GgazeWindow *p_win, guint u_keyval,
 GgazeKeyMode
 ggaze_window_get_key_mode(GgazeWindow *p_win) {
    g_return_val_if_fail(GGAZE_IS_WINDOW(p_win), GGAZE_KEY_MODE_NONE);
+   if (_showing_video(p_win)) {
+      return (GGAZE_KEY_MODE_VIDEO);
+   }
    return (p_win->p_edit_mode != NULL ? edit_mode_get_mode(p_win->p_edit_mode)
                                       : GGAZE_KEY_MODE_NONE);
 }
@@ -2635,6 +2721,9 @@ ggaze_window_edit_key(GgazeWindow *p_win, guint u_keyval,
 GgazeKeyMode
 ggaze_window_get_key_mode(GgazeWindow *p_win) {
    g_return_val_if_fail(GGAZE_IS_WINDOW(p_win), GGAZE_KEY_MODE_NONE);
+   if (_showing_video(p_win)) {
+      return (GGAZE_KEY_MODE_VIDEO);
+   }
    return (GGAZE_KEY_MODE_NONE);
 }
 
@@ -2781,7 +2870,7 @@ _info_follows_nav(GgazeWindow *p_win) {
    info_overlay_dismiss(p_win->p_info);
    GFile *p_cur =
       p_win->p_nav != NULL ? navigator_get_current(p_win->p_nav) : NULL;
-   if (b_card && p_cur != NULL) {
+   if (b_card && p_cur != NULL && !navigator_is_video_file(p_cur)) {
       info_overlay_show_for_file(p_win->p_info, p_cur,
                                  _info_texture_for(p_win, p_cur));
    }
@@ -3603,7 +3692,7 @@ static void
 _focus_current_view(GgazeWindow *p_win) {
    GtkWidget *p_target = NULL;
    if (_get_view(p_win) == GGAZE_VIEW_LARGE) {
-      p_target = p_win->p_viewer;
+      p_target = gtk_stack_get_visible_child(GTK_STACK(p_win->p_stack));
    } else if (p_win->p_grid != NULL) {
       p_target = GTK_WIDGET(p_win->p_grid);
    }
@@ -3939,6 +4028,9 @@ _drop_leave_cb(GtkDropTarget *p_t, gpointer p_data) {
 static void
 _edit_state_nav_changed(GgazeWindow *p_win) {
    tool_ctrl_nav_changed(p_win->p_tool_ctrl); /* another file: no tool */
+   if (navigator_is_video_file(navigator_get_current(p_win->p_nav))) {
+      enhance_ctrl_close(p_win->p_enhance_ctrl);
+   }
    enhance_ctrl_nav_changed(p_win->p_enhance_ctrl);
 }
 #endif
@@ -4292,6 +4384,44 @@ _show_texture(GgazeWindow *p_win, GdkTexture *p_tex, gboolean b_decoded) {
    _sync_info_plot(p_win);
 }
 
+#if GGAZE_HAVE_VIDEO
+/* Grid selection must never start audio or keep an old movie running.
+ * Allocate the controls lazily on the first clip shown large. */
+static gboolean
+_route_video(GgazeWindow *p_win) {
+   GFile   *p_cur      = navigator_get_current(p_win->p_nav);
+   gboolean b_clip     = navigator_is_video_file(p_cur);
+   gboolean b_playback = b_clip && _get_view(p_win) == GGAZE_VIEW_LARGE;
+   if (!b_clip) {
+      if (_showing_video(p_win)) {
+         _set_view(p_win, GGAZE_VIEW_LARGE);
+      }
+      _sync_media_actions(p_win, FALSE, FALSE);
+      viewload_set_navigator(p_win->p_viewload, p_win->p_nav);
+      return (FALSE);
+   }
+   viewload_set_navigator(p_win->p_viewload, NULL);
+   _show_texture(p_win, NULL, TRUE);
+   info_overlay_clear_standing(p_win->p_info);
+   _sync_media_actions(p_win, TRUE, b_playback);
+   if (b_playback) {
+      if (p_win->p_video == NULL) {
+         GSettings *p_gs = p_win->p_settings != NULL
+                              ? settings_get_gsettings(p_win->p_settings)
+                              : NULL;
+         p_win->p_video  = video_view_new(p_gs);
+         gtk_stack_add_named(GTK_STACK(p_win->p_stack),
+                             video_view_widget(p_win->p_video), "video");
+      }
+      gtk_stack_set_visible_child_name(GTK_STACK(p_win->p_stack), "video");
+      gtk_widget_set_visible(p_win->p_side_slot, FALSE);
+      video_view_open(p_win->p_video, p_cur);
+   }
+   _update_header(p_win);
+   return (TRUE);
+}
+#endif
+
 /* Show navigator.current through the ViewLoad pipeline (texture LRU, one
  * active load, prefetch, last-write-wins -- see viewload.h). Counted for
  * the ggaze_window_load_count seam: a cache hit is a load too, since the
@@ -4303,6 +4433,11 @@ _load_current(GgazeWindow *p_win) {
       return;
    }
    p_win->u_load_count++;
+#if GGAZE_HAVE_VIDEO
+   if (_route_video(p_win)) {
+      return;
+   }
+#endif
    viewload_load_current(p_win->p_viewload);
 }
 
@@ -4548,6 +4683,9 @@ static void
 ggaze_window_dispose(GObject *p_obj) {
    GgazeWindow *p_win = GGAZE_WINDOW(p_obj);
    p_win->b_disposed = TRUE; /* async callbacks check this before touching UI */
+#if GGAZE_HAVE_VIDEO
+   g_clear_pointer(&p_win->p_video, video_view_delete);
+#endif
    viewload_dispose(p_win->p_viewload); /* cancels loads; before the nav */
    if (p_win->p_nav != NULL) {
       g_signal_handlers_disconnect_by_data(p_win->p_nav, p_win);
@@ -4667,6 +4805,8 @@ static const char _GGAZE_CSS[] =
    "}\n"
    /* A folder cell's preview is an image; the badge keeps it readable as
     * a folder. Symbolic icon, so `color` is the glyph. */
+   ".ggaze-video-badge { background: rgba(0,0,0,0.75); color: white; "
+   "border-radius: 4px; padding: 1px 4px; }\n"
    ".ggaze-folder-badge {\n"
    "  background-color: rgba(0, 0, 0, 0.55);\n"
    "  color: #ffffff;\n"
@@ -4924,6 +5064,14 @@ _key_router_cb(GtkEventControllerKey *p_c, guint u_keyval, guint u_kc,
     * otherwise be claimed here, in the capture phase, before the entry. */
    if (_filter_entry_focused(p_win)) {
       return (GDK_EVENT_PROPAGATE);
+   }
+   if (_showing_video(p_win)) {
+      const char *c_action =
+         shortcuts_mode_action(GGAZE_KEY_MODE_VIDEO, u_keyval, e_state);
+      if (c_action != NULL) {
+         gtk_widget_activate_action(GTK_WIDGET(p_win), c_action, NULL);
+         return (GDK_EVENT_STOP);
+      }
    }
    if (ggaze_window_edit_key(p_win, u_keyval, e_state) ||
        _table_key_before_widgets(p_win, u_keyval, e_state)) {
@@ -5287,8 +5435,45 @@ static const MenuEntry _MENU_APP[] = {
    {"win.quit", "Quit"},
    {NULL, NULL},
 };
+#if GGAZE_HAVE_VIDEO
+static const MenuEntry _MENU_VIDEO[] = {
+   {"win.video-play", NULL},         {"win.video-mute", NULL},
+   {"win.video-autoplay", NULL},     {"win.video-back", NULL},
+   {"win.video-forward", NULL},      {"win.video-back-long", NULL},
+   {"win.video-forward-long", NULL}, {"win.video-prev-frame", NULL},
+   {"win.video-next-frame", NULL},   {"win.video-slower", NULL},
+   {"win.video-faster", NULL},       {"win.video-reset-rate", NULL},
+   {"win.video-save", NULL},         {NULL, NULL},
+};
+
+static void
+_action_video(GSimpleAction *p_action, GVariant *p_v, gpointer p_data) {
+   (void)p_v;
+   GgazeWindow *p_win = GGAZE_WINDOW(p_data);
+   if (_showing_video(p_win)) {
+      video_view_action(p_win->p_video, g_action_get_name(G_ACTION(p_action)));
+   }
+}
+
+static void
+_add_video_actions(GgazeWindow *p_win) {
+   for (const MenuEntry *p_e = _MENU_VIDEO; p_e->c_action != NULL; p_e++) {
+      GSimpleAction *p_act =
+         g_simple_action_new(p_e->c_action + strlen("win."), NULL);
+      g_simple_action_set_enabled(p_act, FALSE);
+      g_signal_connect(p_act, "activate", G_CALLBACK(_action_video), p_win);
+      g_action_map_add_action(G_ACTION_MAP(p_win), G_ACTION(p_act));
+      g_object_unref(p_act);
+   }
+}
+#endif
+
 static const MenuEntry *const _MENU_SECTIONS[] = {
-   _MENU_FILES, _MENU_EDIT, _MENU_TRASH, _MENU_SELECT, _MENU_VIEW, _MENU_APP,
+   _MENU_FILES, _MENU_EDIT, _MENU_TRASH, _MENU_SELECT, _MENU_VIEW,
+#if GGAZE_HAVE_VIDEO
+   _MENU_VIDEO,
+#endif
+   _MENU_APP,
 };
 
 /* Keep typing in the menu isolated from the window's GLOBAL bindings.
@@ -5403,7 +5588,10 @@ _build_main_menu(GgazeWindow *p_win) {
          char       *c_keys   = shortcuts_keys_for_action(c_action);
          /* Search the full help text too, e.g. "magnify" or "DNG". */
          const char *c_help = shortcuts_title_for_action(c_action);
-         GtkWidget  *p_item = search_list_row(
+         if (g_str_has_prefix(c_action, "win.video-")) {
+            c_help = "Video";
+         }
+         GtkWidget *p_item = search_list_row(
             c_help != NULL ? c_help : "",
             c_label != NULL ? c_label : p_e->c_fallback, c_keys, c_action);
          gtk_box_append(GTK_BOX(p_section), p_item);
@@ -5622,6 +5810,9 @@ ggaze_window_init(GgazeWindow *p_win) {
    /* Actions + keybindings (decision #10/#12). */
    g_action_map_add_action_entries(G_ACTION_MAP(p_win), ACTIONS,
                                    G_N_ELEMENTS(ACTIONS), p_win);
+#if GGAZE_HAVE_VIDEO
+   _add_video_actions(p_win);
+#endif
    _add_enhance_actions(p_win);
    _add_move_actions(p_win);
    shortcuts_install(GTK_WIDGET(p_win));
@@ -6165,6 +6356,11 @@ ggaze_window_get_copy_provider(GgazeWindow *p_win) {
       GdkContentProvider *p_prov = clipboard_build_uri_provider(p_marks);
       g_list_free_full(p_marks, (GDestroyNotify)g_object_unref);
       return (p_prov);
+   }
+   GFile *p_cur = navigator_get_current(p_win->p_nav);
+   if (navigator_is_video_file(p_cur)) {
+      GList t_one = {.data = p_cur};
+      return (clipboard_build_uri_provider(&t_one));
    }
    GdkTexture *p_tex = ggaze_viewer_get_texture(GGAZE_VIEWER(p_win->p_viewer));
    if (p_tex == NULL) {

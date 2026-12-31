@@ -600,6 +600,12 @@ test_help_window_from_table(void) {
    u_rows += 31 + 3 + 2 + 4; /* edits, save prompt, settings, JPEG batch */
    u_rows += 3;              /* compare and tool gestures */
 #endif
+#if GGAZE_HAVE_VIDEO
+   u_rows += 16; /* transport, file navigation and preferences */
+   g_assert_true(help_has_group(GTK_WIDGET(p_w), "Video"));
+#else
+   g_assert_false(help_has_group(GTK_WIDGET(p_w), "Video"));
+#endif
    g_assert_cmpuint(count_help_rows(GTK_WIDGET(p_w)), ==, u_rows);
    g_assert_true(help_has_group(GTK_WIDGET(p_w), "Navigation"));
    g_assert_true(help_has_group(GTK_WIDGET(p_w), "General"));
@@ -984,8 +990,20 @@ test_menu_keys(void) {
    g_assert_nonnull(p_pop);
    g_assert_true(gtk_widget_get_mapped(p_pop));
 
+   /* A still image must not offer clip-only commands. */
+   GtkWidget *p_play = find_action_button(p_pop, "win.video-play");
+#if GGAZE_HAVE_VIDEO
+   g_assert_nonnull(p_play);
+   g_assert_false(gtk_widget_get_visible(p_play));
+   gtk_editable_set_text(GTK_EDITABLE(p_entry), "play or pause");
+   g_assert_false(gtk_widget_get_visible(p_play));
+#else
+   g_assert_null(p_play);
+#endif
+
    /* The controller must leave both letters for the focused editable. */
    gtk_editable_set_text(GTK_EDITABLE(p_entry), "mark u");
+   ggtest_drain_main(100); /* lay out the newly visible matches */
    g_assert_false(offer_key(p_pop, GTK_PHASE_CAPTURE, GDK_KEY_j, 0));
    g_assert_true(gtk_root_get_focus(p_root) == p_focus);
    g_assert_false(offer_key(p_pop, GTK_PHASE_CAPTURE, GDK_KEY_k, 0));

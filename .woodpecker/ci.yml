@@ -4,7 +4,7 @@
 #   minimal  every optional backend disabled (jpeg included: only then is
 #            GGAZE_HAVE_ANY_BACKEND 0 and the loader's #else branches
 #            compiled at all); the plain GdkPixbuf viewer.
-#   full     raw, gegl, jxl, avif, heif and jpeg all `enabled`, not `auto`: a
+#   full     raw, gegl, jxl, avif, heif, jpeg and video all `enabled`, not `auto`: a
 #            missing -devel package then fails `meson setup` instead of
 #            quietly building a smaller ggaze. This is the only place the
 #            src/loader/backends/{jxl,avif,heif,raw}.c and full decoder
@@ -75,27 +75,27 @@
 matrix:
   include:
     - LANE: minimal
-      MESON_OPTS: "-Draw=disabled -Dgegl=disabled -Djxl=disabled -Davif=disabled -Dheif=disabled -Djpeg=disabled"
+      MESON_OPTS: "-Dvideo=disabled -Draw=disabled -Dgegl=disabled -Djxl=disabled -Davif=disabled -Dheif=disabled -Djpeg=disabled"
       TEST_TIMEOUT_MULT: "3"
       G_DEBUG: ""
       ASAN_OPTIONS: ""
     - LANE: gegl
-      MESON_OPTS: "-Draw=enabled -Dgegl=enabled -Djxl=enabled -Davif=enabled -Dheif=enabled -Djpeg=enabled"
+      MESON_OPTS: "-Dvideo=enabled -Draw=enabled -Dgegl=enabled -Djxl=enabled -Davif=enabled -Dheif=enabled -Djpeg=enabled"
       TEST_TIMEOUT_MULT: "3"
       G_DEBUG: ""
       ASAN_OPTIONS: ""
     - LANE: coverage
-      MESON_OPTS: "-Draw=enabled -Dgegl=enabled -Djxl=enabled -Davif=enabled -Dheif=enabled -Djpeg=enabled -Db_coverage=true"
+      MESON_OPTS: "-Dvideo=enabled -Draw=enabled -Dgegl=enabled -Djxl=enabled -Davif=enabled -Dheif=enabled -Djpeg=enabled -Db_coverage=true"
       TEST_TIMEOUT_MULT: "4"
       G_DEBUG: ""
       ASAN_OPTIONS: ""
     - LANE: asan
-      MESON_OPTS: "-Draw=disabled -Dgegl=disabled -Djxl=disabled -Davif=disabled -Dheif=disabled -Djpeg=disabled -Db_sanitize=address,undefined"
+      MESON_OPTS: "-Dvideo=disabled -Draw=disabled -Dgegl=disabled -Djxl=disabled -Davif=disabled -Dheif=disabled -Djpeg=disabled -Db_sanitize=address,undefined"
       TEST_TIMEOUT_MULT: "4"
       G_DEBUG: "gc-friendly"
       ASAN_OPTIONS: "detect_leaks=1:abort_on_error=1"
     - LANE: asan-gegl
-      MESON_OPTS: "-Draw=enabled -Dgegl=enabled -Djxl=enabled -Davif=enabled -Dheif=enabled -Djpeg=enabled -Db_sanitize=address,undefined -Dc_link_args=-Wl,--no-as-needed,-lgomp,--as-needed"
+      MESON_OPTS: "-Dvideo=enabled -Draw=enabled -Dgegl=enabled -Djxl=enabled -Davif=enabled -Dheif=enabled -Djpeg=enabled -Db_sanitize=address,undefined -Dc_link_args=-Wl,--no-as-needed,-lgomp,--as-needed"
       TEST_TIMEOUT_MULT: "4"
       G_DEBUG: "gc-friendly"
       ASAN_OPTIONS: "detect_leaks=1:abort_on_error=1"
@@ -139,6 +139,8 @@ steps:
           gegl|coverage|asan-gegl)
             dnf install -y --setopt=install_weak_deps=False \
               gegl04-devel babl-devel lcms2-devel libjpeg-turbo-devel \
+              gstreamer1-plugins-base-devel gstreamer1-plugins-good \
+              gstreamer1-plugins-base gstreamer1-devel \
               LibRaw-devel libjxl-devel libavif-devel libheif-devel
             dnf install -y --setopt=install_weak_deps=False \
               https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-40.noarch.rpm

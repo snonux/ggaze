@@ -44,6 +44,8 @@ _install::deps() {
       libexif-devel libjpeg-turbo-devel
       # optional backends (auto-detected by meson)
       gegl04-devel babl-devel LibRaw-devel libjxl-devel libheif-devel libavif-devel
+      gstreamer1-devel gstreamer1-plugins-base-devel
+      gstreamer1-plugins-base gstreamer1-plugins-good
       desktop-file-utils
    )
 
@@ -62,11 +64,11 @@ _install::build() {
    if [[ ! -d "${build_dir}" ]]; then
       meson setup "${build_dir}" "${project_dir}" \
          --prefix="${prefix}" \
-         -Dgegl=auto -Djxl=auto -Davif=auto -Dheif=auto
+         -Dvideo=auto -Dgegl=auto -Djxl=auto -Davif=auto -Dheif=auto
    else
       meson setup --reconfigure "${build_dir}" "${project_dir}" \
          --prefix="${prefix}" \
-         -Dgegl=auto -Djxl=auto -Davif=auto -Dheif=auto
+         -Dvideo=auto -Dgegl=auto -Djxl=auto -Davif=auto -Dheif=auto
    fi
 
    _install::log "Building"

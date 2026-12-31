@@ -16,9 +16,12 @@ BuildRequires: gtk4-devel glib2-devel libadwaita-devel gdk-pixbuf2-devel
 BuildRequires: libexif-devel libjpeg-turbo-devel
 # Optional (built if available):
 BuildRequires: gegl04-devel babl-devel lcms2-devel
+BuildRequires: gstreamer1-devel gstreamer1-plugins-base-devel
+BuildRequires: gstreamer1-plugins-base gstreamer1-plugins-good
 BuildRequires: LibRaw-devel libjxl-devel libheif-devel
 # BuildRequires: libavif-devel  # uncomment when available
 
+Requires: gstreamer1-plugins-base gstreamer1-plugins-good
 Requires: gtk4 glib2 libadwaita gdk-pixbuf2 libexif libjpeg-turbo
 
 %description
@@ -31,7 +34,7 @@ on. No library, no database, no sidecars.
 %setup -q
 
 %build
-%meson -Draw=enabled -Dgegl=auto -Djxl=auto -Davif=auto -Dheif=auto
+%meson -Dvideo=enabled -Draw=enabled -Dgegl=auto -Djxl=auto -Davif=auto -Dheif=auto
 %meson_build
 
 %install

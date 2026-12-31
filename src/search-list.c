@@ -46,8 +46,10 @@ _filter(GtkWidget *p_groups, char **a_words, gboolean b_descriptions) {
            p_row != NULL; p_row = gtk_widget_get_next_sibling(p_row)) {
          char **a_fields = g_object_get_data(G_OBJECT(p_row), "search-fields");
          if (a_fields != NULL) {
-            gboolean b_match = _matches(
-               a_fields, a_words, b_descriptions || !GTK_IS_BUTTON(p_row));
+            gboolean b_match =
+               gtk_widget_get_sensitive(p_row) &&
+               _matches(a_fields, a_words,
+                        b_descriptions || !GTK_IS_BUTTON(p_row));
             gtk_widget_set_visible(p_row, b_match);
             b_show |= b_match;
          }
@@ -89,6 +91,10 @@ search_list_new(GtkWidget *p_entry, GtkWidget *p_groups) {
    gtk_box_append(GTK_BOX(p_box), p_entry);
    gtk_box_append(GTK_BOX(p_box), p_empty);
    gtk_box_append(GTK_BOX(p_box), p_scroll);
+   /* An action may have become unavailable since the menu last opened,
+    * even when the query stayed empty (e.g. moving from a clip to a photo). */
+   g_signal_connect_object(p_entry, "map", G_CALLBACK(_changed_cb), p_groups,
+                           0);
    g_signal_connect_object(p_entry, "changed", G_CALLBACK(_changed_cb),
                            p_groups, 0);
    return (p_box);

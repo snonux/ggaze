@@ -188,6 +188,38 @@ static const ShortcutEntry SHORTCUTS[] = {
    {GDK_KEY_S, GDK_SHIFT_MASK, "win.slideshow", "Start / stop slideshow",
     "View"},
    {GDK_KEY_F5, 0, "win.slideshow", "Start / stop slideshow", "View"},
+#if GGAZE_HAVE_VIDEO
+   {GDK_KEY_space, 0, "win.video-play", "Play or pause", "Video",
+    .u_scope = GGAZE_KEY_MODE_BIT(GGAZE_KEY_MODE_VIDEO)},
+   {GDK_KEY_M, GDK_SHIFT_MASK, "win.video-mute", "Mute or unmute audio",
+    "Video", .u_scope = GGAZE_KEY_MODE_BIT(GGAZE_KEY_MODE_VIDEO)},
+   {GDK_KEY_p, 0, "win.video-autoplay", "Toggle autoplay for new clips",
+    "Video", .u_scope = GGAZE_KEY_MODE_BIT(GGAZE_KEY_MODE_VIDEO)},
+   {GDK_KEY_k, 0, "win.video-back", "Back 5 seconds", "Video",
+    .u_scope = GGAZE_KEY_MODE_BIT(GGAZE_KEY_MODE_VIDEO)},
+   {GDK_KEY_j, 0, "win.video-forward", "Forward 5 seconds", "Video",
+    .u_scope = GGAZE_KEY_MODE_BIT(GGAZE_KEY_MODE_VIDEO)},
+   {GDK_KEY_K, GDK_SHIFT_MASK, "win.video-back-long", "Back 30 seconds",
+    "Video", .u_scope = GGAZE_KEY_MODE_BIT(GGAZE_KEY_MODE_VIDEO)},
+   {GDK_KEY_J, GDK_SHIFT_MASK, "win.video-forward-long", "Forward 30 seconds",
+    "Video", .u_scope = GGAZE_KEY_MODE_BIT(GGAZE_KEY_MODE_VIDEO)},
+   {GDK_KEY_comma, 0, "win.video-prev-frame", "Previous frame", "Video",
+    .u_scope = GGAZE_KEY_MODE_BIT(GGAZE_KEY_MODE_VIDEO)},
+   {GDK_KEY_period, 0, "win.video-next-frame", "Next frame", "Video",
+    .u_scope = GGAZE_KEY_MODE_BIT(GGAZE_KEY_MODE_VIDEO)},
+   {GDK_KEY_bracketleft, 0, "win.video-slower", "Slower playback", "Video",
+    .u_scope = GGAZE_KEY_MODE_BIT(GGAZE_KEY_MODE_VIDEO)},
+   {GDK_KEY_bracketright, 0, "win.video-faster", "Faster playback", "Video",
+    .u_scope = GGAZE_KEY_MODE_BIT(GGAZE_KEY_MODE_VIDEO)},
+   {GDK_KEY_backslash, 0, "win.video-reset-rate", "Normal speed", "Video",
+    .u_scope = GGAZE_KEY_MODE_BIT(GGAZE_KEY_MODE_VIDEO)},
+   {GDK_KEY_s, GDK_CONTROL_MASK, "win.video-save", "Save frame as JPEG",
+    "Video", .u_scope = GGAZE_KEY_MODE_BIT(GGAZE_KEY_MODE_VIDEO)},
+   {GDK_KEY_h, 0, NULL, "Previous file in a mixed folder", "Video"},
+   {GDK_KEY_l, 0, NULL, "Next file in a mixed folder", "Video"},
+   {GDK_KEY_comma, GDK_CONTROL_MASK, NULL, "Open Preferences during playback",
+    "Video"},
+#endif
    {GDK_KEY_i, 0, "win.info", "Toggle info overlay", "View"},
    {GDK_KEY_slash, 0, "win.filter", "Filter images by name", "View",
     .c_label = "Filter by name"},
@@ -215,8 +247,8 @@ static const ShortcutEntry SHORTCUTS[] = {
     "Toggle showing only marked images", "Selection (marks)",
     .c_label = "Show marked only"},
    /* Files */
-   {GDK_KEY_o, 0, "win.open", "Open image", "Files"},
-   {GDK_KEY_o, GDK_CONTROL_MASK, "win.open", "Open image", "Files"},
+   {GDK_KEY_o, 0, "win.open", "Open file", "Files"},
+   {GDK_KEY_o, GDK_CONTROL_MASK, "win.open", "Open file", "Files"},
    {GDK_KEY_O, GDK_SHIFT_MASK, "win.open-folder", "Open folder", "Files"},
    {GDK_KEY_O, GDK_CONTROL_MASK | GDK_SHIFT_MASK, "win.open-folder",
     "Open folder", "Files"},
@@ -1123,6 +1155,8 @@ shortcuts_hint_for_mode(GgazeKeyMode e_mode, guint u_n_presets,
 const char *
 shortcuts_mode_title(GgazeKeyMode e_mode) {
    switch (e_mode) {
+   case GGAZE_KEY_MODE_VIDEO:
+      return ("Video");
    case GGAZE_KEY_MODE_PANEL:
       return ("Edit");
    case GGAZE_KEY_MODE_CROP:

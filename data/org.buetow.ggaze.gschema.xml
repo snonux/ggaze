@@ -116,5 +116,15 @@
          <summary>Enhance presets</summary>
          <description>Ordered (name, gegl-graph) pairs: your own presets, rows of the edit panel (`a`) after the built-in ones (GEGL builds only).</description>
       </key>
+
+      <key name="video-muted" type="b">
+         <default>true</default>
+         <summary>Mute video playback</summary>
+      </key>
+
+      <key name="video-autoplay" type="b">
+         <default>false</default>
+         <summary>Play clips automatically in large view</summary>
+      </key>
    </schema>
 </schemalist>

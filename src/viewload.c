@@ -246,6 +246,7 @@ _queue_neighbour(ViewLoad *p_vl, GList **pp_old, gint i_index) {
    GFile *p_file = navigator_get_file(p_vl->p_nav, (guint)i_index);
    /* Do not queue costly sensor development ahead of the visible load. */
    if (p_file == NULL || navigator_is_removed(p_vl->p_nav, p_file) ||
+       navigator_is_video_file(p_file) ||
        loader_raw_name(g_file_peek_path(p_file))) {
       return;
    }

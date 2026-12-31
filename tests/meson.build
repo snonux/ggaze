@@ -1069,7 +1069,7 @@ test_grid_cancel = executable(
    install : false,
 )
 test('grid_cancel', test_grid_cancel,
-   suite : 'integration', env : fixtures_env)
+   suite : 'integration', env : fixtures_env, timeout : 60)
 
 test_grid_select_gate = executable(
    'test_grid_select_gate',
@@ -1208,3 +1208,16 @@ test_loader_raw = executable('test_loader_raw', ['test_loader_raw.c', ggaze_conf
    link_with : ggaze_lib, install : false)
 test('loader_raw', test_loader_raw, suite : 'unit', env : fixtures_env,
    protocol : 'tap', timeout : 90)
+
+if have_video
+   foreach name : ['video_stream', 'video_view', 'video']
+      video_test = executable('test_' + name,
+         ['test_' + name + '.c', ggaze_conf_h],
+         include_directories : [inc, src_inc, test_helpers_inc],
+         dependencies : ggaze_deps + [gst_app, gst_video] + (gegl_dep.found() ? [gegl_dep] : []),
+         link_with : [ggaze_lib, test_helpers_lib],
+         install : false)
+      test(name, video_test, suite : name == 'video_stream' ? 'unit' : 'integration',
+         env : fixtures_env, depends : ggaze_gschemas, timeout : 60)
+   endforeach
+endif

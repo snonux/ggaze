@@ -41,6 +41,7 @@ typedef enum {
    GGAZE_KEY_MODE_NONE = 0,   /* browsing: the global table alone */
    GGAZE_KEY_MODE_PANEL,      /* the edit panel is open, no tool active */
    GGAZE_KEY_MODE_CROP,       /* the crop tool (c) */
+   GGAZE_KEY_MODE_VIDEO,      /* clip shown large */
    GGAZE_KEY_MODE_STRAIGHTEN, /* the straighten tool (r) */
 } GgazeKeyMode;
 

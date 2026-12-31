@@ -719,10 +719,49 @@ test_man_page_keys_come_from_the_table(void) {
    g_free(c_roff);
 }
 
+static void
+test_video_keys(void) {
+#if GGAZE_HAVE_VIDEO
+   static const struct {
+      guint           u_key;
+      GdkModifierType e_mods;
+      const char     *c_action;
+   } keys[] = {
+      {GDK_KEY_space, 0, "win.video-play"},
+      {GDK_KEY_M, GDK_SHIFT_MASK, "win.video-mute"},
+      {GDK_KEY_p, 0, "win.video-autoplay"},
+      {GDK_KEY_k, 0, "win.video-back"},
+      {GDK_KEY_j, 0, "win.video-forward"},
+      {GDK_KEY_K, GDK_SHIFT_MASK, "win.video-back-long"},
+      {GDK_KEY_J, GDK_SHIFT_MASK, "win.video-forward-long"},
+      {GDK_KEY_comma, 0, "win.video-prev-frame"},
+      {GDK_KEY_period, 0, "win.video-next-frame"},
+      {GDK_KEY_bracketleft, 0, "win.video-slower"},
+      {GDK_KEY_bracketright, 0, "win.video-faster"},
+      {GDK_KEY_backslash, 0, "win.video-reset-rate"},
+      {GDK_KEY_s, GDK_CONTROL_MASK, "win.video-save"},
+   };
+   for (guint u = 0; u < G_N_ELEMENTS(keys); u++) {
+      g_assert_cmpstr(shortcuts_mode_action(GGAZE_KEY_MODE_VIDEO, keys[u].u_key,
+                                            keys[u].e_mods),
+                      ==, keys[u].c_action);
+      char *c_tip = shortcuts_tooltip_for_action(keys[u].c_action);
+      g_assert_nonnull(c_tip);
+      g_free(c_tip);
+   }
+   g_assert_null(shortcuts_mode_action(GGAZE_KEY_MODE_VIDEO, GDK_KEY_l, 0));
+#else
+   g_assert_null(shortcuts_title_for_action("win.video-play"));
+#endif
+   g_assert_cmpstr(shortcuts_global_action(GDK_KEY_comma, 0), ==,
+                   "win.preferences");
+}
+
 int
 main(int i_argc, char **c_argv) {
    g_test_init(&i_argc, &c_argv, NULL);
    g_log_set_always_fatal(G_LOG_LEVEL_ERROR | G_LOG_LEVEL_CRITICAL);
+   g_test_add_func("/keymodes/video", test_video_keys);
    g_test_add_func("/keymodes/panel_card_keys", test_panel_card_keys);
    g_test_add_func("/keymodes/shift_on_non_printing_keys",
                    test_shift_on_non_printing_keys);

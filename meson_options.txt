@@ -25,3 +25,6 @@ option('heif', type : 'feature', value : 'auto',
 
 option('jpeg', type : 'feature', value : 'auto',
    description : 'libjpeg-turbo direct JPEG backend (progressive low-res preview)')
+
+option('video', type : 'feature', value : 'auto',
+   description : 'GStreamer video playback, thumbnails and frame capture')

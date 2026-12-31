@@ -12,6 +12,7 @@
 #define GGAZE_HAVE_JXL  @GGAZE_HAVE_JXL@
 #define GGAZE_HAVE_AVIF @GGAZE_HAVE_AVIF@
 #define GGAZE_HAVE_HEIF @GGAZE_HAVE_HEIF@
+#define GGAZE_HAVE_VIDEO @GGAZE_HAVE_VIDEO@
 #define GGAZE_HAVE_JPEG @GGAZE_HAVE_JPEG@
 
 /* 1 when at least one table-dispatched loader backend (JXL/AVIF/HEIF/JPEG)
