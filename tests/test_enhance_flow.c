@@ -9012,6 +9012,15 @@ test_scaled_preview_zoom_and_compare(void) {
     * Neither the new render nor Space should move the inspected patch. */
    enhance_ctrl_set_preview_cap(ctrl(fx.p_win), 0);
    fire(fx.p_win, "win.loupe");
+   fire(fx.p_win, "win.zoom-in");
+   g_assert_cmpint(ggaze_viewer_get_loupe_zoom(p_v), ==, 5);
+   g_assert_cmpfloat(ggaze_viewer_get_scale(p_v), ==, t_zoom.d_scale);
+   fire(fx.p_win, "win.loupe-larger");
+   g_assert_cmpint(ggaze_viewer_get_loupe_size(p_v), ==, 248);
+   fire(fx.p_win, "win.loupe-smaller");
+   fire(fx.p_win, "win.zoom-out");
+   g_assert_cmpint(ggaze_viewer_get_loupe_size(p_v), ==, 232);
+   g_assert_cmpint(ggaze_viewer_get_loupe_zoom(p_v), ==, 4);
    ggaze_viewer_move_loupe(p_v, 25, -10);
    double d_x, d_y, d_after_x, d_after_y;
    g_assert_true(ggaze_viewer_loupe_position(p_v, &d_x, &d_y));

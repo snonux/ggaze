@@ -1806,10 +1806,16 @@ _action_loupe(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
 #if GGAZE_HAVE_GEGL
       enhance_ctrl_refine_preview(p_win->p_enhance_ctrl);
 #endif
-      _show_status(p_win,
-                   "4× loupe — click or drag · Alt+h/j/k/l move · z closes");
+      _show_status(p_win, "Loupe · drag to move · +/− zoom · "
+                          "Alt+[ / Alt+] resize · z closes");
    } else if (g_str_equal(c_name, "loupe")) {
       ggaze_viewer_set_loupe(p_viewer, FALSE);
+      return;
+   }
+   int i_size = g_str_equal(c_name, "loupe-larger") -
+                g_str_equal(c_name, "loupe-smaller");
+   if (i_size != 0) {
+      ggaze_viewer_adjust_loupe(p_viewer, 0, i_size);
       return;
    }
    int i_x =
@@ -1820,26 +1826,20 @@ _action_loupe(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
 }
 
 static void
-_action_zoom_in(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
-   (void)p_a;
+_action_zoom(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    (void)p_v;
-   GgazeWindow *p_win = GGAZE_WINDOW(p_data);
-   if (_get_view(p_win) == GGAZE_VIEW_LARGE) {
-      ggaze_viewer_zoom_in(GGAZE_VIEWER(p_win->p_viewer));
+   GgazeWindow *p_win    = GGAZE_WINDOW(p_data);
+   GgazeViewer *p_viewer = GGAZE_VIEWER(p_win->p_viewer);
+   int          i_step =
+      g_str_equal(g_action_get_name(G_ACTION(p_a)), "zoom-in") ? 1 : -1;
+   if (_get_view(p_win) != GGAZE_VIEW_LARGE) {
+      _set_grid_size(p_win, p_win->i_grid_size + i_step * 32);
+   } else if (ggaze_viewer_loupe_position(p_viewer, NULL, NULL)) {
+      ggaze_viewer_adjust_loupe(p_viewer, i_step, 0);
+   } else if (i_step > 0) {
+      ggaze_viewer_zoom_in(p_viewer);
    } else {
-      _set_grid_size(p_win, p_win->i_grid_size + 32);
-   }
-}
-
-static void
-_action_zoom_out(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
-   (void)p_a;
-   (void)p_v;
-   GgazeWindow *p_win = GGAZE_WINDOW(p_data);
-   if (_get_view(p_win) == GGAZE_VIEW_LARGE) {
-      ggaze_viewer_zoom_out(GGAZE_VIEWER(p_win->p_viewer));
-   } else {
-      _set_grid_size(p_win, p_win->i_grid_size - 32);
+      ggaze_viewer_zoom_out(p_viewer);
    }
 }
 
@@ -2136,6 +2136,15 @@ _ec_mode_changed(gpointer p_host) {
    _sync_edit_mode(GGAZE_WINDOW(p_host));
 }
 
+static void
+_on_loupe_zoom_changed(GgazeViewer *p_viewer, gpointer p_data) {
+   (void)p_viewer;
+   GgazeWindow *p_win = GGAZE_WINDOW(p_data);
+   if (!p_win->b_disposed) {
+      enhance_ctrl_refine_preview(p_win->p_enhance_ctrl);
+   }
+}
+
 /* The large view's size and device scale: what the preview source is
  * scaled for (8l2). 0 x 0 while the viewer has no allocation yet (the
  * controller assumes a default view then). */
@@ -2146,7 +2155,7 @@ _ec_get_view(gpointer p_host, gint *p_w, gint *p_h, gint *p_scale) {
    *p_h                = gtk_widget_get_height(p_viewer);
    *p_scale            = gtk_widget_get_scale_factor(p_viewer);
    if (ggaze_viewer_loupe_position(GGAZE_VIEWER(p_viewer), NULL, NULL)) {
-      *p_scale *= GGAZE_LOUPE_FACTOR;
+      *p_scale *= ggaze_viewer_get_loupe_zoom(GGAZE_VIEWER(p_viewer));
    }
 }
 
@@ -3962,12 +3971,14 @@ static const GActionEntry ACTIONS[] = {
    {.name = "copy", .activate = _action_copy},
    {.name = "shortcuts", .activate = _action_shortcuts},
    {.name = "loupe", .activate = _action_loupe},
+   {.name = "loupe-smaller", .activate = _action_loupe},
+   {.name = "loupe-larger", .activate = _action_loupe},
    {.name = "loupe-left", .activate = _action_loupe},
    {.name = "loupe-right", .activate = _action_loupe},
    {.name = "loupe-up", .activate = _action_loupe},
    {.name = "loupe-down", .activate = _action_loupe},
-   {.name = "zoom-in", .activate = _action_zoom_in},
-   {.name = "zoom-out", .activate = _action_zoom_out},
+   {.name = "zoom-in", .activate = _action_zoom},
+   {.name = "zoom-out", .activate = _action_zoom},
    {.name = "zoom-reset", .activate = _action_zoom_reset},
    {.name = "pan-left", .activate = _action_pan_left},
    {.name = "pan-right", .activate = _action_pan_right},
@@ -5489,7 +5500,9 @@ static const MenuEntry _MENU_VIEW[] = {
    {"win.fullscreen", "Fullscreen"},
    {"win.slideshow", "Slideshow"},
    {"win.info", "Info overlay"},
-   {"win.loupe", "Loupe"},
+   {"win.loupe", "Square loupe"},
+   {"win.loupe-smaller", "Smaller loupe"},
+   {"win.loupe-larger", "Larger loupe"},
    {"win.zoom-in", "Zoom in"},
    {"win.zoom-out", "Zoom out"},
    {"win.zoom-reset", "Fit / 100%"},
@@ -5820,6 +5833,10 @@ _init_stack_and_viewer(GgazeWindow *p_win) {
                     G_CALLBACK(_on_viewer_toggle_info), p_win);
    g_signal_connect(p_win->p_viewer, "toggle-fullscreen",
                     G_CALLBACK(_on_viewer_toggle_fullscreen), p_win);
+#if GGAZE_HAVE_GEGL
+   g_signal_connect(p_win->p_viewer, "loupe-zoom-changed",
+                    G_CALLBACK(_on_loupe_zoom_changed), p_win);
+#endif
    g_signal_connect(p_win->p_viewer, "zoom-changed",
                     G_CALLBACK(_on_viewer_zoom_changed), p_win);
    _apply_viewer_prefs(p_win);
