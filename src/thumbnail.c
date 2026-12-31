@@ -16,8 +16,8 @@
  * side was always correct, but the read side asked gdk-pixbuf for the wrong
  * option key and so judged *every* entry stale. See _thumb_option() below.
  *
- * Decoding goes through loader_load_pixbuf_scaled(), so the thumbnail of a
- * JXL/AVIF/HEIF file comes from the same backend the large view uses and the
+ * Photo decoding goes through loader_load_pixbuf_scaled(), so the thumbnail of
+ * a JXL/AVIF/HEIF file comes from the same backend the large view uses and the
  * oversized-JPEG guard is the loader's, not a copy. The cache READ is
  * guarded too: an entry is read into memory once, bounded at
  * GGAZE_THUMB_ENTRY_MAX_BYTES (thumbnail.h), and those bytes reach a
@@ -39,7 +39,12 @@
 #include <glib/gstdio.h>
 #include <unistd.h>
 
+#include "ggaze-config.h"
+#include "navigator.h"
 #include "texturecache.h"
+#if GGAZE_HAVE_VIDEO
+#include "video-stream.h"
+#endif
 #include "loader/detect.h"
 #include "loader/loader.h"
 #include "loader/pixbuf-util.h"
@@ -47,6 +52,7 @@
 #define GGAZE_TMS_NORMAL 128
 #define GGAZE_TMS_LARGE 256
 #define GGAZE_TMS_XLARGE 512
+#define GGAZE_DURATION_KEY "ggaze::DurationUS"
 
 /* One read() of a cache entry (_read_entry_bounded()): large enough that a
  * real entry (tens of KB) arrives in one or two reads, small enough that
@@ -300,28 +306,42 @@ _entry_is_current(GdkPixbuf *p_pix, GFile *p_file, gint64 i_mtime,
    return (!b_foreign);
 }
 
+/* A foreign poster can lack the clip length. Regenerate once to add it.
+ * Zero means the decoder could not determine it. Photos need no key. */
+static gboolean
+_read_duration(GdkPixbuf *p_pix, gint64 *p_duration) {
+   if (p_duration == NULL) {
+      return (TRUE);
+   }
+   const char *c_value = _thumb_option(p_pix, GGAZE_DURATION_KEY);
+   return (c_value != NULL && g_ascii_string_to_signed(
+                                 c_value, 10, 0, G_MAXINT64, p_duration, NULL));
+}
+
 /* Load a cached PNG into a texture, but only if the entry really describes
- * the current state of p_file (_entry_is_current(): mtime, size, URI).
+ * the current file (_entry_is_current(): mtime, size, URI).
  *
  * Any failure -- missing file, corrupt or unreadable PNG, mismatch -- returns
  * NULL, which makes the caller regenerate. A cache must never be able to turn
  * a displayable image into an error.
  *
  * Only a PNG is decoded at all, and only one that declares no more pixels
- * a side than i_bucket, the bucket c_path is in: a TMS entry is a PNG of
+ * a side than the requested bucket: a TMS entry is a PNG of
  * at most its bucket's size by spec, so anything else under our name is
  * someone's junk (a foreign writer, a torn write, a mislabelled file), to
  * be regenerated rather than decoded -- see _read_png_entry() for why the
  * checks are on the loaded bytes and ahead of the decode. */
 static GdkTexture *
-_load_cached(GFile *p_file, const char *c_path, int i_bucket, gint64 i_mtime,
-             gint64 i_size, GCancellable *p_cancel) {
-   GdkPixbuf *p_pix = _read_png_entry(c_path, i_bucket, p_cancel);
+_load_cached(const ThumbTask *p_tt, gint64 i_mtime, gint64 i_size,
+             gint64 *p_duration, GCancellable *p_cancel) {
+   GdkPixbuf *p_pix =
+      _read_png_entry(p_tt->c_cache_path, p_tt->i_bucket, p_cancel);
    if (p_pix == NULL) {
       return (NULL);
    }
    GdkTexture *p_tex = NULL;
-   if (_entry_is_current(p_pix, p_file, i_mtime, i_size)) {
+   if (_entry_is_current(p_pix, p_tt->p_file, i_mtime, i_size) &&
+       _read_duration(p_pix, p_duration)) {
       p_tex = pixbuf_util_to_texture(p_pix);
    }
    g_object_unref(p_pix);
@@ -359,24 +379,31 @@ _entry_temp_new(const char *c_cache_path) {
  * Failure to write is non-fatal -- the texture is still returned to the
  * caller even if the on-disk cache entry could not be created. */
 static void
-_write_cache(GFile *p_file, GdkPixbuf *p_use, const char *c_cache_path,
-             gint64 i_mtime, gint64 i_size) {
-   char *c_tmp = _entry_temp_new(c_cache_path);
+_write_cache(const ThumbTask *p_tt, GdkPixbuf *p_use, gint64 i_mtime,
+             gint64 i_size, const gint64 *p_duration) {
+   char *c_tmp = _entry_temp_new(p_tt->c_cache_path);
    if (c_tmp == NULL) {
       return; /* unwritable bucket: the cache just misses */
    }
    char c_mtime[32];
    char c_size[32];
+   char c_duration[32];
+   if (p_duration != NULL) {
+      g_snprintf(c_duration, sizeof(c_duration), "%" G_GINT64_FORMAT,
+                 *p_duration);
+   }
    g_snprintf(c_mtime, sizeof(c_mtime), "%" G_GINT64_FORMAT, i_mtime);
    g_snprintf(c_size, sizeof(c_size), "%" G_GINT64_FORMAT, i_size);
-   char    *c_uri = g_file_get_uri(p_file);
+   char    *c_uri = g_file_get_uri(p_tt->p_file);
    gboolean b_ok  = gdk_pixbuf_save(
       p_use, c_tmp, "png", NULL, "tEXt::Thumb::URI", c_uri,
-      "tEXt::Thumb::MTime", c_mtime, "tEXt::Thumb::Size", c_size, NULL);
+      "tEXt::Thumb::MTime", c_mtime, "tEXt::Thumb::Size", c_size,
+      p_duration != NULL ? "tEXt::" GGAZE_DURATION_KEY : NULL, c_duration,
+      NULL);
    /* The mode is 0600 from the create; set again in case the save replaced
     * the file rather than rewriting it. */
-   b_ok =
-      b_ok && g_chmod(c_tmp, 0600) == 0 && g_rename(c_tmp, c_cache_path) == 0;
+   b_ok = b_ok && g_chmod(c_tmp, 0600) == 0 &&
+          g_rename(c_tmp, p_tt->c_cache_path) == 0;
    if (!b_ok) {
       g_unlink(c_tmp);
    }
@@ -384,20 +411,27 @@ _write_cache(GFile *p_file, GdkPixbuf *p_use, const char *c_cache_path,
    g_free(c_tmp);
 }
 
-/* Decode the image at <= i_bucket px (preserving aspect) through the loader
- * (so every format the large view shows gets a thumbnail, and the oversized-
- * JPEG guard lives in one place), upright, and write a TMS PNG to
- * c_cache_path. Returns the texture. */
+/* Use the large view's corresponding decoder at the bucket size. Only a
+ * video requests a duration. Cache the poster and its duration together. */
 static GdkTexture *
-_generate(GFile *p_file, int i_bucket, const char *c_cache_path, gint64 i_mtime,
-          gint64 i_size, GCancellable *p_cancel, GError **p_err) {
-   GdkPixbuf *p_use =
-      loader_load_pixbuf_scaled(p_file, i_bucket, p_cancel, p_err);
+_generate(const ThumbTask *p_tt, gint64 i_mtime, gint64 i_size,
+          gint64 *p_duration, GCancellable *p_cancel, GError **p_err) {
+   GdkPixbuf *p_use;
+#if GGAZE_HAVE_VIDEO
+   if (p_duration != NULL) {
+      p_use = video_stream_thumbnail(p_tt->p_file, p_tt->i_bucket, p_cancel,
+                                     p_duration, p_err);
+   } else
+#endif
+   {
+      p_use = loader_load_pixbuf_scaled(p_tt->p_file, p_tt->i_bucket, p_cancel,
+                                        p_err);
+   }
    if (p_use == NULL) {
       return (NULL);
    }
 
-   _write_cache(p_file, p_use, c_cache_path, i_mtime, i_size);
+   _write_cache(p_tt, p_use, i_mtime, i_size, p_duration);
 
    GdkTexture *p_tex = pixbuf_util_to_texture(p_use);
    g_object_unref(p_use);
@@ -475,8 +509,11 @@ _thumb_run(GTask *p_task) {
 
    _ensure_cache_dir(p_tt->c_cache_path);
 
-   GdkTexture *p_tex = _load_cached(p_tt->p_file, p_tt->c_cache_path,
-                                    p_tt->i_bucket, i_mtime, i_size, p_cancel);
+   gint64  i_duration = 0;
+   gint64 *p_duration =
+      navigator_is_video_file(p_tt->p_file) ? &i_duration : NULL;
+   GdkTexture *p_tex =
+      _load_cached(p_tt, i_mtime, i_size, p_duration, p_cancel);
    if (p_tex == NULL) {
       /* The decode is the expensive step; re-check cancellation first so a
        * detached grid doesn't pay for a decode of the source plus a cache
@@ -486,12 +523,16 @@ _thumb_run(GTask *p_task) {
       if (_thumb_bail_if_cancelled(p_task, p_cancel)) {
          return;
       }
-      p_tex = _generate(p_tt->p_file, p_tt->i_bucket, p_tt->c_cache_path,
-                        i_mtime, i_size, p_cancel, &p_err);
+      p_tex = _generate(p_tt, i_mtime, i_size, p_duration, p_cancel, &p_err);
    }
    if (p_tex == NULL) {
       g_task_return_error(p_task, p_err);
    } else {
+      if (i_duration > 0) {
+         g_object_set_data_full(G_OBJECT(p_tex), GGAZE_DURATION_KEY,
+                                g_memdup2(&i_duration, sizeof(i_duration)),
+                                g_free);
+      }
       g_object_set_data_full(G_OBJECT(p_tex), "ggaze-thumb-source",
                              g_memdup2(&t_stamp, sizeof(t_stamp)), g_free);
       g_task_return_pointer(p_task, p_tex, (GDestroyNotify)g_object_unref);
@@ -661,6 +702,14 @@ thumbnail_get_finish(GAsyncResult *p_res, GError **p_err) {
    g_return_val_if_fail(G_IS_TASK(p_res), NULL);
    return ((GdkTexture *)g_task_propagate_pointer((GTask *)p_res, p_err));
 }
+
+gint64
+thumbnail_get_duration_us(GdkTexture *p_tex) {
+   const gint64 *p_duration =
+      g_object_get_data(G_OBJECT(p_tex), GGAZE_DURATION_KEY);
+   return (p_duration != NULL ? *p_duration : 0);
+}
+
 gboolean
 thumbnail_is_current(GdkTexture *p_tex, GFile *p_file) {
    const TextureStamp *p_stamp =

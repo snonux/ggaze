@@ -17,6 +17,7 @@
 #include "window.h"
 #include "temp_dir.h"
 #include "gtk_helpers.h"
+#include "ggaze-config.h"
 
 #include <fcntl.h>
 #include <gdk/gdk.h>
@@ -155,6 +156,41 @@ wait_for_paintable(GtkWidget *p_picture, guint u_timeout_ms) {
    }
    return (FALSE);
 }
+
+#if GGAZE_HAVE_VIDEO
+static void
+test_grid_video_badge(void) {
+   char *c_dir = make_folder(1, NULL);
+   copy_fixture(c_dir, "clip.webm");
+   GFile     *p_dir   = g_file_new_for_path(c_dir);
+   Navigator *p_nav   = navigator_new(p_dir, GGAZE_SORT_NAME, FALSE, FALSE);
+   Thumbnail *p_thumb = thumbnail_new();
+   GgazeGrid *p_grid  = GGAZE_GRID(ggaze_grid_new(p_nav, p_thumb, 128, FALSE));
+   GtkWindow *p_win   = GTK_WINDOW(gtk_window_new());
+   gtk_window_set_child(p_win, GTK_WIDGET(p_grid));
+   gtk_window_set_default_size(p_win, 400, 200);
+   gtk_window_present(p_win);
+
+   GtkWidget *p_clip = grid_picture(p_grid, 0);
+   g_assert_nonnull(p_clip);
+   g_assert_true(wait_for_paintable(p_clip, 10000));
+   GtkWidget *p_badge = gtk_widget_get_next_sibling(p_clip);
+   g_assert_true(GTK_IS_LABEL(p_badge));
+   g_assert_true(gtk_widget_get_visible(p_badge));
+   g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(p_badge)), ==, "▶ 0:03");
+   g_assert_null(gtk_widget_get_next_sibling(grid_picture(p_grid, 1)));
+   navigator_mark_removed(p_nav, navigator_get_file(p_nav, 0));
+   g_assert_false(gtk_widget_get_visible(p_badge));
+
+   ggaze_grid_detach(p_grid);
+   gtk_window_destroy(p_win);
+   thumbnail_delete(p_thumb);
+   navigator_delete(p_nav);
+   g_object_unref(p_dir);
+   ggtest_drain_main(300);
+   ggtest_cleanup_temp_dir(c_dir);
+}
+#endif
 
 /* --- subtests ----------------------------------------------------------- */
 
@@ -941,6 +977,9 @@ main(int i_argc, char **c_argv) {
                    test_grid_detach_with_inflight);
    g_test_add_func("/grid/refresh_with_inflight",
                    test_grid_refresh_with_inflight);
+#if GGAZE_HAVE_VIDEO
+   g_test_add_func("/grid/video_badge", test_grid_video_badge);
+#endif
    g_test_add_func("/grid/loads_newly_visible_after_resize",
                    test_grid_loads_newly_visible_after_resize);
    g_test_add_func("/grid/fills_from_the_top", test_grid_fills_from_the_top);

@@ -75,6 +75,9 @@ void thumbnail_prioritize(Thumbnail *p_t, GTask *p_task);
 
 GdkTexture *thumbnail_get_finish(GAsyncResult *p_res, GError **p_err);
 
+/* Duration of the video behind a poster, zero for photos or unknown. */
+gint64 thumbnail_get_duration_us(GdkTexture *p_tex);
+
 /* Absolute path of the on-disk cache entry ggaze uses for p_file at ~i_size px
  * (<cache>/thumbnails/<bucket>/<md5-of-uri>.png). Stateless -- no Thumbnail
  * instance needed. Public so tests can assert on the persisted entry itself

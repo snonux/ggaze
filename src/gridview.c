@@ -31,13 +31,14 @@
 
 /* Per-cell data, attached to the GtkPicture via qdata. */
 typedef struct {
-   GFile   *p_file;     /* owned ref */
-   GTask   *p_task;     /* borrowed until _thumb_finish_cb */
-   gboolean b_visible;  /* intersects the last viewport scan */
-   gboolean b_done;     /* thumbnail painted for the current size bucket */
-   gboolean b_stale;    /* resize or rewrite while a request was in
-                         * flight: ask again when that one lands */
-   GdkTexture *p_ready; /* decoded, waiting for earlier visible cells */
+   GFile     *p_file;    /* owned ref */
+   GtkWidget *p_badge;   /* video label borrowed from slot, NULL for photos */
+   GTask     *p_task;    /* borrowed until _thumb_finish_cb */
+   gboolean   b_visible; /* intersects the last viewport scan */
+   gboolean   b_done;    /* thumbnail painted for the current size bucket */
+   gboolean   b_stale;   /* resize or rewrite while a request was in
+                          * flight: ask again when that one lands */
+   GdkTexture *p_ready;  /* decoded, waiting for earlier visible cells */
 } CellData;
 
 static const char *CELL_DATA_KEY    = "ggaze-cell-data";
@@ -375,6 +376,21 @@ ggaze_grid_get_preview(GgazeGrid *p_grid, GFile *p_file) {
               : NULL);
 }
 
+static void
+_show_duration(GtkWidget *p_badge, GdkTexture *p_tex) {
+   gint64 i_us       = thumbnail_get_duration_us(p_tex);
+   gint64 i_s        = i_us / G_USEC_PER_SEC;
+   char   c_text[40] = "▶";
+   if (i_s >= 3600) {
+      g_snprintf(c_text, sizeof(c_text), "▶ %" G_GINT64_FORMAT ":%02d:%02d",
+                 i_s / 3600, (int)(i_s / 60 % 60), (int)(i_s % 60));
+   } else if (i_us > 0) {
+      g_snprintf(c_text, sizeof(c_text), "▶ %d:%02d", (int)(i_s / 60),
+                 (int)(i_s % 60));
+   }
+   gtk_label_set_text(GTK_LABEL(p_badge), c_text);
+}
+
 /* Paint in flow order within the viewport. An unfinished offscreen
  * thumbnail may already be decoding when we scroll past it. It must
  * never hold up the new page. Previously painted cells (resize/rewrite)
@@ -391,6 +407,9 @@ _paint_ready_step(GgazeGrid *p_grid, GtkWidget *p_child, gpointer p_data) {
    if (p_d->p_ready != NULL) {
       gtk_picture_set_paintable(GTK_PICTURE(p_pic),
                                 (GdkPaintable *)p_d->p_ready);
+      if (p_d->p_badge != NULL) {
+         _show_duration(p_d->p_badge, p_d->p_ready);
+      }
       g_clear_object(&p_d->p_ready);
    } else if (p_d->b_visible && p_d->p_task != NULL &&
               gtk_picture_get_paintable(GTK_PICTURE(p_pic)) == NULL) {
@@ -576,6 +595,24 @@ _make_caption(const char *c_text) {
    return (p_label);
 }
 
+/* Keep the play marker even if the decoder has no poster or duration.
+ * The badge follows the picture's visibility on removal and restore. */
+static GtkWidget *
+_video_badge(GtkWidget *p_slot, GtkWidget *p_pic) {
+   GtkWidget *p_badge = gtk_label_new("▶");
+   gtk_widget_add_css_class(p_badge, "ggaze-video-badge");
+   gtk_widget_add_css_class(p_badge, "caption");
+   gtk_widget_set_can_target(p_badge, FALSE);
+   gtk_widget_set_halign(p_badge, GTK_ALIGN_END);
+   gtk_widget_set_valign(p_badge, GTK_ALIGN_END);
+   gtk_widget_set_margin_end(p_badge, 4);
+   gtk_widget_set_margin_bottom(p_badge, 4);
+   gtk_overlay_add_overlay(GTK_OVERLAY(p_slot), p_badge);
+   g_object_bind_property(p_pic, "visible", p_badge, "visible",
+                          G_BINDING_SYNC_CREATE);
+   return (p_badge);
+}
+
 /* An image cell's slot: an i_size x i_size overlay with the picture laid
  * over it. The picture used to be a plain child of the cell's box, and a
  * GtkPicture's natural size is its paintable's: the thumbnail cache hands
@@ -592,6 +629,9 @@ _make_slot(GgazeGrid *p_grid, GFile *p_file) {
    gtk_overlay_add_overlay(GTK_OVERLAY(p_slot), p_pic);
    CellData *p_d = g_new0(CellData, 1);
    p_d->p_file   = (GFile *)g_object_ref(p_file);
+   if (navigator_is_video_file(p_file)) {
+      p_d->p_badge = _video_badge(p_slot, p_pic);
+   }
    g_object_set_data_full(G_OBJECT(p_pic), CELL_DATA_KEY, p_d, _cell_data_free);
    g_signal_connect(p_pic, "map", G_CALLBACK(_on_pic_map), NULL);
    return (p_slot);

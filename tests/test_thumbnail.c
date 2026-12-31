@@ -224,6 +224,7 @@ test_generate_and_cache(void) {
 
    GdkTexture *p_tex = get_thumb(p_t, p_file, 128);
    g_assert_nonnull(p_tex);
+   g_assert_cmpint(thumbnail_get_duration_us(p_tex), ==, 0);
    g_assert_cmpint(gdk_texture_get_width(p_tex), <=, 128);
    g_assert_cmpint(gdk_texture_get_height(p_tex), <=, 128);
    g_object_unref(p_tex);
@@ -253,6 +254,39 @@ test_generate_and_cache(void) {
    thumbnail_delete(p_t);
    g_object_unref(p_file);
 }
+
+#if GGAZE_HAVE_VIDEO
+static void
+test_video_poster_cache(void) {
+   char *c_tmp  = _copy_fixture_to_tmp("clip.webm");
+   char *c_path = g_strconcat(c_tmp, ".webm", NULL);
+   g_assert_cmpint(g_rename(c_tmp, c_path), ==, 0);
+   g_free(c_tmp);
+   GFile *p_file = g_file_new_for_path(c_path);
+   char  *c_uri  = g_file_get_uri(p_file);
+   char  *c_ent  = thumbnail_cache_path(p_file, 128);
+   /* A foreign entry without a duration must not hide the clip length. */
+   _write_marker(c_ent, _mtime_of(p_file), c_uri);
+   GdkTexture *p_tex = _get_thumb_fresh(p_file, 128);
+   g_assert_false(_is_marker(p_tex));
+   g_assert_cmpint(gdk_texture_get_width(p_tex), ==, 128);
+   g_assert_cmpint(gdk_texture_get_height(p_tex), ==, 72);
+   g_assert_cmpint(thumbnail_get_duration_us(p_tex), ==, 3 * G_USEC_PER_SEC);
+   g_object_unref(p_tex);
+
+   GgtestOpenCounter t_source;
+   ggtest_open_counter_start(&t_source, c_path);
+   p_tex = _get_thumb_fresh(p_file, 128);
+   g_assert_cmpuint(ggtest_open_counter_finish(&t_source), ==, 0);
+   g_assert_cmpint(thumbnail_get_duration_us(p_tex), ==, 3 * G_USEC_PER_SEC);
+   g_object_unref(p_tex);
+   g_free(c_ent);
+   g_free(c_uri);
+   g_unlink(c_path);
+   g_free(c_path);
+   g_object_unref(p_file);
+}
+#endif
 
 static void
 test_different_bucket(void) {
@@ -1752,6 +1786,9 @@ test_cancel_mid_entry_read(void) {
 static void
 _add_cache_tests(void) {
    g_test_add_func("/thumbnail/generate_and_cache", test_generate_and_cache);
+#if GGAZE_HAVE_VIDEO
+   g_test_add_func("/thumbnail/video_poster_cache", test_video_poster_cache);
+#endif
    g_test_add_func("/thumbnail/different_bucket", test_different_bucket);
    g_test_add_func("/thumbnail/cache_survives_reopen",
                    test_cache_survives_reopen);

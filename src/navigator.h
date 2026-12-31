@@ -5,8 +5,8 @@
  * ggaze — directory navigator
  *
  * Navigator is a GObject (no GtkWidget) that owns the current directory
- * listing: it filters to image MIME types, sorts (name/time/size), keeps a
- * cursor and a path-based mark set, and can narrow the listing to image
+ * listing of photos and optional local videos. It sorts by name, time or
+ * size, keeps a cursor and a path-based mark set, and can filter by
  * basenames (`/` in the window; folders are not narrowed). It watches the
  * directory with GFileMonitor (debounced) and emits "changed" on
  * structural changes and on files
@@ -138,6 +138,10 @@ gboolean navigator_is_raw_name(const char *c_name);
  * folderpreview so a folder cell never previews a file the grid would
  * not show. */
 gboolean navigator_is_image_file(const char *c_name, const char *c_ct);
+
+/* A supported video extension, case insensitive. FALSE for NULL and in
+ * builds without video. The image predicate above stays photo-only. */
+gboolean navigator_is_video_file(GFile *p_file);
 /* TRUE iff c_name's extension is JPEG (.jpg / .jpeg), any case. */
 gboolean navigator_is_jpeg_name(const char *c_name);
 /* The basename of the RAW file the listing hides behind the JPEG p_file

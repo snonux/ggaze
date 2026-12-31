@@ -19,6 +19,8 @@
 #include <glib/gstdio.h>
 #include <stdlib.h>
 
+#include "ggaze-config.h"
+
 /* --- helpers ------------------------------------------------------------- */
 /* write_file/touch_file create a file on disk and return nothing (no GFile to
  * leak). file_ref() returns a fresh GFile handle for tests that need to keep a
@@ -117,6 +119,34 @@ test_filter_and_listing(void) {
 
    navigator_delete(p_nav);
    g_object_unref(p_dirf);
+   ggtest_cleanup_temp_dir(c_dir);
+}
+
+static void
+test_video_listing(void) {
+   g_assert_false(navigator_is_video_file(NULL));
+   const char *a_names[] = {"a.MP4",  "b.m4v", "c.MOV",
+                            "d.WebM", "e.MKV", "f.avi"};
+   char       *c_dir     = make_temp_dir();
+   for (guint u = 0; u < G_N_ELEMENTS(a_names); u++) {
+      touch_file(c_dir, a_names[u]);
+      GFile *p_file = file_ref(c_dir, a_names[u]);
+      g_assert_cmpint(navigator_is_video_file(p_file), ==, GGAZE_HAVE_VIDEO);
+      g_assert_false(navigator_is_image_file(a_names[u], NULL));
+      g_object_unref(p_file);
+   }
+   touch_file(c_dir, "g.mp4.jpg");
+   touch_file(c_dir, "h.mp4.bak");
+   touch_file(c_dir, ".hidden.mov");
+   GFile     *p_dir = g_file_new_for_path(c_dir);
+   Navigator *p_nav = navigator_new(p_dir, GGAZE_SORT_NAME, FALSE, TRUE);
+   g_assert_cmpuint(navigator_get_count(p_nav), ==,
+                    1 + GGAZE_HAVE_VIDEO * G_N_ELEMENTS(a_names));
+   navigator_last(p_nav);
+   g_assert_false(navigator_is_video_file(navigator_get_current(p_nav)));
+   assert_name(navigator_get_current(p_nav), "g.mp4.jpg");
+   navigator_delete(p_nav);
+   g_object_unref(p_dir);
    ggtest_cleanup_temp_dir(c_dir);
 }
 
@@ -1825,6 +1855,7 @@ int
 main(int i_argc, char **c_argv) {
    g_test_init(&i_argc, &c_argv, NULL);
    g_test_add_func("/navigator/filter_and_listing", test_filter_and_listing);
+   g_test_add_func("/navigator/video_listing", test_video_listing);
    g_test_add_func("/navigator/name_matches", test_name_matches);
    g_test_add_func("/navigator/name_filter_listing", test_name_filter_listing);
    g_test_add_func("/navigator/name_filter_clear", test_name_filter_clear);

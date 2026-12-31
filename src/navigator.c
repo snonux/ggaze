@@ -2,9 +2,9 @@
  * ggaze — directory navigator
  *
  * GObject (no GtkWidget) holding the current folder listing: filter to
- * image MIME, sort (name/time/size), cursor + path-based marks, GFileMonitor
- * with debounce, nearest-fallback on current-file removal. Emits "changed"
- * with a GgazeNavChange mask saying what changed.
+ * photos and local videos, sort (name/time/size), path-based marks,
+ * GFileMonitor with debounce, nearest-fallback on current-file removal. Emits
+ * "changed" with a GgazeNavChange mask saying what changed.
  *
  * Copyright (c) 2026 ggaze contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -16,6 +16,8 @@
 #include <glib-object.h>
 #include <glib.h>
 #include <string.h>
+
+#include "ggaze-config.h"
 
 /* Extensions (lowercase, no dot). */
 static const char *IMAGE_EXTS[] = {"jpg",  "jpeg", "png", "gif", "webp",
@@ -105,6 +107,34 @@ gboolean
 navigator_is_raw_name(const char *c_name) {
    g_return_val_if_fail(c_name != NULL, FALSE);
    return (_is_raw_ext(_ext_of(c_name)));
+}
+
+static gboolean
+_is_video_name(const char *c_name) {
+#if GGAZE_HAVE_VIDEO
+   static const char *a_exts[] = {"mp4", "m4v", "mov", "webm",
+                                  "mkv", "avi", NULL};
+   return (c_name != NULL && _str_in_set(_ext_of(c_name), a_exts));
+#else
+   (void)c_name;
+   return (FALSE);
+#endif
+}
+
+gboolean
+navigator_is_video_file(GFile *p_file) {
+#if GGAZE_HAVE_VIDEO
+   if (p_file == NULL) {
+      return (FALSE);
+   }
+   char    *c_name  = g_file_get_basename(p_file);
+   gboolean b_video = _is_video_name(c_name);
+   g_free(c_name);
+   return (b_video);
+#else
+   (void)p_file;
+   return (FALSE);
+#endif
 }
 
 gboolean
@@ -304,6 +334,9 @@ _files_index(Navigator *p_nav, guint u_shown, guint *p_file) {
  * names still use the original MIME rule, including extensionless photos. */
 static gboolean
 _accept_file(GFile *p_file, const char *c_name, GFileInfo *p_entry) {
+   if (_is_video_name(c_name)) {
+      return (g_file_is_native(p_file));
+   }
    if (!g_file_is_native(p_file)) {
       return (navigator_is_image_file(c_name,
                                       g_file_info_get_content_type(p_entry)));
@@ -358,7 +391,7 @@ _collect_entry(Navigator *p_nav, GFileInfo *p_info, GPtrArray *p_entries,
    }
 }
 
-/* Enumerate p_nav's folder into Entry structs (regular image files only,
+/* Enumerate p_nav's folder into Entry structs (regular media files only,
  * dotfiles skipped) and collect the lowercase stems of the JPEGs seen, for
  * the RAW-sidecar pruning. The folder's sub-folders (dot-folders such as
  * .Trash skipped; a symlink to a folder counts) are listed into p_subdirs
