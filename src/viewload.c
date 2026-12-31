@@ -18,6 +18,8 @@
 #include "pathutil.h"
 #include "texturecache.h"
 
+typedef struct LoadCtx LoadCtx;
+
 struct ViewLoad {
    gatomicrefcount        u_refs;
    const ViewLoadHostOps *p_ops;
@@ -25,10 +27,16 @@ struct ViewLoad {
    Navigator             *p_nav;    /* borrowed, may be NULL */
    TextureCache          *p_cache;  /* bounded LRU of decoded textures */
    GCancellable          *p_cancel; /* visible load; cancelled on each nav */
-   GCancellable *p_prefetch_cancel; /* prefetch round; cancelled per round */
-   gboolean      b_disposed;
-   gboolean      b_loading; /* a visible load is in flight and the host
-                             * was told so (_set_loading) */
+   GList   *p_prefetch; /* up to two LoadCtx, borrowed until completion */
+   gint     i_previous; /* last requested index, or -1 */
+   gint     i_direction;
+   gint64   i_requested;
+   GSource *p_delay;   /* owned while coalescing rapid misses */
+   LoadCtx *p_waiting; /* owned until submitted or superseded */
+   guint    u_submitted;
+   gboolean b_disposed;
+   gboolean b_loading; /* a visible load is in flight and the host
+                        * was told so (_set_loading) */
 };
 
 /* One per loader_load_async call. Carries the source GFile identity so the
@@ -44,14 +52,14 @@ struct ViewLoad {
  * whether its load was superseded by the time it is dispatched (see
  * _load_progress_cb and _on_progress_main). The GTask always invokes the
  * finish callback (even on cancellation, and after the last progress
- * callback), which is the sole owner that frees the ctx (_load_ctx_free). */
-typedef struct {
+ * callback), which owns the ctx from submission until _load_ctx_free. */
+struct LoadCtx {
    ViewLoad     *p_vl;     /* ref'd; outlives the load */
    GFile        *p_file;   /* ref'd; the file being loaded */
    TextureStamp  t_stamp;  /* p_file's state before the decode began */
    GMainContext *p_main;   /* ref'd; the starting thread's main context */
    GCancellable *p_cancel; /* ref'd; the load's own cancellable */
-} LoadCtx;
+};
 
 /* A partial texture hopping from the decode thread to the main thread on
  * an idle source. Owns a ref on everything it holds; _progress_idle_free
@@ -65,6 +73,11 @@ typedef struct {
 } ProgressIdle;
 
 static void _prefetch(ViewLoad *p_vl);
+static void _cancel_visible(ViewLoad *p_vl);
+static void _cancel_prefetch(GList *p_pending);
+static void _set_loading(ViewLoad *p_vl, gboolean b_loading);
+static void _load_finish_cb(GObject *p_src, GAsyncResult *p_res,
+                            gpointer p_data);
 
 static ViewLoad *
 _ref(ViewLoad *p_vl) {
@@ -76,7 +89,6 @@ static void
 _unref(ViewLoad *p_vl) {
    if (g_atomic_ref_count_dec(&p_vl->u_refs)) {
       g_clear_object(&p_vl->p_cancel);
-      g_clear_object(&p_vl->p_prefetch_cancel);
       g_clear_pointer(&p_vl->p_cache, texturecache_delete);
       g_free(p_vl);
    }
@@ -126,18 +138,32 @@ viewload_new(const ViewLoadHostOps *p_ops, gpointer p_host, guint u_cache_cap) {
    g_return_val_if_fail(p_ops != NULL, NULL);
    ViewLoad *p_vl = g_new0(ViewLoad, 1);
    g_atomic_ref_count_init(&p_vl->u_refs);
-   p_vl->p_ops             = p_ops;
-   p_vl->p_host            = p_host;
-   p_vl->p_cache           = texturecache_new(u_cache_cap);
-   p_vl->p_cancel          = g_cancellable_new();
-   p_vl->p_prefetch_cancel = g_cancellable_new();
+   p_vl->p_ops      = p_ops;
+   p_vl->p_host     = p_host;
+   p_vl->p_cache    = texturecache_new(u_cache_cap);
+   p_vl->i_previous = -1;
    return (p_vl);
 }
 
 void
 viewload_set_navigator(ViewLoad *p_vl, Navigator *p_nav) {
    g_return_if_fail(p_vl != NULL);
+   if (p_vl->p_nav != p_nav) {
+      _cancel_visible(p_vl);
+      texturecache_set_current(p_vl->p_cache, NULL);
+      _cancel_prefetch(g_steal_pointer(&p_vl->p_prefetch));
+      p_vl->i_previous  = -1;
+      p_vl->i_direction = 0;
+      if (!p_vl->b_disposed) {
+         _set_loading(p_vl, FALSE);
+      }
+   }
    p_vl->p_nav = p_nav;
+}
+
+guint
+viewload_get_decode_count(ViewLoad *p_vl) {
+   return (p_vl->u_submitted);
 }
 
 GdkTexture *
@@ -159,15 +185,48 @@ viewload_clear_cache(ViewLoad *p_vl) {
 
 /* --- prefetch ------------------------------------------------------------ */
 
-/* Prefetch callback: just cache the result (never touches the viewer). */
+static void
+_cancel_prefetch(GList *p_pending) {
+   for (GList *p_it = p_pending; p_it != NULL; p_it = p_it->next) {
+      LoadCtx *p_ctx = p_it->data;
+      g_cancellable_cancel(p_ctx->p_cancel);
+   }
+   g_list_free(p_pending);
+}
+
+/* A pending decode belongs to the new request only if the file still
+ * has its pre-decode stamp. Never promote old pixels after a rewrite. */
+static LoadCtx *
+_take_pending(GList **pp_pending, GFile *p_file) {
+   for (GList *p_it = *pp_pending; p_it != NULL; p_it = p_it->next) {
+      LoadCtx *p_ctx = p_it->data;
+      if (g_file_equal(p_ctx->p_file, p_file)) {
+         *pp_pending = g_list_delete_link(*pp_pending, p_it);
+         if (texturecache_stamp_matches(p_file, &p_ctx->t_stamp)) {
+            return (p_ctx);
+         }
+         g_cancellable_cancel(p_ctx->p_cancel);
+         break;
+      }
+   }
+   return (NULL);
+}
+
+/* A promoted neighbour is now the visible load, including its failure
+ * reporting. Otherwise only populate the cache. */
 static void
 _prefetch_finish_cb(GObject *p_src, GAsyncResult *p_res, gpointer p_data) {
-   LoadCtx    *p_ctx = (LoadCtx *)p_data;
+   LoadCtx  *p_ctx = (LoadCtx *)p_data;
+   ViewLoad *p_vl  = p_ctx->p_vl;
+   if (p_ctx->p_cancel == p_vl->p_cancel) {
+      _load_finish_cb(p_src, p_res, p_data);
+      return;
+   }
+   p_vl->p_prefetch  = g_list_remove(p_vl->p_prefetch, p_ctx);
    GError     *p_err = NULL;
    GdkTexture *p_tex = loader_load_finish(p_res, &p_err);
-   (void)p_src;
    if (p_tex != NULL) {
-      if (!p_ctx->p_vl->b_disposed) {
+      if (!p_vl->b_disposed && !g_cancellable_is_cancelled(p_ctx->p_cancel)) {
          texturecache_put_stamped(p_ctx->p_vl->p_cache, p_ctx->p_file, p_tex,
                                   &p_ctx->t_stamp);
       }
@@ -179,8 +238,36 @@ _prefetch_finish_cb(GObject *p_src, GAsyncResult *p_res, gpointer p_data) {
    _load_ctx_free(p_ctx);
 }
 
-/* Prefetch the next/previous images into the cache (not shown). Cancels the
- * previous prefetch round so at most two prefetch loads are in flight.
+static void
+_queue_neighbour(ViewLoad *p_vl, GList **pp_old, gint i_index) {
+   if (i_index < 0 || (guint)i_index >= navigator_get_count(p_vl->p_nav)) {
+      return;
+   }
+   GFile *p_file = navigator_get_file(p_vl->p_nav, (guint)i_index);
+   /* Do not queue costly sensor development ahead of the visible load. */
+   if (p_file == NULL || navigator_is_removed(p_vl->p_nav, p_file) ||
+       loader_raw_name(g_file_peek_path(p_file))) {
+      return;
+   }
+   LoadCtx *p_ctx = _take_pending(pp_old, p_file);
+   if (p_ctx == NULL) {
+      TextureStamp t_stamp;
+      if (texturecache_lookup(p_vl->p_cache, p_file, &t_stamp) != NULL) {
+         return;
+      }
+      GCancellable *p_cancel = g_cancellable_new();
+      p_ctx                  = _load_ctx_new(p_vl, p_file, &t_stamp, p_cancel);
+      p_vl->u_submitted++;
+      loader_load_async(p_file, p_cancel, NULL, NULL, _prefetch_finish_cb,
+                        p_ctx);
+      g_object_unref(p_cancel);
+   }
+   p_vl->p_prefetch = g_list_prepend(p_vl->p_prefetch, p_ctx);
+}
+
+/* Prefetch both neighbours on open. After a step, look two files ahead
+ * in that direction, reusing any work still relevant from the last round.
+ * The file just left is normally cached. Near the end keep both neighbours.
  *
  * An animated neighbour is prefetched with ALL its frames, deliberately
  * (task yb2, second review): the loader has no first-frame-only mode, and
@@ -196,35 +283,17 @@ _prefetch(ViewLoad *p_vl) {
    if (p_vl->p_nav == NULL) {
       return;
    }
-   g_cancellable_cancel(p_vl->p_prefetch_cancel);
-   g_clear_object(&p_vl->p_prefetch_cancel);
-   p_vl->p_prefetch_cancel = g_cancellable_new();
-
-   gint  i_idx = navigator_get_current_index(p_vl->p_nav);
-   guint u_n   = navigator_get_count(p_vl->p_nav);
-   if (u_n == 0) {
-      return;
+   GList *p_old    = g_steal_pointer(&p_vl->p_prefetch);
+   gint   i_idx    = navigator_get_current_index(p_vl->p_nav);
+   gint   i_step   = p_vl->i_direction < 0 ? -1 : 1;
+   gint   i_second = i_idx + 2 * i_step;
+   if (p_vl->i_direction == 0 || i_second < 0 ||
+       (guint)i_second >= navigator_get_count(p_vl->p_nav)) {
+      i_second = i_idx - i_step;
    }
-   for (gint i_delta = -1; i_delta <= 1; i_delta += 2) {
-      gint i_j = i_idx + i_delta;
-      if (i_j < 0 || i_j >= (gint)u_n) {
-         continue;
-      }
-      GFile *p_file = navigator_get_file(p_vl->p_nav, (guint)i_j);
-      /* Do not queue costly sensor development ahead of the visible
-       * load. RAWs supply a quick preview as soon as they are opened. */
-      if (p_file != NULL && loader_raw_name(g_file_peek_path(p_file))) {
-         continue;
-      }
-      TextureStamp t_stamp;
-      if (p_file != NULL &&
-          texturecache_lookup(p_vl->p_cache, p_file, &t_stamp) == NULL) {
-         LoadCtx *p_ctx =
-            _load_ctx_new(p_vl, p_file, &t_stamp, p_vl->p_prefetch_cancel);
-         loader_load_async(p_file, p_vl->p_prefetch_cancel, NULL, NULL,
-                           _prefetch_finish_cb, p_ctx);
-      }
-   }
+   _queue_neighbour(p_vl, &p_old, i_idx + i_step);
+   _queue_neighbour(p_vl, &p_old, i_second);
+   _cancel_prefetch(p_old);
 }
 
 /* --- visible load -------------------------------------------------------- */
@@ -251,11 +320,10 @@ _progress_idle_free(gpointer p_data) {
  * just before it saw the cancel, landing after the new load's full
  * texture). Every superseding step cancels the load's cancellable, always
  * on this thread: a new load and a cache hit through
- * _restart_visible_cancel, dispose directly. So a cancelled one here means
- * a stale partial. Through
- * show_partial, not show_texture: a low-res stand-in is not the file's
- * picture, and a host that remembers what it showed must not take it for
- * one. The source's destroy notify frees p_data. */
+ * _cancel_visible, also used at dispose. So a cancelled one here means
+ * a stale partial. A host that remembers what it showed must never take
+ * a low-res stand-in for the file's picture. The source's destroy notify
+ * frees p_data. */
 static gboolean
 _on_progress_main(gpointer p_data) {
    ProgressIdle *p_pi = (ProgressIdle *)p_data;
@@ -357,7 +425,8 @@ _load_finish_cb(GObject *p_src, GAsyncResult *p_res, gpointer p_data) {
          g_error_new_literal(G_IO_ERROR, G_IO_ERROR_CANCELLED, "superseded");
    }
    if (p_tex == NULL) {
-      if (!g_error_matches(p_err, G_IO_ERROR, G_IO_ERROR_CANCELLED) &&
+      if (p_ctx->p_cancel == p_vl->p_cancel &&
+          !g_error_matches(p_err, G_IO_ERROR, G_IO_ERROR_CANCELLED) &&
           _is_current(p_vl, p_ctx->p_file)) {
          _report_failure(p_vl, p_ctx->p_file, p_err);
       }
@@ -374,12 +443,84 @@ _load_finish_cb(GObject *p_src, GAsyncResult *p_res, gpointer p_data) {
    _load_ctx_free(p_ctx);
 }
 
-/* Cancel the previous visible load and hand out a fresh cancellable. */
+/* Cancel any deferred submission as well as a running decode. */
 static void
-_restart_visible_cancel(ViewLoad *p_vl) {
-   g_cancellable_cancel(p_vl->p_cancel);
-   g_clear_object(&p_vl->p_cancel);
-   p_vl->p_cancel = g_cancellable_new();
+_cancel_visible(ViewLoad *p_vl) {
+   if (p_vl->p_delay != NULL) {
+      g_source_destroy(p_vl->p_delay);
+      g_clear_pointer(&p_vl->p_delay, g_source_unref);
+      g_clear_pointer(&p_vl->p_waiting, _load_ctx_free);
+   }
+   if (p_vl->p_cancel != NULL) {
+      g_cancellable_cancel(p_vl->p_cancel);
+      g_clear_object(&p_vl->p_cancel);
+   }
+}
+
+static gboolean
+_submit_visible(gpointer p_data) {
+   ViewLoad *p_vl  = p_data;
+   LoadCtx  *p_ctx = g_steal_pointer(&p_vl->p_waiting);
+   /* A timer can dispatch without its context being the thread default.
+    * Keep the GTask result on the same context as its partials. */
+   gboolean b_delayed = p_vl->p_delay != NULL;
+   if (b_delayed) {
+      g_main_context_push_thread_default(p_ctx->p_main);
+   }
+   g_clear_pointer(&p_vl->p_delay, g_source_unref);
+   p_vl->u_submitted++;
+   loader_load_async(p_ctx->p_file, p_ctx->p_cancel, _load_progress_cb, p_ctx,
+                     _load_finish_cb, p_ctx);
+   if (b_delayed) {
+      g_main_context_pop_thread_default(p_ctx->p_main);
+   }
+   return (G_SOURCE_REMOVE);
+}
+
+/* A first frame or a deliberate step must start immediately. If another
+ * step interrupts a cold load within 80 ms, wait just past a typical
+ * key-repeat interval before spending a worker on the latest miss. */
+static gboolean
+_note_step(ViewLoad *p_vl) {
+   gint     i_idx  = navigator_get_current_index(p_vl->p_nav);
+   gint     i_prev = p_vl->i_previous;
+   gint64   i_now  = g_get_monotonic_time();
+   gboolean b_step = i_idx >= 0 && i_prev >= 0 && i_prev != i_idx;
+   gboolean b_rapid =
+      b_step && p_vl->b_loading && i_now - p_vl->i_requested < 80 * 1000;
+   if (b_step) {
+      p_vl->i_direction = i_idx > i_prev ? 1 : -1;
+   } else if (i_idx < 0) {
+      p_vl->i_direction = 0;
+   }
+   p_vl->i_previous  = i_idx;
+   p_vl->i_requested = i_now;
+   return (b_rapid);
+}
+
+static void
+_start_miss(ViewLoad *p_vl, GFile *p_cur, LoadCtx *p_promoted,
+            const TextureStamp *p_stamp, gboolean b_rapid) {
+   if (p_promoted != NULL) {
+      p_vl->p_cancel = g_object_ref(p_promoted->p_cancel);
+   } else {
+      _cancel_prefetch(g_steal_pointer(&p_vl->p_prefetch));
+      p_vl->p_cancel  = g_cancellable_new();
+      p_vl->p_waiting = _load_ctx_new(p_vl, p_cur, p_stamp, p_vl->p_cancel);
+      if (b_rapid) {
+         p_vl->p_delay = g_timeout_source_new(45);
+         g_source_set_callback(p_vl->p_delay, _submit_visible, p_vl, NULL);
+         g_source_attach(p_vl->p_delay, p_vl->p_waiting->p_main);
+      } else {
+         _submit_visible(p_vl);
+      }
+   }
+   _set_loading(p_vl, TRUE);
+   if ((p_promoted != NULL || b_rapid) &&
+       p_vl->p_ops->show_cached_preview != NULL) {
+      p_vl->p_ops->show_cached_preview(p_vl->p_host, p_cur);
+   }
+   p_vl->p_ops->update_header(p_vl->p_host);
 }
 
 void
@@ -389,8 +530,11 @@ viewload_load_current(ViewLoad *p_vl) {
       return;
    }
    GFile *p_cur = navigator_get_current(p_vl->p_nav);
+   texturecache_set_current(p_vl->p_cache, p_cur);
+   gboolean b_rapid = _note_step(p_vl);
+   _cancel_visible(p_vl);
    if (p_cur == NULL) {
-      _restart_visible_cancel(p_vl); /* whatever was loading is moot */
+      _cancel_prefetch(g_steal_pointer(&p_vl->p_prefetch));
       _set_loading(p_vl, FALSE);
       p_vl->p_ops->show_texture(p_vl->p_host, NULL);
       p_vl->p_ops->update_header(p_vl->p_host);
@@ -402,30 +546,23 @@ viewload_load_current(ViewLoad *p_vl) {
     * second to the same byte count, clock tick permitting -- misses and is
     * decoded afresh; a miss hands out the stamp it read, which the decode
     * below is cached under (read before the decode, never after). */
-   TextureStamp t_stamp;
-   GdkTexture  *p_cached = texturecache_lookup(p_vl->p_cache, p_cur, &t_stamp);
+   LoadCtx     *p_promoted = _take_pending(&p_vl->p_prefetch, p_cur);
+   TextureStamp t_stamp    = {0};
+   GdkTexture  *p_cached   = NULL;
+   if (p_promoted == NULL) {
+      p_cached = texturecache_lookup(p_vl->p_cache, p_cur, &t_stamp);
+   }
    if (p_cached != NULL) {
       /* An in-flight load is now stale: cancelling it also drops a partial
        * it already queued, which would otherwise pass _is_current (same
        * file) and replace this full picture (_on_progress_main). */
-      _restart_visible_cancel(p_vl);
       _set_loading(p_vl, FALSE);
       p_vl->p_ops->show_texture(p_vl->p_host, p_cached);
       p_vl->p_ops->update_header(p_vl->p_host);
       _prefetch(p_vl);
       return;
    }
-   /* Cache miss: one active load -- cancel the previous, start a new one.
-    * Last-write-wins is enforced in the progress and finish callbacks by
-    * both the LoadCtx's source GFile and the load's own cancellable, which
-    * the cancel here marks superseded (a same-file reload keeps the file
-    * current, so only the cancellable tells the old load apart). */
-   _restart_visible_cancel(p_vl);
-   LoadCtx *p_ctx = _load_ctx_new(p_vl, p_cur, &t_stamp, p_vl->p_cancel);
-   loader_load_async(p_cur, p_vl->p_cancel, _load_progress_cb, p_ctx,
-                     _load_finish_cb, p_ctx);
-   _set_loading(p_vl, TRUE);
-   p_vl->p_ops->update_header(p_vl->p_host);
+   _start_miss(p_vl, p_cur, p_promoted, &t_stamp, b_rapid);
 }
 
 /* --- lifecycle ----------------------------------------------------------- */
@@ -437,8 +574,8 @@ viewload_dispose(ViewLoad *p_vl) {
    }
    p_vl->b_disposed = TRUE;
    p_vl->p_nav      = NULL;
-   g_cancellable_cancel(p_vl->p_cancel);
-   g_cancellable_cancel(p_vl->p_prefetch_cancel);
+   _cancel_visible(p_vl);
+   _cancel_prefetch(g_steal_pointer(&p_vl->p_prefetch));
 }
 
 void

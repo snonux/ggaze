@@ -6,7 +6,7 @@
  *
  * Everything between "navigator.current changed" and "a texture is on
  * screen": the bounded texture LRU, the one visible-load GCancellable, the
- * prefetch round for the two neighbours, the progressive low-res partial
+ * prefetch round for up to two neighbours, the progressive low-res partial
  * marshalled from the decode thread, and the last-write-wins rule that
  * decides which result may touch the viewer. This is where AGENTS.md's
  * "one active load per window" and "viewer only shows a texture whose path
@@ -62,6 +62,10 @@ typedef struct {
     * a superseded load keeps it on until the last one lands. Optional
     * (may be NULL). */
    void (*set_loading)(gpointer p_host, gboolean b_loading);
+   /* Show an already available thumbnail for p_file while waiting for
+    * a promoted prefetch or a rapid step to finish. Optional. Must not
+    * block, start a decode or treat that preview as the original. */
+   void (*show_cached_preview)(gpointer p_host, GFile *p_file);
 } ViewLoadHostOps;
 
 /* u_cache_cap is the texture LRU capacity (AGENTS.md: 4). */
@@ -79,10 +83,13 @@ void viewload_delete(ViewLoad *p_vl);
 void viewload_set_navigator(ViewLoad *p_vl, Navigator *p_nav);
 
 /* Show navigator.current: synchronously from the cache when it is there,
- * else cancel the previous visible load and start a new async one. Updates
- * the header either way and prefetches the neighbours. With no current file
- * the canvas is cleared. */
+ * else promote an in-flight neighbour or start a new async load. Rapid
+ * steps interrupting a load coalesce cold misses for 45 ms. Updates the
+ * header immediately. With no current file the canvas is cleared. */
 void viewload_load_current(ViewLoad *p_vl);
+
+/* Test seam: number of actual loader submissions, including neighbours. */
+guint viewload_get_decode_count(ViewLoad *p_vl);
 
 /* The cached decoded texture for p_file (transfer none) or NULL. */
 GdkTexture *viewload_get_cached(ViewLoad *p_vl, GFile *p_file);

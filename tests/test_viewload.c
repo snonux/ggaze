@@ -41,6 +41,7 @@ typedef struct {
    gboolean b_loading;     /* what set_loading said last */
    guint    u_load_starts; /* set_loading(TRUE) calls */
    guint    u_load_ends;   /* set_loading(FALSE) calls */
+   GFile   *p_preview;     /* last synchronous thumbnail request */
    gboolean b_dead;        /* set after dispose: any call is a bug */
 } FakeHost;
 
@@ -109,12 +110,21 @@ _fh_set_loading(gpointer p_host, gboolean b_loading) {
    }
 }
 
+static void
+_fh_preview(gpointer p_host, GFile *p_file) {
+   FakeHost *p_h = p_host;
+   _fh_check(p_h);
+   g_assert_true(p_h->b_loading);
+   g_set_object(&p_h->p_preview, p_file);
+}
+
 static const ViewLoadHostOps FAKE_OPS = {
-   .show_texture  = _fh_show_texture,
-   .show_partial  = _fh_show_partial,
-   .update_header = _fh_update_header,
-   .show_failure  = _fh_show_failure,
-   .set_loading   = _fh_set_loading,
+   .show_texture        = _fh_show_texture,
+   .show_partial        = _fh_show_partial,
+   .update_header       = _fh_update_header,
+   .show_failure        = _fh_show_failure,
+   .set_loading         = _fh_set_loading,
+   .show_cached_preview = _fh_preview,
 };
 
 /* --- helpers ------------------------------------------------------------- */
@@ -186,6 +196,7 @@ pump_until_clears(FakeHost *p_h, guint u_clears) {
 
 static void
 fake_host_clear(FakeHost *p_h) {
+   g_clear_object(&p_h->p_preview);
    g_clear_object(&p_h->p_shown);
    g_clear_pointer(&p_h->c_status, g_free);
 }
@@ -294,6 +305,123 @@ test_partial_waits_for_main_loop(void) {
    fake_host_clear(&st_h);
    navigator_delete(p_nav);
    g_object_unref(p_dir);
+   ggtest_cleanup_temp_dir(c_dir);
+}
+
+/* Stop dispatching as soon as a.jpg lands. Its neighbour is in flight on
+ * the default context. A fresh request for it should reuse the worker,
+ * unless a writer just replaced its source. */
+static void
+check_promotion(gboolean b_rewrite) {
+   char      *c_dir = make_folder();
+   GFile     *p_dir = g_file_new_for_path(c_dir);
+   Navigator *p_nav = navigator_new(p_dir, GGAZE_SORT_NAME, FALSE, TRUE);
+   FakeHost   st_h  = {0};
+   ViewLoad  *p_vl  = viewload_new(&FAKE_OPS, &st_h, 4);
+   viewload_set_navigator(p_vl, p_nav);
+   viewload_load_current(p_vl);
+   pump_until_cached(p_vl, navigator_get_current(p_nav));
+   g_assert_true(navigator_next(p_nav));
+   GFile *p_b = navigator_get_current(p_nav);
+   g_assert_null(viewload_get_cached(p_vl, p_b));
+   g_assert_cmpuint(viewload_get_decode_count(p_vl), ==, 2);
+   if (b_rewrite) {
+      copy_fixture(c_dir, "plain.jpg", "b.png");
+   }
+   viewload_load_current(p_vl);
+   g_assert_true(st_h.b_loading);
+   g_assert_cmpuint(viewload_get_decode_count(p_vl), ==, b_rewrite ? 3 : 2);
+   if (b_rewrite) {
+      g_assert_null(st_h.p_preview);
+   } else {
+      g_assert_true(g_file_equal(st_h.p_preview, p_b));
+   }
+   pump_until_cached(p_vl, p_b);
+   g_assert_false(st_h.b_loading);
+   g_assert_cmpuint(st_h.u_shows, ==, 2);
+   g_assert_true(st_h.p_shown == viewload_get_cached(p_vl, p_b));
+   if (b_rewrite) {
+      g_assert_cmpint(gdk_texture_get_width(st_h.p_shown), ==, 6);
+   }
+   viewload_delete(p_vl);
+   fake_host_clear(&st_h);
+   navigator_delete(p_nav);
+   g_object_unref(p_dir);
+   pump(100);
+   ggtest_cleanup_temp_dir(c_dir);
+}
+
+static void
+test_promote_prefetch(void) {
+   check_promotion(FALSE);
+}
+
+static void
+test_reject_rewritten_prefetch(void) {
+   check_promotion(TRUE);
+}
+
+/* A failed prefetch is normally silent. Once promoted it must report
+ * the error and clear the previous picture, just like a visible miss. */
+static void
+test_promoted_failure(void) {
+   char *c_dir = make_folder();
+   write_bytes(c_dir, "b.png", "corrupt");
+   GFile     *p_dir = g_file_new_for_path(c_dir);
+   Navigator *p_nav = navigator_new(p_dir, GGAZE_SORT_NAME, FALSE, TRUE);
+   FakeHost   st_h  = {0};
+   ViewLoad  *p_vl  = viewload_new(&FAKE_OPS, &st_h, 4);
+   viewload_set_navigator(p_vl, p_nav);
+   viewload_load_current(p_vl);
+   pump_until_cached(p_vl, navigator_get_current(p_nav));
+   g_assert_true(navigator_next(p_nav));
+   viewload_load_current(p_vl);
+   pump_until_clears(&st_h, 1);
+   g_assert_cmpuint(viewload_get_decode_count(p_vl), ==, 2);
+   g_assert_false(st_h.b_loading);
+   g_assert_null(st_h.p_shown);
+   g_assert_true(g_str_has_prefix(st_h.c_status, "Cannot show b.png"));
+   viewload_delete(p_vl);
+   fake_host_clear(&st_h);
+   navigator_delete(p_nav);
+   g_object_unref(p_dir);
+   ggtest_cleanup_temp_dir(c_dir);
+}
+
+/* After stepping to b.png, both c and d should be ready for the next
+ * two forward steps. A reversal should similarly prefetch behind. */
+static void
+test_prefetch_ahead(void) {
+   char *c_dir = make_folder();
+   copy_fixture(c_dir, "small.png", "d.png");
+   GFile     *p_dir = g_file_new_for_path(c_dir);
+   Navigator *p_nav = navigator_new(p_dir, GGAZE_SORT_NAME, FALSE, TRUE);
+   FakeHost   st_h  = {0};
+   ViewLoad  *p_vl  = viewload_new(&FAKE_OPS, &st_h, 4);
+   viewload_set_navigator(p_vl, p_nav);
+   viewload_load_current(p_vl);
+   pump_until_cached(p_vl, navigator_get_current(p_nav));
+   g_assert_true(navigator_next(p_nav));
+   viewload_load_current(p_vl);
+   GFile *p_d = navigator_get_file(p_nav, 3);
+   pump_until_cached(p_vl, p_d);
+   g_assert_nonnull(viewload_get_cached(p_vl, p_d));
+   g_assert_cmpuint(st_h.u_shows, ==, 2);
+   g_assert_true(st_h.p_shown ==
+                 viewload_get_cached(p_vl, navigator_get_current(p_nav)));
+   g_assert_true(navigator_last(p_nav));
+   viewload_load_current(p_vl);
+   viewload_clear_cache(p_vl);
+   g_assert_true(navigator_prev(p_nav));
+   viewload_load_current(p_vl);
+   GFile *p_a = navigator_get_file(p_nav, 0);
+   pump_until_cached(p_vl, p_a);
+   g_assert_nonnull(viewload_get_cached(p_vl, p_a));
+   viewload_delete(p_vl);
+   fake_host_clear(&st_h);
+   navigator_delete(p_nav);
+   g_object_unref(p_dir);
+   pump(100);
    ggtest_cleanup_temp_dir(c_dir);
 }
 
@@ -432,8 +560,19 @@ test_last_write_wins(void) {
    viewload_set_navigator(p_vl, p_nav);
 
    viewload_load_current(p_vl); /* a.jpg starts loading */
+   g_assert_cmpuint(viewload_get_decode_count(p_vl), ==, 1);
+   g_assert_null(st_h.p_preview);
    navigator_next(p_nav);       /* user moved on before it finished */
-   viewload_load_current(p_vl); /* b.png starts; a.jpg cancelled */
+   viewload_load_current(p_vl); /* b.png deferred; a.jpg cancelled */
+   g_assert_cmpuint(viewload_get_decode_count(p_vl), ==, 1);
+   g_assert_true(g_file_equal(st_h.p_preview, navigator_get_current(p_nav)));
+   navigator_next(p_nav);
+   viewload_load_current(p_vl); /* c.jpg deferred; b.png never submitted */
+   g_assert_true(navigator_prev(p_nav));
+   viewload_load_current(p_vl); /* only the final b.png should start */
+   g_assert_cmpuint(viewload_get_decode_count(p_vl), ==, 1);
+   g_assert_cmpuint(st_h.u_headers, ==, 4);
+   g_assert_true(g_file_equal(st_h.p_preview, navigator_get_current(p_nav)));
    pump(500);
    /* Whatever is shown is b.png (the current), never a.jpg -- which may
     * still land in the cache, but only through b's neighbour prefetch.
@@ -574,9 +713,12 @@ test_dispose_mid_load(void) {
    viewload_set_navigator(p_vl, p_nav);
 
    viewload_load_current(p_vl);
+   g_assert_true(navigator_next(p_nav));
+   viewload_load_current(p_vl); /* both the worker and the timer are live */
    viewload_dispose(p_vl);
    st_h.b_dead = TRUE;
    pump(300); /* the cancelled load completes without touching the host */
+   g_assert_cmpuint(viewload_get_decode_count(p_vl), ==, 1);
    viewload_delete(p_vl);
    fake_host_clear(&st_h);
    navigator_delete(p_nav);
@@ -612,9 +754,7 @@ test_animation_rides_with_the_texture(void) {
    g_assert_cmpint(gdk_texture_get_width(st_h.p_shown), ==, 8);
    GdkTexture *p_first = (GdkTexture *)g_object_ref(st_h.p_shown);
 
-   /* b.png: a hit if a.gif's neighbour prefetch landed, else a miss whose
-    * prefetch twin may cache it before the visible load shows it -- so
-    * wait for the SHOW, not just the cache entry. */
+   /* b.png: a hit if a.gif's neighbour prefetch landed, else promoted. */
    g_assert_true(navigator_next(p_nav));
    viewload_load_current(p_vl);
    GFile *p_b = navigator_get_current(p_nav);
@@ -645,6 +785,11 @@ main(int i_argc, char **c_argv) {
    p_main_thread = g_thread_self();
    g_test_init(&i_argc, &c_argv, NULL);
    g_test_add_func("/viewload/miss_then_hit", test_miss_then_hit);
+   g_test_add_func("/viewload/promote_prefetch", test_promote_prefetch);
+   g_test_add_func("/viewload/promoted_failure", test_promoted_failure);
+   g_test_add_func("/viewload/reject_rewritten_prefetch",
+                   test_reject_rewritten_prefetch);
+   g_test_add_func("/viewload/prefetch_ahead", test_prefetch_ahead);
    g_test_add_func("/viewload/animation_rides_with_the_texture",
                    test_animation_rides_with_the_texture);
    g_test_add_func("/viewload/png_shows_no_partial", test_png_shows_no_partial);
