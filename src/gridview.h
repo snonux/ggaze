@@ -92,9 +92,13 @@ void ggaze_grid_move_cursor(GgazeGrid *p_grid, int i_dy);
 /* Shift + a cursor key: move the highlight one cell (i_dx = -1 / +1) or one
  * row (i_dy = -1 / +1) and mark everything between the cell the run of
  * such moves started on and the new one; moving back unmarks again. The
- * selection stays when the keys are released and is dropped (unmarked) by
- * the next cursor move made without Shift -- a plain cursor key, a click. */
+ * next plain cursor move drops only marks added by this run, unless the
+ * user kept them first. */
 void ggaze_grid_extend_selection(GgazeGrid *p_grid, int i_dx, int i_dy);
+
+/* Finish the active Shift range, keeping its marks. FALSE if no range
+ * is active, so v can toggle a single mark as usual. */
+gboolean ggaze_grid_keep_selection(GgazeGrid *p_grid);
 
 /* The same by one page: the complete rows the viewport shows (at least
  * one), stopping at the grid's first / last row; the view scrolls by the

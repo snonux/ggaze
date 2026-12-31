@@ -201,6 +201,53 @@ test_shift_requires_approval(void) {
    ggtest_cleanup_temp_dir(c_dir);
 }
 
+/* Keep the first two, then extend a second range across both of them.
+ * Neither reversing nor abandoning that range can erase the first one. */
+static void
+test_keep_selection(void) {
+   char      *c_dir = make_folder();
+   GtkWindow *p_win;
+   Navigator *p_nav;
+   Thumbnail *p_thumb;
+   GgazeGrid *p_grid;
+   build_grid(c_dir, &p_win, &p_nav, &p_thumb, &p_grid);
+   GFile *p_first = navigator_get_file(p_nav, 0);
+   GFile *p_next  = navigator_get_file(p_nav, 1);
+   GFile *p_last  = navigator_get_file(p_nav, 2);
+
+   g_assert_false(ggaze_grid_keep_selection(p_grid));
+   ggaze_grid_extend_selection(p_grid, 1, 0);
+   g_assert_true(ggaze_grid_keep_selection(p_grid));
+   g_assert_false(ggaze_grid_keep_selection(p_grid));
+   g_assert_true(navigator_set_current_file(p_nav, p_last));
+   g_assert_cmpuint(navigator_get_mark_count(p_nav), ==, 2);
+   ggaze_grid_extend_selection(p_grid, -1, 0);
+   ggaze_grid_extend_selection(p_grid, -1, 0);
+   ggaze_grid_extend_selection(p_grid, 1, 0);
+   g_assert_cmpuint(navigator_get_mark_count(p_nav), ==, 3);
+   g_assert_true(navigator_set_current_file(p_nav, p_first));
+   g_assert_false(ggaze_grid_keep_selection(p_grid));
+   g_assert_true(navigator_is_marked(p_nav, p_first));
+   g_assert_true(navigator_is_marked(p_nav, p_next));
+   g_assert_false(navigator_is_marked(p_nav, p_last));
+
+   ggaze_grid_extend_selection(p_grid, 1, 0);
+   ggaze_grid_extend_selection(p_grid, 1, 0);
+   g_assert_true(ggaze_grid_keep_selection(p_grid));
+   g_assert_true(navigator_set_current_file(p_nav, p_first));
+   g_assert_cmpuint(navigator_get_mark_count(p_nav), ==, 3);
+   navigator_clear_marks(p_nav);
+   ggaze_grid_extend_selection(p_grid, 1, 0);
+   navigator_clear_marks(p_nav);
+   g_assert_false(ggaze_grid_keep_selection(p_grid));
+   ggaze_grid_detach(p_grid);
+   gtk_window_destroy(p_win);
+   thumbnail_delete(p_thumb);
+   navigator_delete(p_nav);
+   ggtest_drain_main(100);
+   ggtest_cleanup_temp_dir(c_dir);
+}
+
 /* A refusing gate must block a cell activation from changing
  * navigator.current, proving gridview.c actually asks the installed gate
  * instead of calling navigator_set_current_file() on its own (the exact bug
@@ -652,6 +699,7 @@ main(int i_argc, char **c_argv) {
 
    g_test_add_func("/grid_select_gate/shift_requires_approval",
                    test_shift_requires_approval);
+   g_test_add_func("/grid_select_gate/keep_selection", test_keep_selection);
    g_test_add_func("/grid_select_gate/activate_respects_refusing_gate",
                    test_activate_respects_refusing_gate);
    g_test_add_func("/grid_select_gate/activate_allows_when_gate_allows",

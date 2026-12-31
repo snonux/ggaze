@@ -1359,6 +1359,23 @@ ggaze_grid_extend_selection(GgazeGrid *p_grid, int i_dx, int i_dy) {
    _grid_select(p_grid, p_target, p_from);
 }
 
+static gboolean
+_finish_selection(GgazeGrid *p_grid, gboolean b_keep) {
+   if (p_grid->p_nav == NULL || p_grid->p_ext_anchor == NULL) {
+      return (FALSE);
+   }
+   g_clear_object(&p_grid->p_ext_anchor);
+   g_clear_object(&p_grid->p_ext_cursor);
+   navigator_finish_selection(p_grid->p_nav, b_keep); /* may re-enter */
+   return (TRUE);
+}
+
+gboolean
+ggaze_grid_keep_selection(GgazeGrid *p_grid) {
+   g_return_val_if_fail(GGAZE_IS_GRID(p_grid), FALSE);
+   return (_finish_selection(p_grid, TRUE));
+}
+
 gboolean
 ggaze_grid_apply_selection(GgazeGrid *p_grid, GFile *p_target, GFile *p_from) {
    g_return_val_if_fail(GGAZE_IS_GRID(p_grid), FALSE);
@@ -1379,6 +1396,7 @@ ggaze_grid_apply_selection(GgazeGrid *p_grid, GFile *p_target, GFile *p_from) {
    if (b_moved) {
       if (p_grid->p_ext_anchor == NULL || p_grid->p_ext_cursor == NULL ||
           !g_file_equal(p_grid->p_ext_cursor, p_from)) {
+         _finish_selection(p_grid, TRUE);
          g_set_object(&p_grid->p_ext_anchor, p_from);
       }
       g_set_object(&p_grid->p_ext_cursor, p_target);
@@ -1757,11 +1775,7 @@ _end_shift_selection(GgazeGrid *p_grid) {
    if (p_cur != NULL && g_file_equal(p_cur, p_grid->p_ext_cursor)) {
       return; /* a cursor notification without a change of file */
    }
-   GFile *p_anchor = g_steal_pointer(&p_grid->p_ext_anchor);
-   GFile *p_end    = g_steal_pointer(&p_grid->p_ext_cursor);
-   navigator_unmark_range(p_grid->p_nav, p_anchor, p_end); /* re-enters */
-   g_object_unref(p_anchor);
-   g_object_unref(p_end);
+   _finish_selection(p_grid, FALSE);
 }
 
 static void
@@ -1775,8 +1789,7 @@ _on_nav_changed(Navigator *p_nav, guint u_flags, gpointer p_data) {
         navigator_get_mark_count(p_nav) == 0)) {
       /* Esc clears marks without moving. Forget the run before the next
        * Shift move can restore it or a plain move can undo a fresh mark. */
-      g_clear_object(&p_grid->p_ext_anchor);
-      g_clear_object(&p_grid->p_ext_cursor);
+      _finish_selection(p_grid, TRUE);
    } else if ((u_flags & GGAZE_NAV_CURSOR) != 0 && !p_grid->b_extending) {
       _end_shift_selection(p_grid);
    }
@@ -1820,8 +1833,7 @@ ggaze_grid_dispose(GObject *p_obj) {
       g_clear_object(&p_grid->p_cancel);
    }
    g_clear_object(&p_grid->p_parent);
-   g_clear_object(&p_grid->p_ext_anchor);
-   g_clear_object(&p_grid->p_ext_cursor);
+   _finish_selection(p_grid, TRUE);
    if (p_grid->p_nav != NULL && p_grid->u_nav_handler != 0) {
       g_signal_handler_disconnect(p_grid->p_nav, p_grid->u_nav_handler);
       p_grid->u_nav_handler = 0;
@@ -2040,6 +2052,7 @@ ggaze_grid_set_hide_trashed(GgazeGrid *p_grid, gboolean b_hide) {
 void
 ggaze_grid_detach(GgazeGrid *p_grid) {
    g_return_if_fail(GGAZE_IS_GRID(p_grid));
+   _finish_selection(p_grid, TRUE);
    if (p_grid->p_cancel != NULL) {
       g_cancellable_cancel(p_grid->p_cancel);
       g_clear_object(&p_grid->p_cancel);

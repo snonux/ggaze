@@ -607,6 +607,31 @@ test_extend_marks(void) {
    g_assert_true(navigator_is_marked(p_nav, p_f[1]));
    g_assert_false(navigator_is_marked(p_nav, p_f[2]));
 
+   /* Reversing over an explicit mark cannot take it (or the V anchor)
+    * away with the temporary part of the range. */
+   navigator_clear_marks(p_nav);
+   navigator_toggle_mark(p_nav, p_f[3]);
+   navigator_extend_marks(p_nav, p_f[1], p_f[1], p_f[4]);
+   navigator_extend_marks(p_nav, p_f[1], p_f[4], p_f[0]);
+   g_assert_true(navigator_is_marked(p_nav, p_f[3]));
+   g_assert_true(navigator_get_last_mark(p_nav) == p_f[3]);
+   g_assert_false(navigator_is_marked(p_nav, p_f[4]));
+   g_assert_cmpuint(navigator_get_mark_count(p_nav), ==, 3);
+   navigator_finish_selection(p_nav, FALSE);
+   g_assert_cmpuint(navigator_get_mark_count(p_nav), ==, 1);
+   g_assert_true(navigator_is_marked(p_nav, p_f[3]));
+
+   /* Explicit range and mark-all also keep overlapping temporary marks. */
+   navigator_extend_marks(p_nav, p_f[0], p_f[0], p_f[2]);
+   navigator_mark_range(p_nav, p_f[1], p_f[3]);
+   navigator_finish_selection(p_nav, FALSE);
+   g_assert_cmpuint(navigator_get_mark_count(p_nav), ==, 3);
+   g_assert_false(navigator_is_marked(p_nav, p_f[0]));
+   navigator_extend_marks(p_nav, p_f[3], p_f[3], p_f[4]);
+   navigator_mark_all(p_nav);
+   navigator_finish_selection(p_nav, FALSE);
+   g_assert_cmpuint(navigator_get_mark_count(p_nav), ==, 5);
+
    navigator_delete(p_nav);
    for (gsize u = 0; u < 5; u++) {
       g_object_unref(p_f[u]);

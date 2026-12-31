@@ -48,7 +48,7 @@ struct _Navigator {
    gboolean    b_wrap;
    gboolean    b_hide_raw;
    gboolean    b_marked_only;
-   GHashTable *p_marks;     /* GFile* (owned refs) -> presence */
+   GHashTable *p_marks;     /* GFile* -> TRUE for a temporary Shift mark */
    GHashTable *p_removed;   /* GFile* (owned refs): trashed/deleted, dimmed */
    GHashTable *p_pending;   /* GFile* (owned refs): being removed right now
                              * (navigator_set_removal_pending) */
@@ -1601,7 +1601,7 @@ navigator_toggle_mark(Navigator *p_nav, GFile *p_file) {
          g_clear_object(&p_nav->p_last_mark);
       }
    } else {
-      g_hash_table_add(p_nav->p_marks, g_object_ref(p_file));
+      g_hash_table_insert(p_nav->p_marks, g_object_ref(p_file), NULL);
       /* Remember this as the anchor for a later `V` range-mark. */
       g_set_object(&p_nav->p_last_mark, p_file);
    }
@@ -1610,24 +1610,38 @@ navigator_toggle_mark(Navigator *p_nav, GFile *p_file) {
    }
 }
 
+typedef enum {
+   MARK_SET,
+   MARK_CLEAR,
+   MARK_EXTEND,
+   MARK_SHRINK
+} MarkOp;
+
+/* Keep one path set for all consumers. Only a new Shift mark is temporary.
+ * An explicit mark (v, V or mark-all) always wins over a temporary one. */
 static void
-_mark_index(Navigator *p_nav, guint u_index) {
-   if (u_index >= p_nav->p_files->len) {
+_mark_index(Navigator *p_nav, guint u_index, MarkOp e_op) {
+   GFile      *p_file  = g_ptr_array_index(p_nav->p_files, u_index);
+   GHashTable *p_marks = p_nav->p_marks;
+   if (e_op == MARK_CLEAR || e_op == MARK_SHRINK) {
+      if (e_op == MARK_CLEAR || g_hash_table_lookup(p_marks, p_file) != NULL) {
+         g_hash_table_remove(p_marks, p_file);
+      }
       return;
    }
-   GFile *p_file = (GFile *)g_ptr_array_index(p_nav->p_files, u_index);
-   /* Not a removed entry: it is listed only as a placeholder, its file is
-    * gone, and a mark on it would be a target no action can act on. */
-   if (!g_hash_table_contains(p_nav->p_removed, p_file) &&
-       !g_hash_table_contains(p_nav->p_marks, p_file)) {
-      g_hash_table_add(p_nav->p_marks, g_object_ref(p_file));
+   if (g_hash_table_contains(p_nav->p_removed, p_file)) {
+      return; /* a placeholder cannot be a target */
+   }
+   if (e_op == MARK_SET || !g_hash_table_contains(p_marks, p_file)) {
+      g_hash_table_insert(p_marks, g_object_ref(p_file),
+                          GINT_TO_POINTER(e_op == MARK_EXTEND));
    }
 }
 
 /* Endpoints are p_files indexes and can themselves be hidden. Visit only
  * shown entries, in order, leaving every hidden mark alone. */
 static void
-_set_range_marks(Navigator *p_nav, guint u_lo, guint u_hi, gboolean b_mark) {
+_set_range_marks(Navigator *p_nav, guint u_lo, guint u_hi, MarkOp e_op) {
    guint u_start = (p_nav->p_shown == NULL) ? u_lo : 0;
    guint u_file;
    for (guint i = u_start; _files_index(p_nav, i, &u_file) && u_file <= u_hi;
@@ -1635,12 +1649,7 @@ _set_range_marks(Navigator *p_nav, guint u_lo, guint u_hi, gboolean b_mark) {
       if (u_file < u_lo) {
          continue;
       }
-      if (b_mark) {
-         _mark_index(p_nav, u_file);
-      } else {
-         g_hash_table_remove(p_nav->p_marks,
-                             g_ptr_array_index(p_nav->p_files, u_file));
-      }
+      _mark_index(p_nav, u_file, e_op);
    }
 }
 
@@ -1652,7 +1661,8 @@ navigator_mark_range(Navigator *p_nav, GFile *p_from, GFile *p_to) {
    if (i_a < 0 || i_b < 0) {
       return;
    }
-   _set_range_marks(p_nav, (guint)MIN(i_a, i_b), (guint)MAX(i_a, i_b), TRUE);
+   _set_range_marks(p_nav, (guint)MIN(i_a, i_b), (guint)MAX(i_a, i_b),
+                    MARK_SET);
    _emit_changed(p_nav, GGAZE_NAV_MARKS);
 }
 
@@ -1670,16 +1680,36 @@ navigator_extend_marks(Navigator *p_nav, GFile *p_anchor, GFile *p_from,
    gint i_hi = MAX(i_a, i_new);
    /* Both stretches include the anchor, so only the old end can stick out. */
    if (i_old < i_lo) {
-      _set_range_marks(p_nav, (guint)i_old, (guint)i_lo - 1, FALSE);
+      _set_range_marks(p_nav, (guint)i_old, (guint)i_lo - 1, MARK_SHRINK);
    } else if (i_old > i_hi) {
-      _set_range_marks(p_nav, (guint)i_hi + 1, (guint)i_old, FALSE);
+      _set_range_marks(p_nav, (guint)i_hi + 1, (guint)i_old, MARK_SHRINK);
    }
-   _set_range_marks(p_nav, (guint)i_lo, (guint)i_hi, TRUE);
-   if (p_nav->p_last_mark != NULL &&
-       !g_hash_table_contains(p_nav->p_marks, p_nav->p_last_mark)) {
-      g_clear_object(&p_nav->p_last_mark); /* the `V` anchor was given back */
-   }
+   _set_range_marks(p_nav, (guint)i_lo, (guint)i_hi, MARK_EXTEND);
    _emit_mark_change(p_nav, GGAZE_NAV_MARKS);
+}
+
+/* Follow the paths the run actually marked, even after a re-sort. */
+void
+navigator_finish_selection(Navigator *p_nav, gboolean b_keep) {
+   g_return_if_fail(GGAZE_IS_NAVIGATOR(p_nav));
+   GHashTableIter iter;
+   gpointer       p_temporary;
+   gboolean       b_changed = FALSE;
+   g_hash_table_iter_init(&iter, p_nav->p_marks);
+   while (g_hash_table_iter_next(&iter, NULL, &p_temporary)) {
+      if (p_temporary == NULL) {
+         continue;
+      }
+      if (b_keep) {
+         g_hash_table_iter_replace(&iter, NULL);
+      } else {
+         g_hash_table_iter_remove(&iter);
+         b_changed = TRUE;
+      }
+   }
+   if (b_changed) {
+      _emit_mark_change(p_nav, GGAZE_NAV_MARKS);
+   }
 }
 
 void
@@ -1690,7 +1720,8 @@ navigator_unmark_range(Navigator *p_nav, GFile *p_from, GFile *p_to) {
    if (i_a < 0 || i_b < 0) {
       return;
    }
-   _set_range_marks(p_nav, (guint)MIN(i_a, i_b), (guint)MAX(i_a, i_b), FALSE);
+   _set_range_marks(p_nav, (guint)MIN(i_a, i_b), (guint)MAX(i_a, i_b),
+                    MARK_CLEAR);
    if (p_nav->p_last_mark != NULL &&
        !g_hash_table_contains(p_nav->p_marks, p_nav->p_last_mark)) {
       g_clear_object(&p_nav->p_last_mark); /* the `V` anchor went with it */
@@ -1701,7 +1732,7 @@ navigator_unmark_range(Navigator *p_nav, GFile *p_from, GFile *p_to) {
 void
 navigator_mark_all(Navigator *p_nav) {
    g_return_if_fail(GGAZE_IS_NAVIGATOR(p_nav));
-   _set_range_marks(p_nav, 0, G_MAXUINT, TRUE);
+   _set_range_marks(p_nav, 0, G_MAXUINT, MARK_SET);
    _emit_changed(p_nav, GGAZE_NAV_MARKS);
 }
 

@@ -159,14 +159,16 @@ void navigator_toggle_mark(Navigator *p_nav, GFile *p_file);
 void navigator_mark_range(Navigator *p_nav, GFile *p_from, GFile *p_to);
 /* A Shift+cursor selection stretching from p_anchor that ended on p_from
  * now ends on p_to: mark everything from p_anchor to p_to (inclusive) and
- * unmark what only the old stretch covered, so moving back towards the
- * anchor shrinks the selection. Emits "changed" (marks). No-op when one of
+ * undo only marks added by this run when shrinking the selection.
+ * Earlier explicit marks survive. Emits "changed" (marks). No-op when one of
  * the three is not listed. */
 void navigator_extend_marks(Navigator *p_nav, GFile *p_anchor, GFile *p_from,
                             GFile *p_to);
-/* Unmark everything from p_from to p_to (inclusive): how a Shift+cursor
- * selection is dropped again. Emits "changed" (marks). No-op when one of the
- * two is not listed. */
+/* Keep the current Shift marks permanently, or remove just those marks.
+ * Emits "changed" only if marks were removed. */
+void navigator_finish_selection(Navigator *p_nav, gboolean b_keep);
+/* Unmark everything from p_from to p_to (inclusive). Emits "changed"
+ * (marks). No-op when one of the two is not listed. */
 void  navigator_unmark_range(Navigator *p_nav, GFile *p_from, GFile *p_to);
 void  navigator_mark_all(Navigator *p_nav);
 void  navigator_clear_marks(Navigator *p_nav);
