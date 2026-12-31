@@ -425,24 +425,6 @@ find_action_button(GtkWidget *p_root, const char *c_action) {
    return (NULL);
 }
 
-/* The first GtkLabel under p_root whose text starts with c_prefix. */
-static GtkWidget *
-find_label_prefix(GtkWidget *p_root, const char *c_prefix) {
-   if (GTK_IS_LABEL(p_root) &&
-       g_str_has_prefix(gtk_label_get_text(GTK_LABEL(p_root)), c_prefix)) {
-      return (p_root);
-   }
-   GtkWidget *p_child = gtk_widget_get_first_child(p_root);
-   while (p_child != NULL) {
-      GtkWidget *p_found = find_label_prefix(p_child, c_prefix);
-      if (p_found != NULL) {
-         return (p_found);
-      }
-      p_child = gtk_widget_get_next_sibling(p_child);
-   }
-   return (NULL);
-}
-
 /* Pump until every picture in p_pics has a paintable (the thumbnail batch
  * runs in a worker), up to 10 s. */
 static void
@@ -528,12 +510,12 @@ assert_panel_buttons(GtkWidget *p_panel) {
    for (gsize u = 0; u < G_N_ELEMENTS(BUTTONS); u++) {
       GtkWidget *p_btn = find_action_button(p_panel, BUTTONS[u].c_action);
       g_assert_nonnull(p_btn);
-      g_assert_nonnull(find_label_prefix(p_btn, BUTTONS[u].c_key));
+      g_assert_nonnull(ggtest_find_label_prefix(p_btn, BUTTONS[u].c_key));
       g_assert_false(gtk_widget_get_can_focus(p_btn)); /* Space compares */
    }
-   g_assert_nonnull(find_label_prefix(p_panel, "as plain-enhanced.jpg"));
+   g_assert_nonnull(ggtest_find_label_prefix(p_panel, "as plain-enhanced.jpg"));
    /* The title is just "Edit": the window title already names the file. */
-   GtkWidget *p_title = find_label_prefix(p_panel, "Edit");
+   GtkWidget *p_title = ggtest_find_label_prefix(p_panel, "Edit");
    g_assert_nonnull(p_title);
    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(p_title)), ==, "Edit");
    /* Close is the title row's flat button, named by its tooltip. */
@@ -585,7 +567,7 @@ test_panel_opens_beside_viewer_with_thumbnails(void) {
    wait_for_pictures_painted(p_pics);
    g_ptr_array_unref(p_pics);
    /* The save state is spelled out even before anything is on. */
-   g_assert_nonnull(find_label_prefix(p_panel, "No edits yet"));
+   g_assert_nonnull(ggtest_find_label_prefix(p_panel, "No edits yet"));
    assert_panel_buttons(p_panel);
 
    fire(p_win, "win.enhance"); /* close */
@@ -734,7 +716,7 @@ test_panel_cards_track_mask_and_thumbnails_stay(void) {
       gtk_widget_has_css_class(find_card(p_panel, 1), "ggaze-enhance-on"));
    g_assert_true(gtk_picture_get_paintable(p_pic0) == p_thumb0);
    g_assert_true(gtk_picture_get_paintable(p_pic1) == p_thumb1);
-   g_assert_nonnull(find_label_prefix(p_panel, "Unsaved edits"));
+   g_assert_nonnull(ggtest_find_label_prefix(p_panel, "Unsaved edits"));
 
    fire(p_win, "win.enhance-1");
    fire(p_win, "win.enhance-3");
@@ -742,7 +724,7 @@ test_panel_cards_track_mask_and_thumbnails_stay(void) {
    g_assert_false(ggaze_window_enhance_is_dirty(p_win));
    g_assert_false(
       gtk_widget_has_css_class(find_card(p_panel, 0), "ggaze-enhance-on"));
-   g_assert_nonnull(find_label_prefix(p_panel, "No edits yet"));
+   g_assert_nonnull(ggtest_find_label_prefix(p_panel, "No edits yet"));
    g_object_unref(p_orig);
    close_presented(p_win, c_dir, c_path);
 }
@@ -1585,7 +1567,7 @@ test_export_landing_after_navigation_is_not_the_new_files(void) {
    g_object_unref(p_other);
    g_assert_true(ggaze_window_enhance_is_dirty(fx.p_win)); /* never saved */
    fire(fx.p_win, "win.enhance"); /* the panel says so too */
-   g_assert_null(find_label_prefix(find_panel(fx.p_win), "Saved as "));
+   g_assert_null(ggtest_find_label_prefix(find_panel(fx.p_win), "Saved as "));
    fire(fx.p_win, "win.first"); /* leaving it asks */
    answer_prompt(&fx, "Cancel");
    assert_showing(fx.p_win, "rot6.jpg");
@@ -1609,20 +1591,22 @@ test_state_line_says_saving_while_an_export_runs(void) {
    fire(fx.p_win, "win.enhance"); /* the panel, with its state line */
    wait_for_settled(fx.p_win);
    GtkWidget *p_panel = find_panel(fx.p_win);
-   g_assert_nonnull(find_label_prefix(p_panel, "Unsaved edits"));
-   g_assert_null(find_label_prefix(p_panel, "Saving "));
+   g_assert_nonnull(ggtest_find_label_prefix(p_panel, "Unsaved edits"));
+   g_assert_null(ggtest_find_label_prefix(p_panel, "Saving "));
    enhancer_test_set_load_hook(hold_first_load, &t_hold);
    fire(fx.p_win, "win.enhance-save"); /* held in its decode */
-   g_assert_nonnull(find_label_prefix(p_panel, "Saving plain-enhanced.jpg"));
-   g_assert_null(find_label_prefix(p_panel, "Unsaved edits"));
+   g_assert_nonnull(
+      ggtest_find_label_prefix(p_panel, "Saving plain-enhanced.jpg"));
+   g_assert_null(ggtest_find_label_prefix(p_panel, "Unsaved edits"));
    fire(fx.p_win, "win.edit-revert"); /* x: no edit left, the save goes on */
    ggtest_drain_main(100);
-   g_assert_nonnull(find_label_prefix(p_panel, "Saving plain-enhanced.jpg"));
+   g_assert_nonnull(
+      ggtest_find_label_prefix(p_panel, "Saving plain-enhanced.jpg"));
    g_atomic_int_set(&t_hold.i_release, 1);
    wait_for_status_prefix(fx.p_win, "Saved plain-enhanced.jpg");
    enhancer_test_set_load_hook(NULL, NULL);
-   g_assert_null(find_label_prefix(p_panel, "Saving "));
-   g_assert_nonnull(find_label_prefix(p_panel, "No edits yet"));
+   g_assert_null(ggtest_find_label_prefix(p_panel, "Saving "));
+   g_assert_nonnull(ggtest_find_label_prefix(p_panel, "No edits yet"));
    g_assert_true(file_exists_in(fx.c_dir, "plain-enhanced.jpg"));
    wait_for_settled(fx.p_win);
    fixture_teardown(&fx);
@@ -3424,7 +3408,7 @@ test_zero_zooms_and_x_reverts(void) {
    g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win));
    g_assert_true(ggtest_viewer_texture(fx.p_win) == fx.p_orig);
    g_assert_true(find_panel(fx.p_win) == p_panel);
-   g_assert_nonnull(find_label_prefix(p_panel, "No edits yet"));
+   g_assert_nonnull(ggtest_find_label_prefix(p_panel, "No edits yet"));
    fire(fx.p_win, "win.edit-revert"); /* nothing left */
    g_assert_true(g_str_has_prefix(status_text(fx.p_win), "Nothing to revert"));
    fixture_teardown(&fx);
@@ -3443,7 +3427,7 @@ test_panel_persists_across_navigation(void) {
    fire(fx.p_win, "win.enhance");
    GtkWidget *p_panel = find_panel(fx.p_win);
    g_assert_nonnull(p_panel);
-   g_assert_nonnull(find_label_prefix(p_panel, "as plain-enhanced.jpg"));
+   g_assert_nonnull(ggtest_find_label_prefix(p_panel, "as plain-enhanced.jpg"));
    g_assert_true(
       gtk_widget_has_css_class(find_card(p_panel, 0), "ggaze-enhance-on"));
 
@@ -3451,7 +3435,7 @@ test_panel_persists_across_navigation(void) {
    answer_prompt(&fx, "Discard");
    assert_showing(fx.p_win, "rot6.jpg");
    g_assert_true(find_panel(fx.p_win) == p_panel);
-   g_assert_nonnull(find_label_prefix(p_panel, "as rot6-enhanced.jpg"));
+   g_assert_nonnull(ggtest_find_label_prefix(p_panel, "as rot6-enhanced.jpg"));
    g_assert_false(
       gtk_widget_has_css_class(find_card(p_panel, 0), "ggaze-enhance-on"));
    GPtrArray *p_pics = g_ptr_array_new();
@@ -5159,7 +5143,8 @@ test_undo_to_the_saved_state_is_clean(void) {
    g_assert_true(ggaze_window_enhance_is_dirty(fx.p_win));
    edit_key_and_wait(fx.p_win, GDK_KEY_u, 0);
    g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win)); /* saved again */
-   g_assert_nonnull(find_label_prefix(find_panel(fx.p_win), "Saved as "));
+   g_assert_nonnull(
+      ggtest_find_label_prefix(find_panel(fx.p_win), "Saved as "));
    edit_key_and_wait(fx.p_win, GDK_KEY_u, 0); /* the original: clean */
    g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win));
    edit_key_and_wait(fx.p_win, GDK_KEY_U, GDK_SHIFT_MASK); /* saved state */
@@ -7560,7 +7545,7 @@ test_open_many_re_points_the_panel_once(void) {
    fixture_open_clean(&fx, "ggaze-open-many-a-XXXXXX", c_two);
    fire(fx.p_win, "win.enhance");
    g_assert_nonnull(
-      find_label_prefix(find_panel(fx.p_win), "as plain-enhanced"));
+      ggtest_find_label_prefix(find_panel(fx.p_win), "as plain-enhanced"));
    g_assert_cmpuint(enhance_ctrl_get_preview_count(ctrl(fx.p_win)), ==, 1);
    guint u_loads = ggaze_window_load_count(fx.p_win);
 
@@ -7582,7 +7567,7 @@ test_open_many_re_points_the_panel_once(void) {
       gtk_stack_get_visible_child_name(ggaze_window_get_stack(fx.p_win)), ==,
       "grid");
    g_assert_nonnull(
-      find_label_prefix(find_panel(fx.p_win), "as rot6-enhanced"));
+      ggtest_find_label_prefix(find_panel(fx.p_win), "as rot6-enhanced"));
    wait_for_texture_size(fx.p_win, 4, 8); /* the start file's own decode */
    g_assert_cmpuint(ggaze_window_load_count(fx.p_win), ==, u_loads + 1);
    g_assert_cmpuint(enhance_ctrl_get_preview_count(ctrl(fx.p_win)), ==, 2);
@@ -7916,7 +7901,8 @@ test_strength_saved_and_dirty(void) {
    g_assert_true(ggaze_window_enhance_is_dirty(fx.p_win));
    edit_key_and_wait(fx.p_win, GDK_KEY_h, 0);
    g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win)); /* saved again */
-   g_assert_nonnull(find_label_prefix(find_panel(fx.p_win), "Saved as "));
+   g_assert_nonnull(
+      ggtest_find_label_prefix(find_panel(fx.p_win), "Saved as "));
    edit_key_and_wait(fx.p_win, GDK_KEY_l, 0);
    fire(fx.p_win, "win.enhance-save");
    char *c_up = g_build_filename(fx.c_dir, "tool-enhanced-1.png", NULL);
@@ -8131,7 +8117,8 @@ test_strength_of_a_disabled_preset_is_not_unsaved(void) {
    edit_key_and_wait(fx.p_win, GDK_KEY_2, 0); /* Brightness off */
    g_assert_cmpstr(card_value(fx.p_win, 1), ==, "+0.6");
    g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win));
-   g_assert_nonnull(find_label_prefix(find_panel(fx.p_win), "Saved as "));
+   g_assert_nonnull(
+      ggtest_find_label_prefix(find_panel(fx.p_win), "Saved as "));
    tool_fx_close(&fx);
 }
 
@@ -8521,7 +8508,7 @@ carry_add_and_reorder(GgazeWindow *p_win, guint u_renders) {
    ggtest_drain_main(300);
    g_assert_cmpuint(enhance_ctrl_get_render_count(ctrl(p_win)), ==, u_renders);
    g_assert_false(ggaze_window_enhance_is_dirty(p_win));
-   g_assert_nonnull(find_label_prefix(find_panel(p_win), "Saved as "));
+   g_assert_nonnull(ggtest_find_label_prefix(find_panel(p_win), "Saved as "));
    g_assert_true(card_on(p_win, 8) && card_on(p_win, 9));
    g_assert_false(card_on(p_win, 10));
    g_assert_cmpstr(card_name(p_win, 9), ==, "Gamma");
@@ -8606,7 +8593,7 @@ test_preferences_change_during_a_save(void) {
    wait_for_status_prefix(fx.p_win, "Saved ");
    wait_for_title(fx.p_win, "Delta, Beta");
    g_assert_true(ggaze_window_enhance_is_dirty(fx.p_win));
-   g_assert_null(find_label_prefix(find_panel(fx.p_win), "Saved as "));
+   g_assert_null(ggtest_find_label_prefix(find_panel(fx.p_win), "Saved as "));
    fire(fx.p_win, "win.repeat-enhance");
    assert_status_prefix(fx.p_win, "Save a photo with presets");
    tool_fx_close(&fx);
@@ -9074,10 +9061,12 @@ test_batch_raw(void) {
    g_assert_nonnull(p_dlg);
    ggtest_click_button(ggtest_find_button(GTK_WIDGET(p_dlg), "Export (Enter)"));
    for (int i = 0;
-        i < 500 && !find_label_prefix(GTK_WIDGET(p_dlg), "Saved 2 of 3"); i++) {
+        i < 500 && !ggtest_find_label_prefix(GTK_WIDGET(p_dlg), "Saved 2 of 3");
+        i++) {
       ggtest_drain_main(20);
    }
-   g_assert_nonnull(find_label_prefix(GTK_WIDGET(p_dlg), "Saved 2 of 3"));
+   g_assert_nonnull(
+      ggtest_find_label_prefix(GTK_WIDGET(p_dlg), "Saved 2 of 3"));
    g_assert_true(file_exists_in(c_dir, "bayer-enhanced-1.jpg"));
    g_assert_true(file_exists_in(c_dir, "other-enhanced.jpg"));
    g_assert_false(file_exists_in(c_dir, "plain-enhanced.jpg"));
@@ -9119,7 +9108,7 @@ test_batch_stop(void) {
    GtkWindow *p_dlg = find_transient_window(GTK_WINDOW(p_win));
    g_assert_nonnull(p_dlg);
    GtkWidget *p_label =
-      find_label_prefix(GTK_WIDGET(p_dlg), "Apply active presets");
+      ggtest_find_label_prefix(GTK_WIDGET(p_dlg), "Apply active presets");
    g_assert_nonnull(p_label);
    GtkWidget *p_check = gtk_widget_get_ancestor(p_label, GTK_TYPE_CHECK_BUTTON);
    g_assert_false(gtk_check_button_get_active(GTK_CHECK_BUTTON(p_check)));
@@ -9128,10 +9117,12 @@ test_batch_stop(void) {
    ggtest_click_button(
       ggtest_find_button(GTK_WIDGET(p_dlg), "Stop after this file (Esc)"));
    for (int i = 0;
-        i < 500 && !find_label_prefix(GTK_WIDGET(p_dlg), "Saved 1 of 2"); i++) {
+        i < 500 && !ggtest_find_label_prefix(GTK_WIDGET(p_dlg), "Saved 1 of 2");
+        i++) {
       ggtest_drain_main(20);
    }
-   g_assert_nonnull(find_label_prefix(GTK_WIDGET(p_dlg), "Saved 1 of 2"));
+   g_assert_nonnull(
+      ggtest_find_label_prefix(GTK_WIDGET(p_dlg), "Saved 1 of 2"));
    g_assert_true(file_exists_in(c_dir, "bayer-enhanced.jpg"));
    g_assert_false(file_exists_in(c_dir, "other-enhanced.jpg"));
    char       *c_out = g_build_filename(c_dir, "bayer-enhanced.jpg", NULL);
@@ -9341,7 +9332,8 @@ test_slow_render_shows_the_pending_indicator(void) {
    ggtest_drain_main(100);
    g_assert_false(ggaze_window_enhance_busy_shown(fx.p_win));
    wait_for_busy(fx.p_win);
-   GtkWidget *p_state = find_label_prefix(find_panel(fx.p_win), "Unsaved");
+   GtkWidget *p_state =
+      ggtest_find_label_prefix(find_panel(fx.p_win), "Unsaved");
    g_assert_nonnull(p_state);
    g_assert_true(
       g_str_has_suffix(gtk_label_get_text(GTK_LABEL(p_state)), "rendering…"));

@@ -57,7 +57,6 @@ static gboolean    _has_navigator(EnhanceCtrl *p_ctrl);
 
 /* Forward decls of the internal state-machine functions. */
 static void     _sync_panel(EnhanceCtrl *p_ctrl);
-static void     _sync_save_target(EnhanceCtrl *p_ctrl);
 static void     _apply_async(EnhanceCtrl *p_ctrl);
 static void     _render(EnhanceCtrl *p_ctrl);
 static void     _adopt_snapshot(EnhanceCtrl *p_ctrl, const EditSnapshot *p_s);
@@ -1087,7 +1086,7 @@ _save_landed(EnhanceCtrl *p_ctrl, const _SaveReq *p_req, gboolean b_ok,
    }
    _sync_panel(p_ctrl); /* "Saving …" goes, whatever the outcome */
    /* The reserved name is on disk now, or free again: -1, -2 ... */
-   _sync_save_target(p_ctrl);
+   enhance_ctrl_refresh_save_target(p_ctrl);
 }
 
 /* Export completion. After a dispose (the window was closed over the
@@ -1173,8 +1172,9 @@ _save_launch(EnhanceCtrl *p_ctrl, _SaveReq *p_req) {
                                &p_req->t_xf, p_req->p_out, NULL, _save_done_cb,
                                p_req);
    g_ptr_array_unref(p_resolved);
-   _sync_panel(p_ctrl);       /* the state line: "Saving <name>…" */
-   _sync_save_target(p_ctrl); /* the next save gets the name after it */
+   _sync_panel(p_ctrl); /* the state line: "Saving <name>…" */
+   enhance_ctrl_refresh_save_target(
+      p_ctrl); /* the next save gets the name after it */
 }
 
 /* Export the previewed image with the enabled-preset chain to a non-colliding
@@ -1341,8 +1341,9 @@ _sync_history(EnhanceCtrl *p_ctrl) {
  * writes. It probes the folder for a free name, so it runs only when that
  * can change -- the panel opening, another file, a save landing -- not on
  * every state change. A no-op while the panel is closed. */
-static void
-_sync_save_target(EnhanceCtrl *p_ctrl) {
+void
+enhance_ctrl_refresh_save_target(EnhanceCtrl *p_ctrl) {
+   g_return_if_fail(p_ctrl != NULL);
    if (p_ctrl->p_save_target == NULL) {
       return;
    }
@@ -2642,7 +2643,7 @@ _retarget_panel(EnhanceCtrl *p_ctrl) {
       }
    }
    _sync_panel(p_ctrl);
-   _sync_save_target(p_ctrl);
+   enhance_ctrl_refresh_save_target(p_ctrl);
    _start_previews(p_ctrl);
 }
 
@@ -2655,7 +2656,7 @@ _open_panel(EnhanceCtrl *p_ctrl) {
    gtk_box_append(GTK_BOX(p_ctrl->p_ops->panel_slot(p_ctrl->p_host)),
                   p_ctrl->p_panel);
    _sync_panel(p_ctrl); /* the save-state line has no build-time text */
-   _sync_save_target(p_ctrl);
+   enhance_ctrl_refresh_save_target(p_ctrl);
    _start_previews(p_ctrl);
    _mode_changed(p_ctrl); /* the digits are live now; the hint bar shows */
    _scroll_to_selected(p_ctrl); /* a row past the fold stays selected */

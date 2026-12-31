@@ -375,3 +375,21 @@ ggtest_wait_for_view_at(const char *c_loc, GgazeWindow *p_win, int i_tex_w,
                         int i_tex_h) {
    return (_wait_view(c_loc, p_win, i_tex_w, i_tex_h, TRUE));
 }
+
+/* The first GtkLabel under p_root whose text starts with c_prefix. */
+GtkWidget *
+ggtest_find_label_prefix(GtkWidget *p_root, const char *c_prefix) {
+   if (GTK_IS_LABEL(p_root) &&
+       g_str_has_prefix(gtk_label_get_text(GTK_LABEL(p_root)), c_prefix)) {
+      return (p_root);
+   }
+   GtkWidget *p_child = gtk_widget_get_first_child(p_root);
+   while (p_child != NULL) {
+      GtkWidget *p_found = ggtest_find_label_prefix(p_child, c_prefix);
+      if (p_found != NULL) {
+         return (p_found);
+      }
+      p_child = gtk_widget_get_next_sibling(p_child);
+   }
+   return (NULL);
+}

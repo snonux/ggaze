@@ -204,6 +204,8 @@ GdkTexture *ggtest_viewer_texture(GgazeWindow *p_win);
  * item would. Ten suites carried a copy each (2p4). */
 void ggtest_fire(GgazeWindow *p_win, const char *c_action);
 
+GtkWidget *ggtest_find_label_prefix(GtkWidget *p_root, const char *c_prefix);
+
 /* Depth-first search for a GtkButton labelled c_label below p_root. */
 GtkWidget *ggtest_find_button(GtkWidget *p_root, const char *c_label);
 

@@ -471,6 +471,9 @@ void enhance_ctrl_save_async(EnhanceCtrl *p_ctrl, EnhanceSaveDoneFn fn_done,
  * failure. */
 gboolean enhance_ctrl_can_save(EnhanceCtrl *p_ctrl);
 
+/* Update the open panel after a batch may have taken its next filename. */
+void enhance_ctrl_refresh_save_target(EnhanceCtrl *p_ctrl);
+
 /* --- choke points --- */
 /* The navigator "changed" choke point -- and an open's, which replaces the
  * navigator without that signal firing for the new file (window.c

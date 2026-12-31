@@ -2247,6 +2247,17 @@ _action_enhance_save(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    enhance_ctrl_save_async(p_win->p_enhance_ctrl, NULL, NULL);
 }
 
+/* A batch can take the name shown under Save. Refresh once when the
+ * user returns to the editor, including after stopping a partial batch. */
+static void
+_batch_unmapped(GtkWidget *p_dialog, gpointer p_data) {
+   (void)p_dialog;
+   GgazeWindow *p_win = GGAZE_WINDOW(p_data);
+   if (!p_win->b_disposed) {
+      enhance_ctrl_refresh_save_target(p_win->p_enhance_ctrl);
+   }
+}
+
 static void
 _action_batch_export(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    (void)p_v;
@@ -2271,6 +2282,8 @@ _action_batch_export(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    _stop_slideshow_for_nav(p_win);
    g_object_add_weak_pointer(G_OBJECT(p_win->p_batch),
                              (gpointer *)&p_win->p_batch);
+   g_signal_connect_object(p_win->p_batch, "unmap", G_CALLBACK(_batch_unmapped),
+                           p_win, 0);
    gtk_window_present(p_win->p_batch);
 }
 

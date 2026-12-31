@@ -1085,6 +1085,8 @@ test_jpeg_batch(void) {
    g_assert_true(g_file_query_exists(p_new, NULL));
    g_assert_true(g_file_query_exists(p_other, NULL));
    g_assert_false(g_file_query_exists(p_skip, NULL));
+   g_assert_nonnull(
+      ggtest_find_label_prefix(GTK_WIDGET(p_win), "as plain-enhanced-2.jpg"));
    assert_batch_brightness(p_src, p_new, p_dir);
    char *c_contents = NULL;
    g_assert_true(
