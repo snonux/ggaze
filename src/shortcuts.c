@@ -186,8 +186,12 @@ static const ShortcutEntry SHORTCUTS[] = {
     "View"},
    {GDK_KEY_KP_Enter, 0, "win.enter-large", "Open highlighted image (grid)",
     "View"},
-   {GDK_KEY_f, 0, "win.fullscreen", "Fullscreen", "View"},
-   {GDK_KEY_F11, 0, "win.fullscreen", "Fullscreen", "View"},
+   {GDK_KEY_f, 0, "win.fullscreen",
+    "Toggle fullscreen (Esc and Back stay fullscreen)", "View",
+    .c_label = "Fullscreen"},
+   {GDK_KEY_F11, 0, "win.fullscreen",
+    "Toggle fullscreen (Esc and Back stay fullscreen)", "View",
+    .c_label = "Fullscreen"},
    {GDK_KEY_S, GDK_SHIFT_MASK, "win.slideshow", "Start / stop slideshow",
     "View"},
    {GDK_KEY_F5, 0, "win.slideshow", "Start / stop slideshow", "View"},
@@ -633,16 +637,16 @@ static const ShortcutEntry SHORTCUTS[] = {
     * preview (x reverts; the gate asks on navigate / quit). */
    {GDK_KEY_Escape, 0, "win.back",
     "Back one step without quitting (loupe, slideshow, tool, panel, "
-    "fullscreen, filename filter, marked only, marks, grid or parent folder)",
+    "filename filter, marked only, marks, grid or parent folder)",
     "General", _PANEL_HINT(SHORTCUTS_HINT_CLOSE, 91),
     .c_label = "Back one step"},
    {GDK_KEY_BackSpace, 0, "win.parent-folder",
-    "Close loupe / stop slideshow / cancel tool / close panel / leave "
-    "fullscreen / back to grid (keeps marks) / parent folder (grid)",
+    "Close loupe / stop slideshow / cancel tool / close panel / "
+    "back to grid (keeps marks) / parent folder (grid)",
     "General", .c_label = "Back / parent folder"},
    {GDK_KEY_Up, GDK_ALT_MASK, "win.parent-folder",
-    "Close loupe / stop slideshow / cancel tool / close panel / leave "
-    "fullscreen / back to grid (keeps marks) / parent folder (grid)",
+    "Close loupe / stop slideshow / cancel tool / close panel / "
+    "back to grid (keeps marks) / parent folder (grid)",
     "General"},
 #define _PREF_TITLE                                                            \
    "Preferences → Commands for relative move destinations (./Keep)"

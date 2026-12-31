@@ -117,12 +117,13 @@ struct _GgazeWindow {
                                 * to it from its sub-folders, never above */
    GtkLabel  *p_prev_key;      /* header badges follow the active key mode */
    GtkLabel  *p_next_key;
-   GtkWidget *p_menu_btn;     /* header-bar main menu (F10) */
-   GtkWidget *p_menu_slot;    /* home of the button outside fullscreen */
-   GtkWidget *p_menu_moves;   /* configured direct moves in F10 (borrowed) */
-   GtkWidget *p_header;       /* the header bar; its title widget is the
-                               * name-filter entry while that prompt is open */
-   GtkWidget *p_filter_entry; /* GtkSearchEntry (owned ref); `/` focuses it */
+   GtkWidget *p_menu_btn;      /* header-bar main menu (F10) */
+   GtkWidget *p_full_controls; /* fullscreen toggle and menu over the view */
+   GtkWidget *p_menu_slot;     /* home of the button outside fullscreen */
+   GtkWidget *p_menu_moves;    /* configured direct moves in F10 (borrowed) */
+   GtkWidget *p_header;        /* the header bar; its title widget is the
+                                * name-filter entry while that prompt is open */
+   GtkWidget *p_filter_entry;  /* GtkSearchEntry (owned ref); `/` focuses it */
    GtkEventController *p_shortcuts; /* the global key table's controller,
                                      * borrowed from the window, owned while
                                      * b_keys_paused (taken off the window
@@ -1944,7 +1945,7 @@ _action_info(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
  * Esc NEVER discards an edit (6i2). It used to, one press after closing
  * the panel, with no prompt -- the most common "back out" key silently
  * threw work away. Now the edit survives every Esc: dropping it is x
- * (explicit, in the panel), and moving away or quitting still goes
+ * (explicit, in large view), and moving away or quitting still goes
  * through the Save/Discard/Cancel gate. */
 #if GGAZE_HAVE_GEGL
 /* The edit-side steps of Esc, in order: cancel a tool, close the panel.
@@ -1996,10 +1997,6 @@ _back_view_step(GgazeWindow *p_win) {
       return (TRUE);
    }
 #endif
-   if (gtk_window_is_fullscreen(GTK_WINDOW(p_win))) {
-      gtk_window_unfullscreen(GTK_WINDOW(p_win));
-      return (TRUE);
-   }
    return (FALSE);
 }
 
@@ -4952,7 +4949,9 @@ static const char _GGAZE_CSS[] =
    "  padding: 6px 12px;\n"
    "}\n"
    ".ggaze-hint-bar button { padding: 3px 8px; }\n"
-   ".ggaze-full-menu:not(:hover):not(:focus-within) > button { opacity: 0; }\n";
+   ".ggaze-full-menu:not(:hover):not(:focus-within) > button, "
+   ".ggaze-full-menu:not(:hover):not(:focus-within) > menubutton > button "
+   "{ opacity: 0; }\n";
 
 /* A pill over the view: a spinner and c_text, centred horizontally, hidden
  * until someone shows it. It takes no clicks, so it never steals a drag or
@@ -5762,22 +5761,26 @@ _fullscreen_changed(GgazeWindow *p_win) {
    if (!b_full && p_win->p_help_overlay != NULL) {
       _close_help(p_win);
    }
-   if (b_full == (gtk_widget_get_parent(p_btn) == p_win->p_overlay)) {
+   if (b_full == (p_win->p_full_controls != NULL)) {
       return;
    }
    gtk_menu_button_popdown(GTK_MENU_BUTTON(p_btn));
    g_object_ref(p_btn);
    if (b_full) {
       gtk_box_remove(GTK_BOX(p_win->p_menu_slot), p_btn);
-      gtk_widget_set_halign(p_btn, GTK_ALIGN_END);
-      gtk_widget_set_valign(p_btn, GTK_ALIGN_START);
-      gtk_widget_add_css_class(p_btn, "ggaze-full-menu");
-      gtk_overlay_add_overlay(GTK_OVERLAY(p_win->p_overlay), p_btn);
+      GtkWidget *p_bar       = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+      p_win->p_full_controls = p_bar;
+      gtk_widget_set_halign(p_bar, GTK_ALIGN_END);
+      gtk_widget_set_valign(p_bar, GTK_ALIGN_START);
+      gtk_widget_add_css_class(p_bar, "ggaze-full-menu");
+      gtk_box_append(GTK_BOX(p_bar),
+                     _header_button("view-restore-symbolic", "win.fullscreen"));
+      gtk_box_append(GTK_BOX(p_bar), p_btn);
+      gtk_overlay_add_overlay(GTK_OVERLAY(p_win->p_overlay), p_bar);
    } else {
-      gtk_overlay_remove_overlay(GTK_OVERLAY(p_win->p_overlay), p_btn);
-      gtk_widget_remove_css_class(p_btn, "ggaze-full-menu");
-      gtk_widget_set_halign(p_btn, GTK_ALIGN_FILL);
-      gtk_widget_set_valign(p_btn, GTK_ALIGN_FILL);
+      GtkWidget *p_bar = g_steal_pointer(&p_win->p_full_controls);
+      gtk_box_remove(GTK_BOX(p_bar), p_btn);
+      gtk_overlay_remove_overlay(GTK_OVERLAY(p_win->p_overlay), p_bar);
       gtk_box_append(GTK_BOX(p_win->p_menu_slot), p_btn);
    }
    g_object_unref(p_btn);

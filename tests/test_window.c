@@ -1181,7 +1181,10 @@ test_fullscreen_help(void) {
    g_assert_false(has_ggaze_shortcuts(GTK_WIDGET(p_win)));
    ggtest_fire(p_win, "win.shortcuts");
    g_assert_true(has_ggaze_shortcuts(GTK_WIDGET(p_win)));
+   ggtest_fire(p_win, "win.back");
    g_assert_true(gtk_window_is_fullscreen(GTK_WINDOW(p_win)));
+   ggtest_fire(p_win, "win.fullscreen");
+   g_assert_false(gtk_window_is_fullscreen(GTK_WINDOW(p_win)));
    gtk_window_destroy(GTK_WINDOW(p_win));
    ggtest_drain_main(50);
 }

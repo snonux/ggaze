@@ -816,19 +816,22 @@ test_backspace_fullscreen(void) {
       g_assert_nonnull(p_search);
       g_assert_true(gtk_widget_get_mapped(p_search));
       g_signal_emit_by_name(p_search, "stop-search");
-      press_key(p_win, GDK_KEY_BackSpace, 0);
+      const guint a_keys[] = {GDK_KEY_BackSpace, GDK_KEY_Escape, GDK_KEY_Up};
+      for (guint i = 0; i < G_N_ELEMENTS(a_keys); i++) {
+         press_key(p_win, a_keys[i], i == 2 ? GDK_ALT_MASK : 0);
+         ggtest_drain_main(200);
+         g_assert_true(gtk_window_is_fullscreen(GTK_WINDOW(p_win)));
+         g_assert_cmpstr(
+            gtk_stack_get_visible_child_name(ggaze_window_get_stack(p_win)), ==,
+            "grid");
+         press_key(p_win, GDK_KEY_Return, 0);
+      }
+      press_key(p_win, GDK_KEY_F11, 0);
       for (guint u = 0; u < 2000 && gtk_window_is_fullscreen(GTK_WINDOW(p_win));
            u++) {
          ggtest_drain_main(1);
       }
       g_assert_false(gtk_window_is_fullscreen(GTK_WINDOW(p_win)));
-      g_assert_cmpstr(
-         gtk_stack_get_visible_child_name(ggaze_window_get_stack(p_win)), ==,
-         "large");
-      press_key(p_win, GDK_KEY_BackSpace, 0);
-      g_assert_cmpstr(
-         gtk_stack_get_visible_child_name(ggaze_window_get_stack(p_win)), ==,
-         "grid");
    }
    gtk_window_destroy(GTK_WINDOW(p_win));
    ggtest_drain_main(300);
