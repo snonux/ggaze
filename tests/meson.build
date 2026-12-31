@@ -604,6 +604,15 @@ test_viewload = executable(
 )
 test('viewload', test_viewload, suite : 'unit', env : fixtures_env)
 
+# Opt-in timing tool. Never read a user's photo directory in a test run.
+executable('bench_browse',
+   ['bench_browse.c', ggaze_conf_h],
+   include_directories : [inc, src_inc],
+   dependencies : ggaze_deps,
+   link_with : ggaze_lib,
+   build_by_default : false,
+   install : false)
+
 # fileops: the trash / delete / move / undo policy over temp folders with a
 # fake report sink (no display). Links the helpers for wait_until.c (plain
 # GLib): the drain-tick case waits for the main loop to apply the worker's

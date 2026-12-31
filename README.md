@@ -238,6 +238,22 @@ gegl04-devel babl-devel lcms2-devel      # gegl: the edit panel (lcms2 comes
 `gegl04-devel` is the GEGL 0.4 package on Fedora (there is no `gegl-devel`
 on Fedora 40).
 
+## Measure browsing speed
+
+After a release build, use a photo and a folder from your own shoot.
+
+```sh
+ninja -C build-release tests/bench_browse
+build-release/tests/bench_browse ~/Downloads/Camera/IMG_0001.jpg
+build-release/tests/bench_browse ~/Downloads/Camera/
+```
+
+The read-only benchmark reports median times for seven runs after a
+warm-up. A file measures a fresh 256 px thumbnail and a full decode.
+A folder measures listing and natural sorting. These timings exclude
+GTK rendering, thumbnail cache writes and prefetching. The operating
+system may cache the file bytes between runs.
+
 ## Documentation
 
 The full design lives in `docs/`:
