@@ -339,9 +339,27 @@ test_invalid_lookup_stamp_never_fresh(void) {
    file_fx_close(&fx);
 }
 
+static void
+test_stamp_survives_eviction(void) {
+   FileFx fx;
+   file_fx_open(&fx, "one");
+   GdkTexture *p_reload = mk_tex();
+   g_assert_false(texturecache_same_stamp(fx.p_tex, p_reload));
+   texturecache_clear(fx.p_cache);
+   texturecache_put(fx.p_cache, fx.p_file, p_reload);
+   g_assert_true(texturecache_same_stamp(fx.p_tex, p_reload));
+   write_in_place(fx.c_path, "different");
+   texturecache_put(fx.p_cache, fx.p_file, p_reload);
+   g_assert_false(texturecache_same_stamp(fx.p_tex, p_reload));
+   g_object_unref(p_reload);
+   file_fx_close(&fx);
+}
+
 int
 main(int i_argc, char **c_argv) {
    g_test_init(&i_argc, &c_argv, NULL);
+   g_test_add_func("/texturecache/stamp_survives_eviction",
+                   test_stamp_survives_eviction);
    g_test_add_func("/texturecache/cap_and_evict", test_cap_and_evict);
    g_test_add_func("/texturecache/lru_order", test_lru_order);
    g_test_add_func("/texturecache/replace_and_miss", test_replace_and_miss);

@@ -40,6 +40,10 @@ typedef struct {
 void     texturecache_stamp_read(GFile *p_file, TextureStamp *p_stamp);
 gboolean texturecache_stamp_matches(GFile *p_file, const TextureStamp *p_stamp);
 
+/* For two decodes of the same path, even after eviction. TRUE only
+ * when both carry the same valid pre-decode stamp from their last put. */
+gboolean texturecache_same_stamp(GdkTexture *p_a, GdkTexture *p_b);
+
 TextureCache *texturecache_new(guint u_cap);
 void          texturecache_delete(TextureCache *p_cache);
 

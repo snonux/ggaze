@@ -794,6 +794,8 @@ static void
 _learn_original(EnhanceCtrl *p_ctrl, GdkTexture *p_tex) {
    gboolean b_replaced =
       p_ctrl->p_orig_tex != NULL && p_ctrl->p_orig_tex != p_tex;
+   gboolean b_rewritten =
+      b_replaced && !texturecache_same_stamp(p_ctrl->p_orig_tex, p_tex);
    if (b_replaced) {
       /* A NEW decode of the file replaces a known one: the file may have
        * been rewritten since the managed original was fetched from it, so
@@ -812,7 +814,7 @@ _learn_original(EnhanceCtrl *p_ctrl, GdkTexture *p_tex) {
    }
    _note_orig_size(p_ctrl, gdk_texture_get_width(p_tex),
                    gdk_texture_get_height(p_tex));
-   if (b_replaced) {
+   if (b_rewritten) {
       /* A reload can beat the monitor's debounce. Its rescan will see
        * this decode cached, so handle the replacement here too. */
       _rerender_rewritten(p_ctrl);

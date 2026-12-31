@@ -112,6 +112,15 @@ _stamp_equal(const TextureStamp *p_a, const TextureStamp *p_b) {
            p_a->u_inode == p_b->u_inode);
 }
 
+#define STAMP_KEY "ggaze-texture-stamp"
+
+gboolean
+texturecache_same_stamp(GdkTexture *p_a, GdkTexture *p_b) {
+   const TextureStamp *p_old = g_object_get_data(G_OBJECT(p_a), STAMP_KEY);
+   const TextureStamp *p_new = g_object_get_data(G_OBJECT(p_b), STAMP_KEY);
+   return (p_old != NULL && p_new != NULL && _stamp_equal(p_old, p_new));
+}
+
 gboolean
 texturecache_stamp_matches(GFile *p_file, const TextureStamp *p_stamp) {
    TextureStamp t_now;
@@ -246,6 +255,11 @@ texturecache_put_stamped(TextureCache *p_cache, GFile *p_file,
    g_return_if_fail(G_IS_FILE(p_file));
    g_return_if_fail(GDK_IS_TEXTURE(p_tex));
 
+   /* The editor may still hold the previous decode after the LRU
+    * dropped it. Keep the stamp with the pixels to avoid another stat. */
+   g_object_set_data_full(G_OBJECT(p_tex), STAMP_KEY,
+                          p_stamp ? g_memdup2(p_stamp, sizeof(*p_stamp)) : NULL,
+                          g_free);
    CacheEntry *p_e = (CacheEntry *)g_hash_table_lookup(p_cache->p_map, p_file);
    if (p_e != NULL) {
       /* Replace the texture and its stamp; keep MRU position fresh. */
