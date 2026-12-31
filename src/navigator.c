@@ -419,17 +419,17 @@ _restore_cursor(Navigator *p_nav, GFile *p_keep, gint i_old) {
 /* Prune marks (and the `V` range anchor) whose file left the listing, so
  * mark-based ops never target paths that no longer exist. */
 static void
-_prune_marks(Navigator *p_nav) {
+_prune_marks(Navigator *p_nav, GHashTable *p_listed) {
    GHashTableIter iter;
    gpointer       p_key;
    g_hash_table_iter_init(&iter, p_nav->p_marks);
    while (g_hash_table_iter_next(&iter, &p_key, NULL)) {
-      if (_find_index_by_file(p_nav, (GFile *)p_key) < 0) {
+      if (!g_hash_table_contains(p_listed, p_key)) {
          g_hash_table_iter_remove(&iter);
       }
    }
    if (p_nav->p_last_mark != NULL &&
-       _find_index_by_file(p_nav, p_nav->p_last_mark) < 0) {
+       !g_hash_table_contains(p_listed, p_nav->p_last_mark)) {
       g_clear_object(&p_nav->p_last_mark);
    }
 }
@@ -554,13 +554,13 @@ _reconcile_removed(Navigator *p_nav, GPtrArray *p_old, GHashTable *p_listed) {
    p_nav->p_files = p_out;
 }
 
-/* After a re-read: put the placeholders of the files removed this session
- * (and of those whose removal is on its way) back into the new listing.
- * p_old is the listing being replaced. Nothing to do -- and no set to
- * build -- for a folder nothing was removed from. */
+/* Use one set of the files on disk for both marks and placeholders. A
+ * linear search per mark would make each monitor refresh during a batch
+ * export quadratic. Prune before adding placeholders back to the list. */
 static void
-_keep_removed_listed(Navigator *p_nav, GPtrArray *p_old) {
-   if (g_hash_table_size(p_nav->p_removed) == 0 &&
+_reconcile_listing(Navigator *p_nav, GPtrArray *p_old) {
+   if (g_hash_table_size(p_nav->p_marks) == 0 &&
+       g_hash_table_size(p_nav->p_removed) == 0 &&
        g_hash_table_size(p_nav->p_pending) == 0) {
       return;
    }
@@ -569,6 +569,7 @@ _keep_removed_listed(Navigator *p_nav, GPtrArray *p_old) {
    for (guint u_i = 0; u_i < p_nav->p_files->len; u_i++) {
       g_hash_table_add(p_listed, g_ptr_array_index(p_nav->p_files, u_i));
    }
+   _prune_marks(p_nav, p_listed);
    _remove_vanished_pending(p_nav, p_old, p_listed);
    _reconcile_removed(p_nav, p_old, p_listed);
    g_hash_table_unref(p_listed);
@@ -715,8 +716,7 @@ _relist(Navigator *p_nav) {
    p_nav->p_files =
       g_ptr_array_new_with_free_func((GDestroyNotify)g_object_unref);
    _commit_entries(p_nav, p_entries);
-   _prune_marks(p_nav);
-   _keep_removed_listed(p_nav, p_old);
+   _reconcile_listing(p_nav, p_old);
    _restore_cursor(p_nav, p_keep, i_old);
    _rebuild_shown(p_nav);
    _clamp_to_shown(p_nav);

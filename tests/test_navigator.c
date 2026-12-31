@@ -1650,10 +1650,14 @@ test_pending_removal_keeps_placeholder(void) {
    Navigator *p_nav  = navigator_new(p_dirf, GGAZE_SORT_NAME, TRUE, TRUE);
    navigator_set_current_file(p_nav, p_b);
 
+   navigator_toggle_mark(p_nav, p_b); /* range anchor */
+   navigator_mark_all(p_nav);
    navigator_set_removal_pending(p_nav, p_b, TRUE);
    navigator_rescan(p_nav); /* still on disk: listed like any other */
    g_assert_false(navigator_is_removed(p_nav, p_b));
    g_assert_cmpuint(navigator_get_remaining(p_nav), ==, 3);
+   g_assert_cmpuint(navigator_get_mark_count(p_nav), ==, 3);
+   g_assert_true(g_file_equal(navigator_get_last_mark(p_nav), p_b));
 
    g_assert_true(g_file_delete(p_b, NULL, NULL)); /* the worker got to it */
    navigator_rescan(p_nav);                       /* ... and a re-read first */
@@ -1661,6 +1665,10 @@ test_pending_removal_keeps_placeholder(void) {
    assert_name(navigator_get_file(p_nav, 1), "b.jpg"); /* where it was */
    g_assert_true(navigator_is_removed(p_nav, p_b));
    g_assert_cmpuint(navigator_get_remaining(p_nav), ==, 2);
+   /* Reinstating a placeholder must never keep it in the target set. */
+   g_assert_cmpuint(navigator_get_mark_count(p_nav), ==, 2);
+   g_assert_false(navigator_is_marked(p_nav, p_b));
+   g_assert_null(navigator_get_last_mark(p_nav));
    /* The cursor is left for whoever applies the removal to move. */
    g_assert_cmpint(navigator_get_current_index(p_nav), ==, 1);
 
