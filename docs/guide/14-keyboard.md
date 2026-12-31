@@ -8,7 +8,9 @@ preset. With the crop tool active it moves the rectangle down.
 
 ## Ask ggaze
 
-Press `?` or `F1`. Search for `move destinations` and you'll see
+Click **?** in the header or press `?` or `F1`. You can also choose
+**Help · Keyboard shortcuts and mouse** from the menu.
+Search for `move destinations` and you'll see
 how to set them up as well as which keys move the photos.
 
 ![Keyboard help showing the setup steps and direct destination keys](images/help-move.webp)
@@ -22,6 +24,12 @@ If you want to run the command, use `F10`. Search by name or key.
 Use `Ctrl+n` or `Down` to focus a result. Once a row has focus,
 `j` and `k` move between results too. `Enter` runs the highlighted
 action. `Esc` closes either search.
+
+The `m`, `e` and `!` choosers have a different layout. Click an entry
+or press its displayed key. Use `j` and `k` or the down and up arrows
+to move, then `Enter` or `Space` to choose. If a long list assigns
+`j` or `k` to a row, pressing that letter chooses it immediately.
+Use the arrows in that case. Search help for `chooser` for a reminder.
 
 ## Find and inspect
 
@@ -50,6 +58,7 @@ explicitly. Caps Lock alone doesn't select the shifted action.
 |---|---|
 | `v`, `Shift+v`, `Ctrl+a` | Toggle one mark, mark a range, mark the listing |
 | `Ctrl+m` | Show marked photos only or return to the full listing |
+| `Ctrl+Shift+a` | Clear all marks, including hidden ones, and leave marked-only review |
 | `m`, `Alt+1` through `Alt+9` | Choose a destination, or move immediately |
 | `d` or `Delete` | Trash |
 | `u` or `Ctrl+z` outside the editor | Undo the last trash or move |
@@ -84,12 +93,19 @@ use `Alt+s` to save, `Alt+d` to discard or `Alt+c` to stay.
 
 ## Mouse and touch
 
+- **Main menu** — right-click the grid or photo, even in fullscreen.
+  Choose an action or scroll to **Help**. Search help for `mouse`
+  to see the keys alongside the gestures.
+
+![Mouse and touch gestures alongside their keyboard equivalents](images/help-mouse.webp)
+
 - **Grid** — middle-click a picture to toggle a mark.
 - **Large view** — double-click to switch between fit and actual size.
   Drag to pan. Middle-click for fullscreen. Change the wheel action
   in [General](13-settings.md#general).
 - **Loupe and tools** — click or drag to move the magnifier, adjust
-  the crop or set the angle. Finish the tool before double-clicking.
+  the crop or set the angle. Use **Apply** or **Cancel** below the
+  picture. Hold **Original** in the editor to compare with the preview.
 - **Touchscreen** — pinch around the detail you want to inspect. Move
   both fingers together to pan. Tap with two fingers for the info card.
   A touchpad pinch also works under Wayland.

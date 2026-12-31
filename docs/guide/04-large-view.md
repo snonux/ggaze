@@ -68,6 +68,13 @@ click also goes in and out of fullscreen.
 
 ![The fitted mountain scene in fullscreen without the header](images/fullscreen.webp)
 
+Right-click the picture or press `F10` to get the menu back without
+leaving fullscreen. You can also move the pointer to the top right
+of the picture to reveal the menu button. Choose **Fullscreen** again
+to return to the window. This also works from the fullscreen grid.
+
+![The action menu open over the fullscreen picture](images/fullscreen-menu.webp)
+
 To show someone just your favourites, mark them, turn on `Ctrl+m`
 and press `F5` or `Shift+s`. The slideshow opens large and changes
 pictures every three seconds by default. Change the interval in

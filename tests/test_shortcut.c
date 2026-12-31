@@ -409,6 +409,11 @@ test_photo_help(void) {
    GtkWidget   *p_root = gtk_window_get_child(p_help);
    GtkEditable *p_query =
       GTK_EDITABLE(find_visible(p_root, GTK_TYPE_SEARCH_ENTRY, NULL));
+   gtk_editable_set_text(p_query, "mouse");
+   g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "F10"));
+   g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "v"));
+   gtk_editable_set_text(p_query, "chooser");
+   g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "Enter / Space"));
    gtk_editable_set_text(p_query, "marked only");
    g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "Ctrl+m"));
    gtk_editable_set_text(p_query, "relative ./Keep");
@@ -443,6 +448,9 @@ test_photo_menu(void) {
    GtkWidget   *p_root = gtk_popover_get_child(p_pop);
    GtkEditable *p_query =
       GTK_EDITABLE(find_visible(p_root, GTK_TYPE_SEARCH_ENTRY, NULL));
+   gtk_editable_set_text(p_query, "help");
+   g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL,
+                                 "Help · Keyboard shortcuts and mouse"));
    gtk_editable_set_text(p_query, "relative destination");
    g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "Preferences"));
    gtk_editable_set_text(p_query, "marked only");
@@ -551,7 +559,8 @@ test_fuzzy_search(void) {
    g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "No matches"));
 #endif
    gtk_editable_set_text(GTK_EDITABLE(p_entry), "kyb shrt");
-   g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "Keyboard shortcuts"));
+   g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL,
+                                 "Help · Keyboard shortcuts and mouse"));
    g_assert_null(find_visible(p_root, GTK_TYPE_LABEL, "Quit"));
    gtk_window_destroy(GTK_WINDOW(p_win));
 }
@@ -580,6 +589,7 @@ test_help_window_from_table(void) {
    /* Base actions (57), search (6), confirmations and About (6),
     * Preferences (19), plus the optional groups below. */
    guint u_rows = 57 + 6 + 6 + 19 + 3; /* move setup */
+   u_rows += 1 + 10 + 6; /* clear marks, mouse and touch, choosers */
 #if GGAZE_HAVE_RAW
    u_rows += 2; /* open and reveal pairs */
 #if GGAZE_HAVE_GEGL
@@ -588,6 +598,7 @@ test_help_window_from_table(void) {
 #endif
 #if GGAZE_HAVE_GEGL
    u_rows += 31 + 3 + 2 + 4; /* edits, save prompt, settings, JPEG batch */
+   u_rows += 3;              /* compare and tool gestures */
 #endif
    g_assert_cmpuint(count_help_rows(GTK_WIDGET(p_w)), ==, u_rows);
    g_assert_true(help_has_group(GTK_WIDGET(p_w), "Navigation"));
@@ -763,6 +774,22 @@ test_backspace_fullscreen(void) {
    if (!gtk_window_is_fullscreen(GTK_WINDOW(p_win))) {
       g_test_skip("Window manager did not acknowledge fullscreen");
    } else {
+      press_key(p_win, GDK_KEY_F10, 0);
+      ggtest_drain_main(200);
+      GtkWidget *p_focus = gtk_root_get_focus(GTK_ROOT(p_win));
+      GtkWidget *p_menu  = gtk_widget_get_ancestor(p_focus, GTK_TYPE_POPOVER);
+      g_assert_nonnull(p_menu);
+      g_assert_true(gtk_widget_get_mapped(p_menu));
+      gtk_popover_popdown(GTK_POPOVER(p_menu));
+      ggtest_drain_main(200);
+      press_key(p_win, GDK_KEY_slash, 0);
+      ggtest_drain_main(100);
+      p_focus = gtk_root_get_focus(GTK_ROOT(p_win));
+      GtkWidget *p_search =
+         gtk_widget_get_ancestor(p_focus, GTK_TYPE_SEARCH_ENTRY);
+      g_assert_nonnull(p_search);
+      g_assert_true(gtk_widget_get_mapped(p_search));
+      g_signal_emit_by_name(p_search, "stop-search");
       press_key(p_win, GDK_KEY_BackSpace, 0);
       for (guint u = 0; u < 2000 && gtk_window_is_fullscreen(GTK_WINDOW(p_win));
            u++) {
@@ -900,6 +927,12 @@ test_grid_keys_delivered(void) {
    g_assert_false(title_has(p_win, "marked"));
    g_assert_true(deliver_key(p_win, GDK_KEY_a, GDK_CONTROL_MASK));
    g_assert_true(title_has(p_win, "17 marked"));
+   /* GtkFlowBox owns Ctrl+Shift+a too. Catch it before the cell can
+    * consume it without clearing ggaze's marks. */
+   g_assert_true(offer_key(GTK_WIDGET(p_win), GTK_PHASE_CAPTURE, GDK_KEY_A,
+                           GDK_CONTROL_MASK | GDK_SHIFT_MASK));
+   g_assert_false(title_has(p_win, "marked"));
+   g_assert_true(deliver_key(p_win, GDK_KEY_a, GDK_CONTROL_MASK));
    press_key(p_win, GDK_KEY_Escape, 0);
    g_assert_false(title_has(p_win, "marked"));
 
@@ -986,6 +1019,22 @@ test_menu_keys(void) {
    g_assert_false(gtk_widget_get_mapped(p_pop));
    g_assert_cmpuint(marked_cells(p_grid), ==, 1);
    g_assert_true(gtk_widget_is_ancestor(gtk_root_get_focus(p_root), p_grid));
+   press_key(p_win, GDK_KEY_F10, 0);
+   GtkWidget *p_clear = find_action_button(p_pop, "win.clear-marks");
+   g_assert_nonnull(p_clear);
+   g_assert_nonnull(find_visible(p_clear, GTK_TYPE_LABEL, "Ctrl+Shift+a"));
+   g_assert_nonnull(find_action_button(p_pop, "win.back"));
+   g_signal_emit_by_name(p_clear, "clicked");
+   ggtest_drain_main(200);
+   g_assert_cmpuint(marked_cells(p_grid), ==, 0);
+   press_key(p_win, GDK_KEY_v, 0);
+   press_key(p_win, GDK_KEY_m, GDK_CONTROL_MASK);
+   g_assert_cmpuint(marked_cells(p_grid), ==, 1);
+   g_assert_true(offer_key(GTK_WIDGET(p_win), GTK_PHASE_CAPTURE, GDK_KEY_A,
+                           GDK_CONTROL_MASK | GDK_SHIFT_MASK));
+   g_assert_cmpuint(marked_cells(p_grid), ==, 0);
+   g_assert_null(
+      strstr(gtk_window_get_title(GTK_WINDOW(p_win)), "Marked only"));
    gtk_window_destroy(GTK_WINDOW(p_win));
    ggtest_drain_main(100);
    ggtest_cleanup_temp_dir(c_dir);
@@ -1091,6 +1140,10 @@ test_header_buttons_do_not_take_focus(void) {
    GtkWidget *p_next = find_action_button(p_bar, "win.next");
    g_assert_nonnull(find_visible(p_next, GTK_TYPE_LABEL, "l"));
    g_assert_nonnull(find_visible(p_bar, GTK_TYPE_LABEL, "F10"));
+   GtkWidget *p_help = find_action_button(p_bar, "win.shortcuts");
+   g_assert_nonnull(p_help);
+   g_assert_nonnull(find_visible(p_help, GTK_TYPE_LABEL, "?"));
+   g_assert_nonnull(strstr(gtk_widget_get_tooltip_text(p_help), "F1"));
    g_assert_cmpstr(shortcuts_global_action(GDK_KEY_F2, 0), ==, "win.about");
    g_assert_cmpstr(shortcuts_global_action(GDK_KEY_z, 0), ==, "win.loupe");
    gtk_window_destroy(GTK_WINDOW(p_win));

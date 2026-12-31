@@ -18,6 +18,10 @@ You can also middle-click a thumbnail. In large view, watch the title.
 **3 marked** tells you the size of the whole set. A tick beside the
 count tells you the picture you're looking at belongs to it.
 
+On a two-button mouse, left-click a thumbnail to select it, then
+right-click for the menu and choose **Mark / unmark**. Right-click
+opens the menu for the existing selection. Check the highlight first.
+
 ## A run of pictures
 
 | What you want | What to do |
@@ -56,7 +60,10 @@ three photos and type `/sea`, you might see one photo and still have
 
 To check the whole set, close any active tool or search, clear the
 name filter with `Esc` and turn on marked-only review if needed.
-To start from scratch, press `Esc` in steps. Watch the title. The name
+To clear every mark in one go, choose **Clear all marks** in the
+menu or press `Ctrl+Shift+a`. This leaves marked-only review and
+keeps your filename filter. To start from scratch, press `Esc` in
+steps. Watch the title. The name
 filter goes first, then marked-only review, then the marks themselves.
 
 `t` switches between grid and large view without clearing marks.

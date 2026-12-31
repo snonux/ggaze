@@ -13,8 +13,9 @@ If you're here to speed up a familiar job, jump to
 [moving them straight to a subfolder](06-moving.md#move-in-one-keystroke)
 or [enhancing several JPEGs together](10-batch.md#batch-enhance-jpegs).
 
-In ggaze, press `?` to look up a key and `F10` to find and run a
-command. This book shows a build with all optional features enabled.
+In ggaze, click **?** or press `F1` to look up a key or gesture.
+Right-click a photo or press `F10` to find and run a command. This book
+shows a build with all optional features enabled.
 
 ## Contents
 

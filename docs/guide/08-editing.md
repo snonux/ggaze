@@ -55,7 +55,8 @@ you forget which keys are active.
 
 ## Before and after
 
-Hold `Space` to see the original. Release to see the edit again.
+Hold `Space` or press and hold **Original** at the top of the edit
+panel to see the original. Release to see the edit again.
 The position and magnification stay put, even under the loupe. Try
 this on the skyline or a face to see exactly what changed.
 

@@ -79,10 +79,13 @@ The keys of the edit panel and of the crop and straighten tools work only
 while that panel or tool is on screen; they are absent from a build
 without GEGL.
 .PP
-Press \fB?\fR or \fBF1\fR to search the shortcuts, or \fBF10\fR to search
-the action menu. Type letters in order, skipping any in between.
+Click the \fB?\fR button or press \fB?\fR or \fBF1\fR to search help.
+Search for \fBmouse\fR to see gestures alongside their keys.
+Right-click the grid or photo, even in fullscreen, or press \fBF10\fR
+to search the action menu. Type letters in order, skipping any in between.
 Use \fBCtrl+n\fR and \fBCtrl+p\fR to scroll help or move through menu
-results. Press \fBEnter\fR on a menu item to run it, or \fBEsc\fR to close.
+results. Once a menu item has focus, \fBj\fR and \fBk\fR move between items.
+Press \fBEnter\fR on a menu item to run it, or \fBEsc\fR to close.
 @KEYBINDINGS@
 .SH ENHANCE PRESETS
 Your own presets (Preferences, key \fB,\fR; stored in the \fBenhance\-presets\fR

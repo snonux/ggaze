@@ -11,7 +11,7 @@
  *
  *   title      "Edit" (the window title already names the file) and a
  *              flat close button showing its keys (a/Esc);
- *   Original   a small reference thumbnail, "hold Space to compare" --
+ *   Original   a small reference thumbnail, "Hold here or Space" --
  *              dim and frameless, visibly not a preset;
  *   Presets    one ROW card per preset -- the eight built-ins, then the
  *              user's own from Preferences (ai2) -- in a list that

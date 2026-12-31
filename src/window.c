@@ -109,6 +109,7 @@ struct _GgazeWindow {
    GtkLabel  *p_prev_key;      /* header badges follow the active key mode */
    GtkLabel  *p_next_key;
    GtkWidget *p_menu_btn;     /* header-bar main menu (F10) */
+   GtkWidget *p_menu_slot;    /* home of the button outside fullscreen */
    GtkWidget *p_menu_moves;   /* configured direct moves in F10 (borrowed) */
    GtkWidget *p_header;       /* the header bar; its title widget is the
                                * name-filter entry while that prompt is open */
@@ -1420,6 +1421,28 @@ _action_marked_only(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
 }
 
 static void
+_action_clear_marks(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
+   (void)p_a;
+   (void)p_v;
+   GgazeWindow *p_win = GGAZE_WINDOW(p_data);
+   if (!_require_folder(p_win) || _modal_dialog_outstanding(p_win)) {
+      return;
+   }
+   Navigator *p_nav = p_win->p_nav;
+   /* Expand the listing before dropping the marks. Otherwise the current
+    * image (and a possible unsaved preview) would leave the listing. */
+   if (navigator_get_marked_only(p_nav)) {
+      navigator_set_marked_only(p_nav, FALSE);
+   }
+   char *c_msg =
+      g_strdup_printf("Cleared %u marks (Backspace goes back and keeps them)",
+                      navigator_get_mark_count(p_nav));
+   navigator_clear_marks(p_nav);
+   _show_status(p_win, c_msg);
+   g_free(c_msg);
+}
+
+static void
 _action_mark_all(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    (void)p_a;
    (void)p_v;
@@ -1875,12 +1898,7 @@ _action_back(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    if (p_win->p_nav != NULL && navigator_get_mark_count(p_win->p_nav) > 0) {
       /* Not silently: a whole selection is gone with one key. Backspace is
        * the way back that keeps it, so say that too. */
-      char *c_msg = g_strdup_printf(
-         "Cleared %u marks (Backspace goes back and keeps them)",
-         navigator_get_mark_count(p_win->p_nav));
-      navigator_clear_marks(p_win->p_nav); /* "changed" (marks) -> badges */
-      _show_status(p_win, c_msg);
-      g_free(c_msg);
+      _action_clear_marks(NULL, NULL, p_win);
       return;
    }
    if (_get_view(p_win) == GGAZE_VIEW_LARGE) {
@@ -3648,6 +3666,17 @@ _filter_changed(GtkEditable *p_editable, gpointer p_data) {
    navigator_set_name_filter(p_win->p_nav, c_query);
 }
 
+static void
+_detach_filter(GgazeWindow *p_win) {
+   GtkWidget *p_entry = p_win->p_filter_entry;
+   if (p_win->p_overlay != NULL &&
+       gtk_widget_get_parent(p_entry) == p_win->p_overlay) {
+      gtk_overlay_remove_overlay(GTK_OVERLAY(p_win->p_overlay), p_entry);
+   } else if (p_win->p_header != NULL) {
+      adw_header_bar_set_title_widget(ADW_HEADER_BAR(p_win->p_header), NULL);
+   }
+}
+
 /* b_clear drops the filter. Either way the prompt leaves the header and
  * the view takes the keyboard back. */
 static void
@@ -3662,9 +3691,7 @@ _filter_close(GgazeWindow *p_win, gboolean b_clear) {
       }
       _filter_set_text(p_win, "");
    }
-   if (p_win->p_header != NULL) {
-      adw_header_bar_set_title_widget(ADW_HEADER_BAR(p_win->p_header), NULL);
-   }
+   _detach_filter(p_win);
    _focus_current_view(p_win);
    _pause_shortcuts(p_win, FALSE);
    p_win->b_filter_closing = FALSE;
@@ -3679,9 +3706,7 @@ _filter_drop(GgazeWindow *p_win) {
    }
    p_win->b_filter_closing = TRUE;
    _filter_set_text(p_win, "");
-   if (p_win->p_header != NULL) {
-      adw_header_bar_set_title_widget(ADW_HEADER_BAR(p_win->p_header), NULL);
-   }
+   _detach_filter(p_win);
    _pause_shortcuts(p_win, FALSE);
    p_win->b_filter_closing = FALSE;
 }
@@ -3711,8 +3736,18 @@ _filter_open(GgazeWindow *p_win) {
       c_query = navigator_get_name_filter(p_win->p_nav);
    }
    _filter_set_text(p_win, c_query);
-   adw_header_bar_set_title_widget(ADW_HEADER_BAR(p_win->p_header),
-                                   p_win->p_filter_entry);
+   if (gtk_widget_get_parent(p_win->p_filter_entry) == NULL) {
+      if (gtk_window_is_fullscreen(GTK_WINDOW(p_win))) {
+         gtk_widget_set_halign(p_win->p_filter_entry, GTK_ALIGN_CENTER);
+         gtk_widget_set_valign(p_win->p_filter_entry, GTK_ALIGN_START);
+         gtk_overlay_add_overlay(GTK_OVERLAY(p_win->p_overlay),
+                                 p_win->p_filter_entry);
+      } else {
+         gtk_widget_set_valign(p_win->p_filter_entry, GTK_ALIGN_CENTER);
+         adw_header_bar_set_title_widget(ADW_HEADER_BAR(p_win->p_header),
+                                         p_win->p_filter_entry);
+      }
+   }
    gtk_widget_grab_focus(p_win->p_filter_entry);
    gtk_editable_select_region(GTK_EDITABLE(p_win->p_filter_entry), 0, -1);
    _pause_shortcuts(p_win, TRUE);
@@ -3789,6 +3824,7 @@ static const GActionEntry ACTIONS[] = {
    {.name = "toggle-view", .activate = _action_toggle_view},
    {.name = "mark", .activate = _action_mark},
    {.name = "mark-all", .activate = _action_mark_all},
+   {.name = "clear-marks", .activate = _action_clear_marks},
    {.name = "marked-only", .activate = _action_marked_only},
    {.name = "mark-range", .activate = _action_mark_range},
    {.name = "copy", .activate = _action_copy},
@@ -4683,7 +4719,9 @@ static const char _GGAZE_CSS[] =
    "  background-color: rgba(0, 0, 0, 0.85);\n"
    "  color: #ffffff;\n"
    "  padding: 6px 12px;\n"
-   "}\n";
+   "}\n"
+   ".ggaze-hint-bar button { padding: 3px 8px; }\n"
+   ".ggaze-full-menu:not(:hover):not(:focus-within) > button { opacity: 0; }\n";
 
 /* A pill over the view: a spinner and c_text, centred horizontally, hidden
  * until someone shows it. It takes no clicks, so it never steals a drag or
@@ -4785,8 +4823,8 @@ _init_tool_state(GgazeWindow *p_win) {
  *     the large view only the vi keys and the Page keys changed the image;
  *   - in the grid, GtkFlowBox moves its own cursor with the arrows and the
  *     Page keys (without the folder-cell and placeholder rules), activates
- *     on Return / keypad Enter and takes Ctrl+a as its own select-all
- *     (which counts as handled even in SINGLE selection mode). */
+ *     on Return / keypad Enter and takes Ctrl+a and Ctrl+Shift+a for
+ *     select/unselect all, even in SINGLE selection mode. */
 static gboolean
 _widget_bound_key(GgazeViewMode e_view, guint u_keyval,
                   GdkModifierType e_state) {
@@ -4803,8 +4841,8 @@ _widget_bound_key(GgazeViewMode e_view, guint u_keyval,
    case GDK_KEY_KP_Enter:
       return (b_grid);
    case GDK_KEY_a:
-      return (b_grid && (e_state & gtk_accelerator_get_default_mod_mask()) ==
-                           GDK_CONTROL_MASK);
+   case GDK_KEY_A:
+      return (b_grid && (e_state & GDK_CONTROL_MASK) != 0);
    default:
       return (FALSE);
    }
@@ -5120,7 +5158,9 @@ _init_info_overlay(GgazeWindow *p_win) {
 static GtkWidget *
 _header_content(const char *c_icon, const char *c_action) {
    GtkWidget *p_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
-   gtk_box_append(GTK_BOX(p_box), gtk_image_new_from_icon_name(c_icon));
+   if (c_icon != NULL) {
+      gtk_box_append(GTK_BOX(p_box), gtk_image_new_from_icon_name(c_icon));
+   }
    char       *c_keys = shortcuts_keys_for_action(c_action);
    char      **a_keys = g_strsplit(c_keys, " / ", 2);
    const char *c_key  = a_keys[0];
@@ -5171,6 +5211,7 @@ static const MenuEntry _MENU_FILES[] = {
    {"win.raw-export", "Export RAW to JPEG…"},
 #endif
    {"win.refresh", "Refresh folder"},
+   {"win.back", "Back one step"},
    {"win.parent-folder", "Back / parent folder"},
    {NULL, NULL},
 };
@@ -5207,10 +5248,13 @@ static const MenuEntry _MENU_SELECT[] = {
    {"win.mark", "Mark / unmark"},
    {"win.mark-range", "Mark range"},
    {"win.mark-all", "Mark all"},
+   {"win.clear-marks", "Clear all marks"},
    {"win.marked-only", "Show marked only"},
    {NULL, NULL},
 };
 static const MenuEntry _MENU_VIEW[] = {
+   {"win.prev", "Previous image"},
+   {"win.next", "Next image"},
    {"win.toggle-view", "Toggle grid / large"},
    {"win.filter", "Filter by name"},
    {"win.fullscreen", "Fullscreen"},
@@ -5403,7 +5447,11 @@ _init_header_bar(GgazeWindow *p_win) {
    char *c_tip = shortcuts_tooltip_for_action("win.menu");
    gtk_widget_set_tooltip_text(p_win->p_menu_btn, c_tip);
    g_free(c_tip);
-   adw_header_bar_pack_end(ADW_HEADER_BAR(p_header), p_win->p_menu_btn);
+   p_win->p_menu_slot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+   gtk_box_append(GTK_BOX(p_win->p_menu_slot), p_win->p_menu_btn);
+   adw_header_bar_pack_end(ADW_HEADER_BAR(p_header), p_win->p_menu_slot);
+   adw_header_bar_pack_end(ADW_HEADER_BAR(p_header),
+                           _header_button(NULL, "win.shortcuts"));
    adw_header_bar_pack_end(
       ADW_HEADER_BAR(p_header),
       _header_button("view-fullscreen-symbolic", "win.fullscreen"));
@@ -5414,6 +5462,49 @@ _init_header_bar(GgazeWindow *p_win) {
                            _header_button("zoom-in-symbolic", "win.loupe"));
    _init_filter_entry(p_win, p_header);
    gtk_window_set_titlebar(GTK_WINDOW(p_win), p_header);
+}
+
+/* GTK hides the titlebar in fullscreen. Keep the same F10 button and
+ * popover in the top right corner, visible on hover or keyboard focus. */
+static void
+_fullscreen_changed(GgazeWindow *p_win) {
+   if (p_win->b_disposed) {
+      return;
+   }
+   gboolean   b_full = gtk_window_is_fullscreen(GTK_WINDOW(p_win));
+   GtkWidget *p_btn  = p_win->p_menu_btn;
+   if (b_full == (gtk_widget_get_parent(p_btn) == p_win->p_overlay)) {
+      return;
+   }
+   gtk_menu_button_popdown(GTK_MENU_BUTTON(p_btn));
+   g_object_ref(p_btn);
+   if (b_full) {
+      gtk_box_remove(GTK_BOX(p_win->p_menu_slot), p_btn);
+      gtk_widget_set_halign(p_btn, GTK_ALIGN_END);
+      gtk_widget_set_valign(p_btn, GTK_ALIGN_START);
+      gtk_widget_add_css_class(p_btn, "ggaze-full-menu");
+      gtk_overlay_add_overlay(GTK_OVERLAY(p_win->p_overlay), p_btn);
+   } else {
+      gtk_overlay_remove_overlay(GTK_OVERLAY(p_win->p_overlay), p_btn);
+      gtk_widget_remove_css_class(p_btn, "ggaze-full-menu");
+      gtk_widget_set_halign(p_btn, GTK_ALIGN_FILL);
+      gtk_widget_set_valign(p_btn, GTK_ALIGN_FILL);
+      gtk_box_append(GTK_BOX(p_win->p_menu_slot), p_btn);
+   }
+   g_object_unref(p_btn);
+}
+
+static void
+_init_pointer_menu(GgazeWindow *p_win) {
+   GtkGesture *p_click = gtk_gesture_click_new();
+   gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(p_click),
+                                 GDK_BUTTON_SECONDARY);
+   g_signal_connect_swapped(p_click, "released",
+                            G_CALLBACK(gtk_menu_button_popup),
+                            p_win->p_menu_btn);
+   gtk_widget_add_controller(p_win->p_stack, GTK_EVENT_CONTROLLER(p_click));
+   g_signal_connect(p_win, "notify::fullscreened",
+                    G_CALLBACK(_fullscreen_changed), NULL);
 }
 
 /* The grid/large GtkStack (+ its info overlay), the empty-state page and the
@@ -5508,6 +5599,7 @@ ggaze_window_init(GgazeWindow *p_win) {
    _init_engines_and_settings(p_win);
    _init_header_bar(p_win);
    _init_stack_and_viewer(p_win);
+   _init_pointer_menu(p_win);
 #if GGAZE_HAVE_GEGL
    _init_tool_state(p_win); /* after the viewer it draws on exists */
 #endif

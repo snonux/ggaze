@@ -140,6 +140,9 @@ const char *shortcuts_mode_action(GgazeKeyMode e_mode, guint u_keyval,
 GgazeKeyOp shortcuts_mode_op(GgazeKeyMode e_mode, guint u_keyval,
                              GdkModifierType e_state);
 
+/* Primary unmodified key for a clickable tool operation, or 0. */
+guint shortcuts_tool_key(GgazeKeyMode e_mode, GgazeKeyOp e_op);
+
 /* The GLOBAL action u_keyval + e_state is bound to (borrowed), or NULL: how
  * a tool recognises the tool keys themselves (c, r, [, ]) without a second
  * copy of them. Matched by the same rules as the modes (Caps Lock: `C` +

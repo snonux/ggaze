@@ -3917,6 +3917,73 @@ crop_rect_now(GgazeWindow *p_win) {
    return (r);
 }
 
+static void
+click_tool(GgazeWindow *p_win, const char *c_label) {
+   GtkWidget *p_btn = ggtest_find_button(GTK_WIDGET(p_win), c_label);
+   g_assert_nonnull(p_btn);
+   g_assert_true(gtk_widget_is_visible(p_btn));
+   g_signal_emit_by_name(p_btn, "clicked");
+}
+
+static void
+test_pointer_tools(void) {
+   ToolFx fx;
+   tool_fx_open(&fx, TRUE);
+   fire(fx.p_win, "win.crop");
+   click_tool(fx.p_win, "Aspect (a)");
+   g_assert_cmpfloat(crop_rect_now(fx.p_win).d_w, ==, TOOL_H);
+   click_tool(fx.p_win, "Cancel (Esc)");
+   g_assert_cmpint(ggaze_window_get_tool(fx.p_win), ==, GGAZE_TOOL_NONE);
+   g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win));
+   fire(fx.p_win, "win.straighten");
+   click_tool(fx.p_win, "Right (l)");
+   g_assert_true(g_str_has_prefix(status_text(fx.p_win), "Straighten 0.5"));
+   click_tool(fx.p_win, "Auto-crop (a)");
+   click_tool(fx.p_win, "Left (h)");
+   click_tool(fx.p_win, "Cancel (Esc)");
+   fire(fx.p_win, "win.crop");
+   click_tool(fx.p_win, "Aspect (a)");
+   click_tool(fx.p_win, "Apply (Enter)");
+   wait_for_texture_size(fx.p_win, TOOL_H, TOOL_H);
+   g_assert_cmpint(ggaze_window_get_tool(fx.p_win), ==, GGAZE_TOOL_NONE);
+   tool_fx_close(&fx);
+}
+
+static void
+test_pointer_compare(void) {
+   ToolFx fx;
+   tool_fx_open(&fx, TRUE);
+   fire_and_wait(fx.p_win, "win.rotate-cw");
+   GtkWidget  *p_row   = find_original(find_panel(fx.p_win));
+   GListModel *p_list  = gtk_widget_observe_controllers(p_row);
+   GtkGesture *p_click = NULL;
+   for (guint u = 0; u < g_list_model_get_n_items(p_list); u++) {
+      GObject *p_obj = g_list_model_get_item(p_list, u);
+      if (GTK_IS_GESTURE_CLICK(p_obj)) {
+         p_click = GTK_GESTURE(p_obj);
+         break;
+      }
+      g_object_unref(p_obj);
+   }
+   g_object_unref(p_list);
+   g_assert_nonnull(p_click);
+   g_signal_emit_by_name(p_click, "pressed", 1, 2.0, 3.0);
+   assert_texture_size(fx.p_win, TOOL_W, TOOL_H);
+   g_signal_emit_by_name(p_click, "released", 1, 2.0, 3.0);
+   assert_texture_size(fx.p_win, TOOL_H, TOOL_W);
+   g_signal_emit_by_name(p_click, "pressed", 1, 2.0, 3.0);
+   ggaze_window_set_hold_original(fx.p_win, TRUE);
+   g_signal_emit_by_name(p_click, "cancel", NULL);
+   assert_texture_size(fx.p_win, TOOL_W, TOOL_H);
+   ggaze_window_set_hold_original(fx.p_win, FALSE);
+   assert_texture_size(fx.p_win, TOOL_H, TOOL_W);
+   g_signal_emit_by_name(p_click, "pressed", 1, 2.0, 3.0);
+   fire(fx.p_win, "win.enhance");
+   assert_texture_size(fx.p_win, TOOL_H, TOOL_W);
+   g_object_unref(p_click);
+   tool_fx_close(&fx);
+}
+
 /* 6i2: `a` cycles the aspect lock -- free -> 1:1 -> 3:2 -> 4:3 -> 16:9 ->
  * original -> free -- each the largest such rectangle, centred, inside
  * the rectangle the user left before the run of presses (not inside the
@@ -6723,6 +6790,8 @@ add_tool_tests(void) {
                    test_rotate_composes_with_a_preset);
    g_test_add_func("/enhance_flow/dirty_rotate_gates_navigation",
                    test_dirty_rotate_gates_navigation);
+   g_test_add_func("/enhance_flow/pointer_tools", test_pointer_tools);
+   g_test_add_func("/enhance_flow/pointer_compare", test_pointer_compare);
    g_test_add_func("/enhance_flow/crop_keys_then_enter_commits",
                    test_crop_keys_then_enter_commits);
    g_test_add_func("/enhance_flow/crop_esc_and_toggle_cancel",

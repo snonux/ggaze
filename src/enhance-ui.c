@@ -213,13 +213,15 @@ _build_original(gboolean b_thumbnail, GtkWidget **p_pic_out) {
    gtk_widget_set_valign(p_text, GTK_ALIGN_CENTER);
    gtk_box_append(GTK_BOX(p_text),
                   _line_label("Original", PANGO_ELLIPSIZE_END));
-   GtkWidget *p_hint =
-      _line_label("hold Space to compare", PANGO_ELLIPSIZE_END);
+   GtkWidget *p_hint = _line_label("Hold here or Space", PANGO_ELLIPSIZE_END);
    gtk_widget_add_css_class(p_hint, "caption");
    gtk_box_append(GTK_BOX(p_text), p_hint);
    gtk_box_append(GTK_BOX(p_row), p_text);
    gtk_widget_add_css_class(p_row, "dim-label");
    gtk_widget_add_css_class(p_row, GGAZE_ENHANCE_ORIGINAL_CLASS);
+   gtk_widget_set_cursor_from_name(p_row, "pointer");
+   gtk_widget_set_tooltip_text(
+      p_row, "Hold here or hold Space to compare with the original");
    return (p_row);
 }
 

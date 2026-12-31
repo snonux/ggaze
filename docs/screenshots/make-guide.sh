@@ -142,6 +142,7 @@ shot restored
 press ctrl+r
 search_view F1 'batch enhance jpeg' help-batch
 search_view F1 'move destinations' help-move
+search_view F1 'mouse' help-mouse
 search_view F10 'loupe' menu
 press comma
 shot settings
@@ -163,6 +164,10 @@ launch "${photos}/01-alpine-dusk.jpg"
 shot large
 press f
 shot fullscreen
+xdotool mousemove 550 400 click 3
+shot fullscreen-menu
+press Escape
+xdotool mousemove 3 3
 press f
 press i
 shot info

@@ -282,15 +282,15 @@ struct EnhanceCtrl {
                                     * saved state is decided from the
                                     * request itself (_SaveReq: the file,
                                     * the state, u_list_gen, u_seq) */
-   gboolean b_hold_original;       /* TRUE while Space is held (hold-compare) */
-   GFile   *p_enhance_file;        /* file the current mask/preview applies to
-                                    * (NULL = none); lets nav_changed tell an
-                                    * actual navigation apart from a same-file
-                                    * rescan (e.g. the folder's GFileMonitor
-                                    * noticing the "-enhanced" copy enhance-save
-                                    * just wrote next to the original) so a save
-                                    * doesn't silently discard its own
-                                    * still-active preview */
+   guint  u_compare;      /* active holds, cleared together on navigation */
+   GFile *p_enhance_file; /* file the current mask/preview applies to
+                           * (NULL = none); lets nav_changed tell an
+                           * actual navigation apart from a same-file
+                           * rescan (e.g. the folder's GFileMonitor
+                           * noticing the "-enhanced" copy enhance-save
+                           * just wrote next to the original) so a save
+                           * doesn't silently discard its own
+                           * still-active preview */
 
    /* The live preview's SOURCE (8l2, decision #53): the current image
     * decoded once and scaled down to what the view shows
@@ -750,7 +750,7 @@ enhance_ctrl_override_texture(EnhanceCtrl *p_ctrl, GdkTexture *p_tex) {
    if (p_ctrl == NULL || !_has_work(p_ctrl) || p_ctrl->p_enhance_tex == NULL) {
       return (p_tex);
    }
-   if (p_ctrl->b_hold_original) {
+   if (p_ctrl->u_compare) {
       GdkTexture *p_held = _held_original(p_ctrl);
       return (p_held != NULL ? p_held : p_tex);
    }
@@ -853,14 +853,28 @@ enhance_ctrl_texture_shown(EnhanceCtrl *p_ctrl, GdkTexture *p_tex) {
    _learn_original(p_ctrl, p_tex);
 }
 
-void
-enhance_ctrl_set_hold_original(EnhanceCtrl *p_ctrl, gboolean b_hold) {
-   g_return_if_fail(p_ctrl != NULL);
-   if (!_has_navigator(p_ctrl) || p_ctrl->p_enhancer == NULL ||
-       !_has_work(p_ctrl) || p_ctrl->b_hold_original == b_hold) {
+/* Either hand can compare. Releasing one input must not release the other. */
+enum {
+   COMPARE_SPACE   = 1,
+   COMPARE_POINTER = 2
+};
+
+static void
+_set_compare(EnhanceCtrl *p_ctrl, guint u_input, gboolean b_pressed) {
+   if (_disposed(p_ctrl) || !_has_navigator(p_ctrl) ||
+       p_ctrl->p_enhancer == NULL || !_has_work(p_ctrl)) {
       return;
    }
-   p_ctrl->b_hold_original = b_hold;
+   gboolean b_was_held = p_ctrl->u_compare != 0;
+   if (b_pressed) {
+      p_ctrl->u_compare |= u_input;
+   } else {
+      p_ctrl->u_compare &= ~u_input;
+   }
+   gboolean b_hold = p_ctrl->u_compare != 0;
+   if (b_hold == b_was_held) {
+      return;
+   }
    if (b_hold) {
       /* A scaled preview compares against its own source
        * (_compare_original: same resolution, same decode). At full size, a
@@ -888,6 +902,38 @@ enhance_ctrl_set_hold_original(EnhanceCtrl *p_ctrl, gboolean b_hold) {
    } else if (p_ctrl->p_enhance_tex != NULL) {
       _show_texture(p_ctrl, p_ctrl->p_enhance_tex);
    }
+}
+
+void
+enhance_ctrl_set_hold_original(EnhanceCtrl *p_ctrl, gboolean b_hold) {
+   g_return_if_fail(p_ctrl != NULL);
+   _set_compare(p_ctrl, COMPARE_SPACE, b_hold);
+}
+
+static void
+_compare_press(EnhanceCtrl *p_ctrl) {
+   _set_compare(p_ctrl, COMPARE_POINTER, TRUE);
+}
+
+static void
+_compare_release(EnhanceCtrl *p_ctrl) {
+   if (p_ctrl->u_compare & COMPARE_POINTER) {
+      _set_compare(p_ctrl, COMPARE_POINTER, FALSE);
+   }
+}
+
+static void
+_wire_compare(EnhanceCtrl *p_ctrl, GtkWidget *p_row) {
+   GtkGesture *p_click = gtk_gesture_click_new();
+   g_signal_connect_swapped(p_click, "pressed", G_CALLBACK(_compare_press),
+                            p_ctrl);
+   g_signal_connect_swapped(p_click, "released", G_CALLBACK(_compare_release),
+                            p_ctrl);
+   g_signal_connect_swapped(p_click, "cancel", G_CALLBACK(_compare_release),
+                            p_ctrl);
+   g_signal_connect_swapped(p_row, "unmap", G_CALLBACK(_compare_release),
+                            p_ctrl);
+   gtk_widget_add_controller(p_row, GTK_EVENT_CONTROLLER(p_click));
 }
 
 /* --- save / export ------------------------------------------------------- */
@@ -1411,7 +1457,7 @@ _managed_orig_done(GObject *p_src, GAsyncResult *p_res, gpointer p_data) {
       if (p_err != NULL) {
          g_warning("ggaze: managed original failed: %s", p_err->message);
       }
-      if (p_tex != NULL && p_ctrl->b_hold_original) {
+      if (p_tex != NULL && p_ctrl->u_compare) {
          _show_texture(p_ctrl, p_tex);
       }
    }
@@ -1932,7 +1978,7 @@ static void
 _restore_original(EnhanceCtrl *p_ctrl) {
    _drop_inflight(p_ctrl);
    _drop_managed(p_ctrl); /* no preview left to compare against */
-   p_ctrl->b_hold_original = FALSE;
+   p_ctrl->u_compare = 0;
    g_clear_object(&p_ctrl->p_enhance_tex);
    _load_current(p_ctrl);
    _update_header(p_ctrl);
@@ -1960,8 +2006,8 @@ _render(EnhanceCtrl *p_ctrl) {
       p_ctrl->u_enhance_mask = 0;
       _reset_strengths(p_ctrl);
       transform_init(&p_ctrl->t_xf);
-      p_ctrl->b_preview       = FALSE;
-      p_ctrl->b_hold_original = FALSE; /* see _restore_original */
+      p_ctrl->b_preview = FALSE;
+      p_ctrl->u_compare = 0; /* see _restore_original */
       _drop_inflight(p_ctrl);
       _sync_panel(p_ctrl);
       _update_header(p_ctrl);
@@ -2017,14 +2063,14 @@ static void
 _discard(EnhanceCtrl *p_ctrl) {
    p_ctrl->p_ops->abandon_tool(p_ctrl->p_host);
    p_ctrl->u_enhance_mask = 0;
-   _reset_strengths(p_ctrl);        /* the strengths are edits too */
-   transform_init(&p_ctrl->t_xf);   /* a discard drops the turn/crop too */
-   p_ctrl->b_preview       = FALSE; /* and a tool's override with it */
-   p_ctrl->b_hold_original = FALSE; /* belt-and-braces: _restore_original
-                                     * also does this, but _render
-                                     * early-returns without a
-                                     * navigator/enhancer (issue 4) */
-   _drop_managed(p_ctrl);           /* the same belt-and-braces */
+   _reset_strengths(p_ctrl);      /* the strengths are edits too */
+   transform_init(&p_ctrl->t_xf); /* a discard drops the turn/crop too */
+   p_ctrl->b_preview = FALSE;     /* and a tool's override with it */
+   p_ctrl->u_compare = 0;         /* belt-and-braces: _restore_original
+                                   * also does this, but _render
+                                   * early-returns without a
+                                   * navigator/enhancer (issue 4) */
+   _drop_managed(p_ctrl);         /* the same belt-and-braces */
    _apply_async(p_ctrl);
 }
 
@@ -2263,7 +2309,7 @@ enhance_ctrl_is_current_render(EnhanceCtrl *p_ctrl, GdkTexture *p_tex) {
 gboolean
 enhance_ctrl_is_hold_original(EnhanceCtrl *p_ctrl) {
    g_return_val_if_fail(p_ctrl != NULL, FALSE);
-   return (p_ctrl->b_hold_original);
+   return (p_ctrl->u_compare != 0);
 }
 
 void
@@ -2616,6 +2662,7 @@ _build_panel(EnhanceCtrl *p_ctrl) {
    GtkWidget       *p_panel =
       enhance_ui_build_panel(enhancer_get_presets(p_ctrl->p_enhancer),
                              p_ctrl->u_enhance_mask, p_ctrl->b_thumbnails, &ui);
+   _wire_compare(p_ctrl, ui.p_original);
    p_ctrl->p_original_pic = ui.p_original_pic;
    p_ctrl->p_scroll       = ui.p_scroll;
    p_ctrl->p_state        = ui.p_state;
@@ -3050,10 +3097,10 @@ enhance_ctrl_nav_changed(EnhanceCtrl *p_ctrl) {
       p_ctrl->b_saved      = FALSE;
       p_ctrl->b_have_saved = FALSE; /* the saved pair was this file's */
       p_ctrl->b_hint_shown = FALSE;
-      _forget_history(p_ctrl);         /* the steps were the other image's */
-      p_ctrl->b_hold_original = FALSE; /* mask cleared without going through
-                                        * _render, so reset the hold flag
-                                        * here too (issue 4) */
+      _forget_history(p_ctrl); /* the steps were the other image's */
+      p_ctrl->u_compare = 0;   /* mask cleared without going through
+                                * _render, so reset the hold flag
+                                * here too (issue 4) */
       g_clear_object(&p_ctrl->p_enhance_tex);
       if (p_ctrl->p_panel != NULL && p_cur == NULL) {
          _destroy(p_ctrl); /* nothing left to enhance */

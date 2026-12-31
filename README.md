@@ -46,10 +46,13 @@ Open a photo with `Enter`. Press `a` to edit, `j/k` to select a preset,
 Hold `Space` to compare with the original. Press `s` to save a full-size
 edited copy. Left and Right still browse photos with the panel open.
 
-**Find a shortcut** with `?` or `F1`. Type a few letters, such as `prvimg`
+**Find a shortcut** with the **?** button, `?` or `F1`. Search for
+`mouse` to see gestures and their keys, or `chooser` for the move,
+program and script lists. Type a few letters, such as `prvimg`
 for Previous image, `magnify` for the loupe, `batch enhance jpeg` for
 JPEGs or `batch raw` for RAW export. Help includes dialog keys. Try `unsaved` for
-Save, Discard and Cancel. **Find an action** with `F10`. Type to narrow the menu, press `Ctrl+n` or `↓` to focus
+Save, Discard and Cancel. **Find an action** with `F10` or right-click
+the grid or photo, even in fullscreen. Type to narrow the menu, press `Ctrl+n` or `↓` to focus
 a result and `Enter` to run it. `Esc` closes the menu or help.
 
 | Key | Action |
@@ -61,6 +64,7 @@ a result and `Enter` to run it. `Esc` closes the menu or help.
 | `Space` | hold to see the original at the same zoom and pan, release to see your edit |
 | `Alt+s`, `Alt+d`, `Alt+c` | save, discard or cancel in the unsaved edits dialog |
 | `v`, `Shift+v`, `Ctrl+a` | mark, range-mark, mark all |
+| `Ctrl+Shift+a` | clear all marks, even hidden ones, and leave marked-only view |
 | `Ctrl+m` | review only marked photos, press again to return |
 | `Alt+1`–`Alt+9` | move marks or the current photo directly to a configured destination |
 | `Shift+a` | repeat the last saved presets and strengths on this photo (GEGL) |
@@ -76,8 +80,10 @@ a result and `Enter` to run it. `Esc` closes the menu or help.
 | `?` | search shortcuts for the viewer, editor, menus and dialogs |
 
 On a touchscreen: pinch to zoom, swipe left / right for the next / previous
-image, tap with two fingers for the info card. With a mouse: double-click
-toggles fit ↔ 100%, middle-click toggles fullscreen.
+image, tap with two fingers for the info card. In large view, double-click
+to switch between fit and 100% and middle-click for fullscreen. In the
+grid, middle-click a thumbnail to mark it. In the editor, hold **Original**
+to compare and use the buttons below the picture to apply or cancel a tool.
 
 See the [interaction guide](docs/ui-and-interactions.md) for all shortcuts
 and gestures. The key section in `man ggaze` comes from the program's own

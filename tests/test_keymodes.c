@@ -581,7 +581,7 @@ test_key_labels_one_notation(void) {
    g_assert_nonnull(g_strstr_len(c_page, -1, "PgUp"));
    g_free(c_page);
    g_assert_cmpstr(shortcuts_label_for_action("win.shortcuts"), ==,
-                   "Keyboard shortcuts");
+                   "Help · Keyboard shortcuts and mouse");
 }
 
 /* to4: every action has a vi-style key AND a traditional one. The gaps

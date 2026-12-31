@@ -6,6 +6,11 @@ The edit panel has four transform buttons. You can go straight to
 any of them from the grid with a photo highlighted. The picture opens
 large and the panel comes with it.
 
+With the mouse, open **Edit panel** from the menu and click the
+tool under **Transform**. The buttons below the picture show their
+keyboard equivalents. **Apply** keeps the change and **Cancel** puts
+the framing back where you started.
+
 ## Turn the picture upright
 
 Press `]` to turn clockwise by 90°, `[` to turn the other way.
@@ -25,9 +30,10 @@ one side of the picture to the other. Release and wait for the preview.
 
 ![The straighten tool showing a tilted horizon against a level grid](images/straighten.webp)
 
-- `h` or `-` nudges anticlockwise, `l` or `+` clockwise. Each step is
+- Click **Left** or **Right** for a small correction. `h` or `-`
+  nudges anticlockwise, `l` or `+` clockwise. Each step is
   half a degree. The range is 45° either way.
-- `a` toggles **auto-crop**. It starts on and trims the empty corners
+- Click **Auto-crop** or press `a`. It starts on and trims the empty corners
   left by the turn. Turn it off to see the entire rotated picture.
   A PNG can keep transparent corners. A JPEG fills them with black.
 - `Enter` keeps the change. `Esc` or `r` again restores the starting
@@ -39,7 +45,8 @@ on the photo.
 
 ## Make a square crop
 
-Press `c`, then `a` once for a square. The part outside the rectangle
+Choose **Crop**, then click **Aspect** once for a square. On the
+keyboard, press `c`, then `a`. The part outside the rectangle
 is shaded. Drag inside the rectangle to place the subject. Drag a
 corner or an edge to resize it. The lines divide the crop into thirds.
 

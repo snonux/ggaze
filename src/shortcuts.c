@@ -208,6 +208,9 @@ static const ShortcutEntry SHORTCUTS[] = {
     .c_label = "Mark range"},
    {GDK_KEY_a, GDK_CONTROL_MASK, "win.mark-all", "Mark all",
     "Selection (marks)"},
+   {GDK_KEY_A, GDK_CONTROL_MASK | GDK_SHIFT_MASK, "win.clear-marks",
+    "Clear all marks, including hidden ones, and leave marked-only view",
+    "Selection (marks)", .c_label = "Clear all marks"},
    {GDK_KEY_m, GDK_CONTROL_MASK, "win.marked-only",
     "Toggle showing only marked images", "Selection (marks)",
     .c_label = "Show marked only"},
@@ -467,6 +470,46 @@ static const ShortcutEntry SHORTCUTS[] = {
    {GDK_KEY_0, GDK_CONTROL_MASK, "win.zoom-reset",
     "Toggle fit / 100% (large), reset thumbnail size (grid)", "Zoom"},
    /* Keys local to a search field, a menu or a dialog. */
+   {GDK_KEY_F10, 0, NULL,
+    "Right-click the grid or photo for the main menu, even in fullscreen",
+    "Mouse and touch"},
+   {GDK_KEY_v, 0, NULL, "Middle-click a thumbnail to toggle its mark",
+    "Mouse and touch"},
+   {GDK_KEY_Return, 0, NULL, "Double-click a thumbnail to open it",
+    "Mouse and touch"},
+   {GDK_KEY_0, 0, NULL, "Double-click a photo for fit or 100%. Drag to pan",
+    "Mouse and touch"},
+   {GDK_KEY_f, 0, NULL, "Middle-click a large photo for fullscreen",
+    "Mouse and touch"},
+   {GDK_KEY_z, 0, NULL, "Click or drag to move the loupe", "Mouse and touch"},
+   {GDK_KEY_plus, 0, NULL,
+    "Wheel or pinch to zoom. Change wheel in Preferences", "Mouse and touch"},
+   {GDK_KEY_i, 0, NULL, "Tap with two fingers for image information",
+    "Mouse and touch"},
+   {GDK_KEY_h, 0, NULL, "Swipe right for the previous photo",
+    "Mouse and touch"},
+   {GDK_KEY_l, 0, NULL, "Swipe left for the next photo", "Mouse and touch"},
+#if GGAZE_HAVE_GEGL
+   {GDK_KEY_space, 0, NULL, "Hold Original in the edit panel to compare",
+    "Mouse and touch"},
+   {GDK_KEY_c, 0, NULL, "Drag the crop box or its edges. Click Apply or Cancel",
+    "Mouse and touch"},
+   {GDK_KEY_r, 0, NULL,
+    "Drag along the horizon to straighten. Click Apply or Cancel",
+    "Mouse and touch"},
+#endif
+   {GDK_KEY_j, 0, NULL, "Next row unless j is a listed hotkey",
+    "Move, program and script choosers"},
+   {GDK_KEY_k, 0, NULL, "Previous row unless k is a listed hotkey",
+    "Move, program and script choosers"},
+   {GDK_KEY_Down, 0, NULL, "Next row", "Move, program and script choosers"},
+   {GDK_KEY_Up, 0, NULL, "Previous row", "Move, program and script choosers"},
+   {GDK_KEY_Return, 0, NULL, "Choose the focused row or click an entry",
+    "Move, program and script choosers"},
+   {GDK_KEY_space, 0, NULL, "Choose the focused row or click an entry",
+    "Move, program and script choosers"},
+   {GDK_KEY_Escape, 0, NULL, "Close the chooser without choosing",
+    "Move, program and script choosers"},
    {GDK_KEY_n, GDK_CONTROL_MASK, NULL,
     "Scroll help down or focus the next menu result", "Help and menu search"},
    {GDK_KEY_p, GDK_CONTROL_MASK, NULL,
@@ -541,7 +584,8 @@ static const ShortcutEntry SHORTCUTS[] = {
    {GDK_KEY_Escape, 0, "win.back",
     "Back one step without quitting (loupe, slideshow, tool, panel, "
     "fullscreen, filename filter, marked only, marks, grid or parent folder)",
-    "General", _PANEL_HINT(SHORTCUTS_HINT_CLOSE, 91)},
+    "General", _PANEL_HINT(SHORTCUTS_HINT_CLOSE, 91),
+    .c_label = "Back one step"},
    {GDK_KEY_BackSpace, 0, "win.parent-folder",
     "Close loupe / stop slideshow / cancel tool / close panel / leave "
     "fullscreen / back to grid (keeps marks) / parent folder (grid)",
@@ -557,11 +601,11 @@ static const ShortcutEntry SHORTCUTS[] = {
    {GDK_KEY_comma, GDK_CONTROL_MASK, "win.preferences", _PREF_TITLE, "General"},
    {GDK_KEY_q, 0, "win.quit", "Quit", "General"},
    {GDK_KEY_F2, 0, "win.about", "About ggaze", "General"},
-   {GDK_KEY_question, 0, "win.shortcuts",
-    "Search keyboard shortcuts and dialog keys", "General",
-    .c_label = "Keyboard shortcuts"},
-   {GDK_KEY_F1, 0, "win.shortcuts", "Search keyboard shortcuts and dialog keys",
-    "General"},
+#define _HELP_TITLE                                                            \
+   "Help for keyboard shortcuts, mouse controls and dialog keys"
+   {GDK_KEY_question, 0, "win.shortcuts", _HELP_TITLE, "General",
+    .c_label = "Help · Keyboard shortcuts and mouse"},
+   {GDK_KEY_F1, 0, "win.shortcuts", _HELP_TITLE, "General"},
 };
 #pragma GCC diagnostic pop
 
@@ -806,6 +850,22 @@ shortcuts_mode_op(GgazeKeyMode e_mode, guint u_keyval,
    }
    const ShortcutEntry *p_row = _find_row(e_mode, FALSE, u_keyval, e_state);
    return (p_row != NULL ? p_row->e_op : GGAZE_KEY_OP_NONE);
+}
+
+guint
+shortcuts_tool_key(GgazeKeyMode e_mode, GgazeKeyOp e_op) {
+   if ((e_mode != GGAZE_KEY_MODE_CROP && e_mode != GGAZE_KEY_MODE_STRAIGHTEN) ||
+       e_op == GGAZE_KEY_OP_NONE) {
+      return (0);
+   }
+   for (gsize u = 0; u < G_N_ELEMENTS(SHORTCUTS); u++) {
+      const ShortcutEntry *p_row = &SHORTCUTS[u];
+      if (p_row->e_op == e_op && p_row->e_mods == 0 &&
+          (p_row->u_scope & GGAZE_KEY_MODE_BIT(e_mode)) != 0) {
+         return (p_row->u_keyval);
+      }
+   }
+   return (0);
 }
 
 const char *
@@ -1244,7 +1304,7 @@ _help_key_cb(GtkEventControllerKey *p_ctrl, guint u_key, guint u_code,
 GtkWindow *
 shortcuts_build_help(GtkWindow *p_parent) {
    GtkWindow *p_win = GTK_WINDOW(gtk_window_new());
-   gtk_window_set_title(p_win, "ggaze — Keyboard shortcuts (Esc to close)");
+   gtk_window_set_title(p_win, "ggaze — Keyboard shortcuts and mouse controls");
    gtk_window_set_default_size(p_win, 660, 580);
    gtk_window_set_modal(p_win, TRUE);
    gtk_window_set_transient_for(p_win, p_parent);
@@ -1271,8 +1331,8 @@ shortcuts_build_help(GtkWindow *p_parent) {
    }
    g_ptr_array_unref(p_groups);
    GtkWidget *p_entry = gtk_search_entry_new();
-   gtk_search_entry_set_placeholder_text(GTK_SEARCH_ENTRY(p_entry),
-                                         "Search shortcuts, keys or sections");
+   gtk_search_entry_set_placeholder_text(
+      GTK_SEARCH_ENTRY(p_entry), "Search keys, mouse controls or sections");
    GtkWidget *p_list = search_list_new(p_entry, p_sections);
    gtk_widget_set_margin_top(p_list, 12);
    gtk_widget_set_margin_bottom(p_list, 12);

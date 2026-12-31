@@ -22,6 +22,7 @@ struct EditMode {
                               * once packed; a ref is held until then) */
    GtkWidget   *p_title;     /* "Edit" / "Crop" / "Straighten" */
    GtkWidget   *p_keys;      /* the mode's keys (markup) */
+   GtkWidget   *p_controls;  /* tool buttons under the hints */
    GgazeKeyMode e_shown;     /* the mode whose keys the labels hold, NONE when
                               * the bar is hidden */
    guint    u_shown_presets; /* the preset count the labels were built for */
@@ -30,11 +31,62 @@ struct EditMode {
                               * grid, and its keys are dead there */
 };
 
+static void
+_click_tool(GtkButton *p_btn, gpointer p_data) {
+   EditMode  *p_em = p_data;
+   GgazeKeyOp e_op =
+      GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(p_btn), "tool-op"));
+   guint u_key = shortcuts_tool_key(p_em->e_shown, e_op);
+   if (u_key != 0) {
+      tool_ctrl_key(p_em->p_tc, u_key, 0);
+   }
+}
+
+static void
+_tool_button(EditMode *p_em, GgazeKeyOp e_op, const char *c_name) {
+   guint      u_key   = shortcuts_tool_key(p_em->e_shown, e_op);
+   char      *c_key   = shortcuts_key_label(u_key, 0);
+   char      *c_label = g_strdup_printf("%s (%s)", c_name, c_key);
+   GtkWidget *p_btn   = gtk_button_new_with_label(c_label);
+   g_free(c_label);
+   g_free(c_key);
+   gtk_widget_set_focusable(p_btn, FALSE);
+   if (e_op == GGAZE_KEY_OP_TOOL_APPLY) {
+      gtk_widget_add_css_class(p_btn, "suggested-action");
+   }
+   g_object_set_data(G_OBJECT(p_btn), "tool-op", GUINT_TO_POINTER(e_op));
+   g_signal_connect(p_btn, "clicked", G_CALLBACK(_click_tool), p_em);
+   gtk_box_append(GTK_BOX(p_em->p_controls), p_btn);
+}
+
+static void
+_sync_controls(EditMode *p_em) {
+   GtkWidget *p_child;
+   while ((p_child = gtk_widget_get_first_child(p_em->p_controls))) {
+      gtk_box_remove(GTK_BOX(p_em->p_controls), p_child);
+   }
+   gboolean b_crop  = p_em->e_shown == GGAZE_KEY_MODE_CROP;
+   gboolean b_angle = p_em->e_shown == GGAZE_KEY_MODE_STRAIGHTEN;
+   gtk_widget_set_visible(p_em->p_controls, b_crop || b_angle);
+   if (b_crop) {
+      _tool_button(p_em, GGAZE_KEY_OP_CROP_ASPECT, "Aspect");
+   } else if (b_angle) {
+      _tool_button(p_em, GGAZE_KEY_OP_STRAIGHTEN_CCW, "Left");
+      _tool_button(p_em, GGAZE_KEY_OP_STRAIGHTEN_CW, "Right");
+      _tool_button(p_em, GGAZE_KEY_OP_STRAIGHTEN_AUTOCROP, "Auto-crop");
+   } else {
+      return;
+   }
+   _tool_button(p_em, GGAZE_KEY_OP_TOOL_CANCEL, "Cancel");
+   _tool_button(p_em, GGAZE_KEY_OP_TOOL_APPLY, "Apply");
+}
+
 /* Build the bar: the mode's name, then its keys, on one line that wraps
  * when the window is narrow rather than widening it. */
 static void
 _build_bar(EditMode *p_em) {
-   p_em->p_bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+   p_em->p_bar       = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+   GtkWidget *p_line = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
    gtk_widget_add_css_class(p_em->p_bar, GGAZE_HINT_BAR_CLASS);
    gtk_widget_set_visible(p_em->p_bar, FALSE);
    p_em->p_title = gtk_label_new(NULL);
@@ -44,8 +96,12 @@ _build_bar(EditMode *p_em) {
    gtk_label_set_wrap(GTK_LABEL(p_em->p_keys), TRUE);
    gtk_label_set_xalign(GTK_LABEL(p_em->p_keys), 0.0f);
    gtk_widget_set_hexpand(p_em->p_keys, TRUE);
-   gtk_box_append(GTK_BOX(p_em->p_bar), p_em->p_title);
-   gtk_box_append(GTK_BOX(p_em->p_bar), p_em->p_keys);
+   gtk_box_append(GTK_BOX(p_line), p_em->p_title);
+   gtk_box_append(GTK_BOX(p_line), p_em->p_keys);
+   gtk_box_append(GTK_BOX(p_em->p_bar), p_line);
+   p_em->p_controls = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+   gtk_widget_set_halign(p_em->p_controls, GTK_ALIGN_CENTER);
+   gtk_box_append(GTK_BOX(p_em->p_bar), p_em->p_controls);
    g_object_ref_sink(p_em->p_bar); /* until the window packs it */
 }
 
@@ -168,6 +224,7 @@ edit_mode_sync(EditMode *p_em, gboolean b_large) {
    }
    p_em->e_shown         = e_mode;
    p_em->u_shown_presets = u_n;
+   _sync_controls(p_em);
    if (e_mode == GGAZE_KEY_MODE_NONE) {
       gtk_widget_set_visible(p_em->p_bar, FALSE);
       return;

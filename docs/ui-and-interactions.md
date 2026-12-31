@@ -233,6 +233,7 @@ the table in `shortcuts.c` binds is not written here.
 | `v`            | toggle mark on the highlighted / current image |
 | `Shift+v`      | range-mark from last mark to current (says so when there is no mark to start from) |
 | `Ctrl+a`       | mark all images in the current listing, respecting the filename filter |
+| `Ctrl+Shift+a` | clear all marks including hidden ones, leaving marked-only review first |
 | `Ctrl+m` | toggle marked images only in the grid and large view |
 | `Alt+1`, `Alt+2`, `Alt+3`, `Alt+4`, `Alt+5`, `Alt+6`, `Alt+7`, `Alt+8`, `Alt+9` | move marks or the current photo directly to that numbered destination |
 | `Shift+a` | apply the last saved presets and strengths (GEGL) |
@@ -355,6 +356,12 @@ pans); elsewhere it is ignored, so `Shift+Enter` applies a crop and
 
 ## Mouse / touch
 
+- Right-click the grid or large photo for the same menu as `F10`.
+  This leaves the current selection unchanged. In fullscreen, move into
+  the top right of the picture to reveal the menu button. The name
+  filter appears above the picture while the header is hidden.
+- Search for `mouse` or `chooser` in keyboard help to see gestures and
+  the keys that work in the move, program and script lists.
 - **Scroll** — `zoom` (default), `pan-when-zoomed`, or `navigate` next/prev
   — `scroll-behavior` setting. In `navigate` a notch is exactly `l` / `h`:
   it stops a running slideshow and goes through the Save/Discard/Cancel
@@ -689,9 +696,8 @@ image updates the histogram as soon as the new texture is available.
   in this order, with shortcuts on the buttons.
   - **Title row** — just *Edit* (the window title already names the file)
     and a flat close button `a/Esc ✕` (tooltip "Close (a/Esc)").
-  - **Original** — a small reference thumbnail beside "Original · hold
-    Space to compare", dim and frameless so it never reads as a preset.
-    Reverting is `x`, not a click on it.
+  - **Original** — hold this row with the primary mouse button or hold
+    `Space` to compare. Release to return to the edit. Use `x` to revert.
   - **Presets** — one **row card** per preset: the eight built-ins, then
     **your own** from Preferences in their Preferences order (ai2), at
     most 32 rows in all (24 of yours; Preferences refuses more). The first
@@ -736,7 +742,7 @@ image updates the histogram as soon as the new texture is available.
   ```
   Edit                       a/Esc ✕
   [thumb] Original
-          hold Space to compare
+          Hold here or Space
   PRESETS
   [thumb] 1  Auto-fix             ✓   <- on: highlighted + checked
   [thumb] 2  Brightness    +0.8   ✓
@@ -1117,26 +1123,32 @@ these shortcuts.
 | loupe              | `z`           |
 | slideshow          | `F5` / `Shift+s` |
 | fullscreen         | `f`           |
+| help button        | `?` / `F1`    |
 | app menu           | `F10`         |
 
 App menu (via `F10`) items — each reachable by arrows + `Enter` and by
 click, each labelled with its keys. The menu includes Open image, Open
-folder, Export RAW to JPEG, Refresh folder, Back / parent folder · Copy,
+folder, Export RAW to JPEG, Refresh folder, Back one step, Back / parent folder · Copy,
 Move, Open in external program, Run script, Edit panel, Batch enhance JPEGs,
 Repeat last saved presets, Crop, Straighten,
 Rotate left / right, Save edited copy, Revert all edits, Undo / Redo edit
 · Direct moves to the first nine configured destinations by name
 · Trash, Delete permanently,
 Undo, Empty Trash · First / Last image, Mark / unmark, Mark range, Mark all,
-Show marked only · Toggle large / grid, Filter by name, Fullscreen, Slideshow, Info overlay,
+Clear all marks, Show marked only · Previous / Next image, Toggle large / grid,
+Filter by name, Fullscreen, Slideshow, Info overlay,
 Loupe, Zoom in / out,
-Fit / 100% · Preferences, Keyboard shortcuts, About ggaze, Quit.
+Fit / 100% · Preferences, Help · Keyboard shortcuts and mouse, About ggaze, Quit.
 `_MENU_SECTIONS` in `window.c` lists the fixed actions. Direct moves use
 the destination names and order from Preferences. The shortcuts table
 supplies the keys for both. Adjust sort order, background colour and
 the hide-trashed toggle in Preferences.
 The move popup and all dialogs (open, preferences, shortcuts overlay) are
 likewise fully operable by keyboard and by mouse.
+
+The tool bar under the image has clickable **Aspect** for crop,
+**Left**, **Right** and **Auto-crop** for straightening, and **Apply**
+and **Cancel** for both. Each button shows its primary shortcut.
 
 ## Self-documenting
 
