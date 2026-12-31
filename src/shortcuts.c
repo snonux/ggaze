@@ -21,6 +21,7 @@
 #include <gtk/gtk.h>
 #include <string.h>
 
+#include "hints.h"
 #include "ggaze-config.h"
 #include "search-list.h"
 
@@ -246,8 +247,9 @@ static const ShortcutEntry SHORTCUTS[] = {
    {GDK_KEY_F10, 0, "win.menu", "Search the main menu by action or key", "View",
     .c_label = "Main menu"},
    /* Selection (marks) */
-   {GDK_KEY_v, 0, "win.mark", "Toggle mark on highlighted", "Selection (marks)",
-    .c_label = "Mark / unmark"},
+   {GDK_KEY_v, 0, "win.mark",
+    "Keep a Shift selection or toggle the current mark", "Selection (marks)",
+    .c_label = "Mark / unmark or keep range"},
    {GDK_KEY_V, GDK_SHIFT_MASK, "win.mark-range",
     "Range-mark from last mark to current", "Selection (marks)",
     .c_label = "Mark range"},
@@ -521,7 +523,9 @@ static const ShortcutEntry SHORTCUTS[] = {
    {GDK_KEY_F10, 0, NULL,
     "Right-click for the main menu. The current selection stays active",
     "Mouse and touch"},
-   {GDK_KEY_v, 0, NULL, "Middle-click a thumbnail to toggle its mark",
+   {GDK_KEY_v, 0, NULL,
+    "Middle-click to toggle a thumbnail mark or keep a Shift selection at its "
+    "endpoint",
     "Mouse and touch"},
    {GDK_KEY_Return, 0, NULL, "Double-click a thumbnail to open it",
     "Mouse and touch"},
@@ -661,6 +665,9 @@ static const ShortcutEntry SHORTCUTS[] = {
     .c_label = "Preferences"},
    {GDK_KEY_comma, GDK_CONTROL_MASK, "win.preferences", _PREF_TITLE, "General"},
    {GDK_KEY_q, 0, "win.quit", "Quit", "General"},
+   {GDK_KEY_F3, 0, "win.toggle-hints",
+    "Show or hide keyboard hints and shortcut badges", "General",
+    .c_label = "Toggle keyboard hints"},
    {GDK_KEY_F2, 0, "win.about", "About ggaze", "General"},
 #define _HELP_TITLE                                                            \
    "Help for keyboard shortcuts, mouse controls and dialog keys"
@@ -1457,6 +1464,10 @@ _help_key_cb(GtkEventControllerKey *p_ctrl, guint u_key, guint u_code,
       } else {
          gtk_widget_activate_action(p_root, "win.shortcuts", NULL);
       }
+      return (TRUE);
+   }
+   if (u_key == GDK_KEY_F3 && !(e_mods & _CHORD_MASK)) {
+      hints_toggle();
       return (TRUE);
    }
    if (shortcuts_text_zoom_key(p_root, u_key, e_mods)) {

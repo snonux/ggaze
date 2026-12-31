@@ -19,6 +19,7 @@ struct FileOps {
    Undo           *p_undo;  /* borrowed */
    Navigator      *p_nav;   /* borrowed, NULL when no folder is open */
    Trash          *p_trash; /* borrowed, NULL when no folder is open */
+   gboolean        b_hide_hints;
    FileOpsReportFn fn_report;
    gpointer        p_host;
    /* Background trash / delete (see "background jobs" below). */
@@ -107,6 +108,16 @@ fileops_new(Mover *p_mover, Undo *p_undo, FileOpsReportFn fn_report,
    p_fo->fn_report = fn_report;
    p_fo->p_host    = p_host;
    return (p_fo);
+}
+
+void
+fileops_set_hints(FileOps *p_fo, gboolean b_enabled) {
+   p_fo->b_hide_hints = !b_enabled;
+}
+
+static const char *
+_undo_hint(FileOps *p_fo) {
+   return (p_fo->b_hide_hints ? "" : " — u to undo");
 }
 
 void
@@ -350,13 +361,15 @@ _job_report(FileOps *p_fo, Job *p_job) {
       /* The targets were captured at key-press time -- the marks, or the
        * image that was current then. When the image on screen NOW is none
        * of them, say so: "Trashed 2 images" read as if it had gone too. */
-      _reportf_noted(p_fo, p_job->c_raw_note, "Trashed %u images%s — u to undo",
-                     u_n, p_job->b_kept_current ? _NOT_ON_SCREEN : "");
+      _reportf_noted(p_fo, p_job->c_raw_note, "Trashed %u images%s%s", u_n,
+                     p_job->b_kept_current ? _NOT_ON_SCREEN : "",
+                     _undo_hint(p_fo));
    } else {
       char *c_name = pathutil_display_basename(G_FILE(p_job->p_files->data));
       if (p_job->u_failed == 0) {
-         _reportf_noted(p_fo, p_job->c_raw_note, "Trashed %s%s — u to undo",
-                        c_name, p_job->b_kept_current ? _NOT_ON_SCREEN : "");
+         _reportf_noted(p_fo, p_job->c_raw_note, "Trashed %s%s%s", c_name,
+                        p_job->b_kept_current ? _NOT_ON_SCREEN : "",
+                        _undo_hint(p_fo));
       } else {
          _reportf(p_fo, "Trash failed for %s: %s", c_name,
                   p_job->c_error != NULL ? p_job->c_error : "?");
@@ -681,8 +694,8 @@ _report_move(FileOps *p_fo, const SettingsPair *p_dest, gboolean b_ok,
    const char *c_why = p_err != NULL ? p_err->message : "(no detail)";
    if (b_ok) {
       /* A move is undoable, and says so like a trash does. */
-      _reportf_noted(p_fo, c_raw_note, "Moved %u image%s to %s — u to undo",
-                     u_n, u_n == 1 ? "" : "s", p_dest->c_name);
+      _reportf_noted(p_fo, c_raw_note, "Moved %u image%s to %s%s", u_n,
+                     u_n == 1 ? "" : "s", p_dest->c_name, _undo_hint(p_fo));
       return;
    }
    g_message("ggaze: move to '%s' failed: %s", p_dest->c_name, c_why);

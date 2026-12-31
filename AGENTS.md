@@ -251,6 +251,7 @@ src/histogram-view.{c,h} GgazeHistogramView : GtkWidget (snapshot-drawn plot on 
 src/viewer.{c,h}      GgazeViewer : GtkWidget (large canvas, zoom/pan, touch gestures, tool overlay hook)
 src/gridview.{c,h}    GgazeGrid (thumbnail overview; intent signals, no window action names)
 src/search-list.{c,h} shared fuzzy filtering and rows for keyboard help and F10
+src/hints.{c,h}       live keyboard hint visibility and alternate labels for GTK controls
 src/shortcuts.{c,h}   the ONE key table: bindings, ? help, header tooltips, menu labels, mode-scoped keys (panel/crop/straighten) + hint lines
 src/popup_list.{c,h}  shared hotkey list popover (e / ! / m)
 src/batch-export.{c,h} optional batch JPEG enhancement and DNG/RAF export dialog, preset snapshot and serial queue
@@ -305,6 +306,12 @@ plan + test-track tables + leak-check rules), `docs/architecture.md`,
 `docs/ui-and-interactions.md`, `docs/tech-stack.md`, `docs/gegl.md`,
 `docs/open-questions.md`. When docs disagree, the detail
 docs are authoritative and `PLAN.md` gets updated.
+
+## Keep the guide current
+
+For every user-facing change, update the affected chapters in `docs/guide/`
+and in-app help. Refresh screenshots that show changed controls using
+`docs/screenshots/make-guide.sh`. Keep the README and shortcut tables in sync.
 
 ## Task workflow
 

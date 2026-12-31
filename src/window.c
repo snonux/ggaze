@@ -40,6 +40,7 @@
 #include "save-gate.h"
 #include "settings.h"
 #include "shortcuts.h"
+#include "hints.h"
 #include "search-list.h"
 #include "thumbnail.h"
 #include "trash.h"
@@ -533,7 +534,8 @@ _navigation_key(GtkLabel *p_key, const char *c_arrow, const char *c_letter,
    char       *c_keys   = shortcuts_live_keys(c_action, e_mode);
    char       *c_tip =
       g_strdup_printf("%s (%s)", shortcuts_title_for_action(c_action), c_keys);
-   gtk_widget_set_tooltip_text(p_btn, c_tip);
+   hints_bind_text(p_btn, "tooltip-text", c_tip,
+                   shortcuts_title_for_action(c_action));
    gtk_label_set_text(p_key,
                       e_mode == GGAZE_KEY_MODE_NONE ? c_letter : c_arrow);
    g_free(c_tip);
@@ -658,8 +660,10 @@ _require_folder(GgazeWindow *p_win) {
       return (TRUE);
    }
    _show_status(p_win,
-                "Nothing open \u2014 press o to open a file or Shift+o a "
-                "folder");
+                !hints_enabled()
+                   ? "Nothing open"
+                   : "Nothing open \u2014 press o to open a file or Shift+o a "
+                     "folder");
    return (FALSE);
 }
 
@@ -695,10 +699,21 @@ _unreadable_description(GgazeWindow *p_win) {
    char  *c_why  = g_markup_escape_text((c_error != NULL) ? c_error : "", -1);
    GFile *p_up   = _browse_parent(p_win);
    char  *c_desc = g_strdup_printf(
-      "%s%s", c_why, (p_up != NULL) ? "\nPress Backspace to go back" : "");
+      "%s%s", c_why,
+      (p_up != NULL && hints_enabled()) ? "\nPress Backspace to go back" : "");
    g_clear_object(&p_up);
    g_free(c_why);
    return (c_desc);
+}
+
+static void
+_describe_start_page(GgazeWindow *p_win) {
+   adw_status_page_set_description(
+      ADW_STATUS_PAGE(p_win->p_status_page),
+      hints_enabled()
+         ? "Press o to open a file, Shift+o a folder, or drop one here. "
+           "Press ? for the keyboard shortcuts."
+         : "");
 }
 
 /* Fill the page that stands in for a folder with no image to show: it
@@ -744,8 +759,9 @@ _describe_empty_folder(GgazeWindow *p_win) {
       c_desc  = g_strdup(c_hint);
    }
    adw_status_page_set_title(ADW_STATUS_PAGE(p_win->p_status_page), c_title);
-   adw_status_page_set_description(ADW_STATUS_PAGE(p_win->p_status_page),
-                                   c_desc);
+   adw_status_page_set_description(
+      ADW_STATUS_PAGE(p_win->p_status_page),
+      !hints_enabled() && navigator_is_readable(p_win->p_nav) ? "" : c_desc);
    g_free(c_title);
    g_free(c_desc);
    g_free(c_folder);
@@ -1128,8 +1144,10 @@ _action_open(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    (void)p_v;
    GgazeWindow   *p_win = GGAZE_WINDOW(p_data);
    GtkFileDialog *p_dlg = gtk_file_dialog_new();
-   gtk_file_dialog_set_title(p_dlg, "Open file (Esc to cancel)");
-   gtk_file_dialog_set_accept_label(p_dlg, "Open (Enter)");
+   gtk_file_dialog_set_title(
+      p_dlg, hints_enabled() ? "Open file (Esc to cancel)" : "Open file");
+   gtk_file_dialog_set_accept_label(p_dlg,
+                                    !hints_enabled() ? "Open" : "Open (Enter)");
    GtkFileFilter *p_images = gtk_file_filter_new();
 #if GGAZE_HAVE_VIDEO
    gtk_file_filter_set_name(p_images, "Images and videos");
@@ -1186,8 +1204,10 @@ _action_open_folder(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    (void)p_v;
    GgazeWindow   *p_win = GGAZE_WINDOW(p_data);
    GtkFileDialog *p_dlg = gtk_file_dialog_new();
-   gtk_file_dialog_set_title(p_dlg, "Open folder (Esc to cancel)");
-   gtk_file_dialog_set_accept_label(p_dlg, "Open folder (Enter)");
+   gtk_file_dialog_set_title(
+      p_dlg, hints_enabled() ? "Open folder (Esc to cancel)" : "Open folder");
+   gtk_file_dialog_set_accept_label(
+      p_dlg, !hints_enabled() ? "Open folder" : "Open folder (Enter)");
    gtk_file_dialog_select_folder(p_dlg, GTK_WINDOW(p_win), NULL,
                                  _open_folder_dialog_cb, g_object_ref(p_win));
    g_object_unref(p_dlg);
@@ -1492,6 +1512,11 @@ _action_mark(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    if (p_target == NULL) {
       return;
    }
+   if (_get_view(p_win) == GGAZE_VIEW_GRID && p_win->p_grid != NULL &&
+       ggaze_grid_keep_selection(p_win->p_grid)) {
+      _show_status(p_win, "Selection kept");
+      return;
+   }
    if (navigator_get_marked_only(p_win->p_nav)) {
       _FileCtx *p_ctx = _file_ctx_new(p_win, p_target, NULL);
       GFile    *p_cur = navigator_get_current(p_win->p_nav);
@@ -1516,7 +1541,8 @@ static gboolean
 _show_marked_only(gpointer p_data) {
    GgazeWindow *p_win = GGAZE_WINDOW(p_data);
    navigator_set_marked_only(p_win->p_nav, TRUE);
-   _show_status(p_win, "Marked only — Ctrl+m to show all");
+   _show_status(p_win, hints_enabled() ? "Marked only — Ctrl+m to show all"
+                                       : "Marked only");
    return (G_SOURCE_REMOVE);
 }
 
@@ -1535,7 +1561,8 @@ _action_marked_only(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
       navigator_set_marked_only(p_nav, FALSE);
       _show_status(p_win, "Marked-only filter cleared");
    } else if (navigator_get_mark_count(p_nav) == 0) {
-      _show_status(p_win, "Mark images with v first");
+      _show_status(p_win, !hints_enabled() ? "Mark images first"
+                                           : "Mark images with v first");
    } else if (p_cur != NULL && !navigator_is_marked(p_nav, p_cur)) {
       save_gate_maybe_save_then(p_win->p_save_gate, _show_marked_only, p_win,
                                 NULL);
@@ -1558,9 +1585,10 @@ _action_clear_marks(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    if (navigator_get_marked_only(p_nav)) {
       navigator_set_marked_only(p_nav, FALSE);
    }
-   char *c_msg =
-      g_strdup_printf("Cleared %u marks (Backspace goes back and keeps them)",
-                      navigator_get_mark_count(p_nav));
+   guint u_count = navigator_get_mark_count(p_nav);
+   char *c_msg   = g_strdup_printf(
+      "Cleared %u mark%s%s", u_count, u_count == 1 ? "" : "s",
+      hints_enabled() ? " (Backspace goes back and keeps marks)" : "");
    navigator_clear_marks(p_nav);
    _show_status(p_win, c_msg);
    g_free(c_msg);
@@ -1593,7 +1621,8 @@ _action_mark_range(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    GFile *p_anchor = navigator_get_last_mark(p_win->p_nav);
    if (p_anchor == NULL) {
       /* A range needs a start; saying nothing read as a dead key. */
-      _show_status(p_win, "Mark a start with v first");
+      _show_status(p_win, !hints_enabled() ? "Mark a starting image first"
+                                           : "Mark a start with v first");
       return;
    }
    GFile *p_target = _mark_target(p_win);
@@ -1642,8 +1671,8 @@ _copied_text(GgazeWindow *p_win, GdkTexture *p_tex) {
       return (
          g_strdup_printf("Copied original preview (%d\u00d7%d)", i_w, i_h));
    }
-   return (g_strdup_printf(
-      "Copied edited preview (%d\u00d7%d) \u2014 s saves full size", i_w, i_h));
+   return (g_strdup_printf("Copied edited preview (%d×%d)%s", i_w, i_h,
+                           hints_enabled() ? " — s saves full size" : ""));
 }
 
 /* win.copy (Ctrl+c): put the current picture on the clipboard. With marks,
@@ -1700,6 +1729,15 @@ _close_help(GgazeWindow *p_win) {
 }
 
 static void
+_action_toggle_hints(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
+   (void)p_a;
+   (void)p_v;
+   hints_toggle();
+   _show_status(GGAZE_WINDOW(p_data),
+                hints_enabled() ? "Keyboard hints on" : "Keyboard hints off");
+}
+
+static void
 _action_shortcuts(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    (void)p_a;
    (void)p_v;
@@ -1736,16 +1774,19 @@ _action_about(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    GtkWidget *p_links = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
    gtk_widget_set_halign(p_links, GTK_ALIGN_CENTER);
    GtkWidget *p_site = gtk_link_button_new_with_label(
-      "https://codeberg.org/snonux/ggaze", "_Website (Alt+w)");
+      "https://codeberg.org/snonux/ggaze",
+      hints_enabled() ? "_Website (Alt+w)" : "_Website");
    GtkWidget *p_license = gtk_link_button_new_with_label(
-      "https://www.gnu.org/licenses/gpl-3.0.html", "_License (Alt+l)");
+      "https://www.gnu.org/licenses/gpl-3.0.html",
+      hints_enabled() ? "_License (Alt+l)" : "_License");
    gtk_button_set_use_underline(GTK_BUTTON(p_site), TRUE);
    gtk_button_set_use_underline(GTK_BUTTON(p_license), TRUE);
    gtk_box_append(GTK_BOX(p_links), p_site);
    gtk_box_append(GTK_BOX(p_links), p_license);
    AdwAlertDialog *p_alert = ADW_ALERT_DIALOG(p_about);
    adw_alert_dialog_set_extra_child(p_alert, p_links);
-   adw_alert_dialog_add_response(p_alert, "close", "Close (Esc)");
+   adw_alert_dialog_add_response(p_alert, "close",
+                                 hints_enabled() ? "Close (Esc)" : "Close");
    adw_alert_dialog_set_default_response(p_alert, "close");
    adw_alert_dialog_set_close_response(p_alert, "close");
    adw_dialog_present(p_about, GTK_WIDGET(p_data));
@@ -1762,7 +1803,8 @@ _have_choices(GgazeWindow *p_win, const GPtrArray *p_items,
       return (TRUE);
    }
    char *c_msg = g_strdup_printf(
-      "No %s configured \u2014 press , to add some in Preferences", c_what);
+      "No %s configured%s", c_what,
+      hints_enabled() ? " — press , to add some in Preferences" : "");
    _show_status(p_win, c_msg);
    g_free(c_msg);
    return (FALSE);
@@ -1776,7 +1818,8 @@ _set_grid_removed_hint(GgazeWindow *p_win) {
    char *c_keys = shortcuts_keys_for_action("win.refresh");
    char *c_hint = g_strdup_printf("Press %s\nto refresh",
                                   (c_keys != NULL) ? c_keys : "Ctrl+r");
-   ggaze_grid_set_removed_hint(p_win->p_grid, c_hint);
+   ggaze_grid_set_removed_hint(p_win->p_grid,
+                               hints_enabled() ? c_hint : "Removed");
    g_free(c_hint);
    g_free(c_keys);
 }
@@ -1824,8 +1867,10 @@ _action_loupe(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
 #if GGAZE_HAVE_GEGL
       enhance_ctrl_refine_preview(p_win->p_enhance_ctrl);
 #endif
-      _show_status(p_win, "Loupe · drag to move · +/− zoom · "
-                          "Alt+[ / Alt+] resize · z closes");
+      if (hints_enabled()) {
+         _show_status(p_win, "Loupe · drag to move · +/− zoom · "
+                             "Alt+[ / Alt+] resize · z closes");
+      }
    } else if (g_str_equal(c_name, "loupe")) {
       ggaze_viewer_set_loupe(p_viewer, FALSE);
       return;
@@ -1922,8 +1967,9 @@ _proceed_slideshow_start(gpointer p_data) {
    p_win->u_slideshow =
       g_timeout_add((guint)(d_delay * 1000.0), _slideshow_tick, p_win);
    /* %g: a 2.5 s delay is "2.5 s", which %.0f printed as "2s". */
-   char *c_msg = g_strdup_printf(
-      "Slideshow started (%g s) \u2014 Shift+s or Esc to stop", d_delay);
+   char *c_msg =
+      g_strdup_printf("Slideshow started (%g s)%s", d_delay,
+                      hints_enabled() ? " — Shift+s or Esc to stop" : "");
    _show_status(p_win, c_msg);
    g_free(c_msg);
    return (G_SOURCE_REMOVE);
@@ -1987,8 +2033,10 @@ _back_enhance_step(GgazeWindow *p_win) {
    if (_get_view(p_win) == GGAZE_VIEW_LARGE &&
        enhance_ctrl_close(p_win->p_enhance_ctrl)) {
       if (enhance_ctrl_is_active(p_win->p_enhance_ctrl)) {
-         _show_status(p_win, "Edit panel closed — the edit is kept "
-                             "(s saves a copy, a reopens the panel)");
+         _show_status(p_win, !hints_enabled()
+                                ? "Edit kept"
+                                : "Edit panel closed — the edit is kept "
+                                  "(s saves a copy, a reopens the panel)");
       }
       return (TRUE);
    }
@@ -2256,8 +2304,10 @@ _action_edit_revert(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
       return;
    }
    if (_get_view(p_win) != GGAZE_VIEW_LARGE) {
-      _show_status(p_win, "x reverts edits in the large view — open the "
-                          "image first (Enter or t)");
+      _show_status(p_win, !hints_enabled()
+                             ? "Open the image to revert edits"
+                             : "x reverts edits in the large view — open the "
+                               "image first (Enter or t)");
       return;
    }
    if (!enhance_ctrl_is_active(p_win->p_enhance_ctrl)) {
@@ -2267,7 +2317,8 @@ _action_edit_revert(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    /* Ends a tool first. Offer u only when the revert was recorded: a
     * straighten tool's live, unapplied angle goes without a step. */
    if (enhance_ctrl_revert_all(p_win->p_enhance_ctrl)) {
-      _show_status(p_win, enhance_ctrl_is_open(p_win->p_enhance_ctrl)
+      _show_status(p_win, !hints_enabled() ? "Reverted to original"
+                          : enhance_ctrl_is_open(p_win->p_enhance_ctrl)
                              ? "Reverted to original (u undoes)"
                              : "Reverted to original (a then u undoes)");
    } else {
@@ -2289,19 +2340,25 @@ _edit_history_ready(GgazeWindow *p_win) {
       return (FALSE);
    }
    if (_get_view(p_win) != GGAZE_VIEW_LARGE) {
-      _show_status(p_win, "u undoes edits in the large view — open the "
-                          "image first (Enter or t)");
+      _show_status(p_win, !hints_enabled()
+                             ? "Open the image to undo edits"
+                             : "u undoes edits in the large view — open the "
+                               "image first (Enter or t)");
       return (FALSE);
    }
    if (!enhance_ctrl_is_open(p_win->p_enhance_ctrl)) {
-      _show_status(p_win, "u undoes edits in the edit panel — press a "
-                          "to open it (outside it u undoes a trash or "
-                          "move)");
+      _show_status(p_win, !hints_enabled()
+                             ? "Open the edit panel to undo edits"
+                             : "u undoes edits in the edit panel — press a "
+                               "to open it (outside it u undoes a trash or "
+                               "move)");
       return (FALSE);
    }
    if (tool_ctrl_get_tool(p_win->p_tool_ctrl) != GGAZE_TOOL_NONE) {
-      _show_status(p_win, "Finish the current tool first (Enter applies, "
-                          "Esc cancels)");
+      _show_status(p_win, !hints_enabled()
+                             ? "Finish the current tool first"
+                             : "Finish the current tool first (Enter applies, "
+                               "Esc cancels)");
       return (FALSE);
    }
    return (TRUE);
@@ -2349,8 +2406,10 @@ _action_enhance_n(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    if (_get_view(p_win) != GGAZE_VIEW_LARGE) {
       /* A stray digit in the grid used to yank the user into the large view
        * with a preset applied and a now-dirty preview. */
-      _show_status(p_win, "Edits apply in the large view \u2014 "
-                          "press Enter on the highlighted image first");
+      _show_status(p_win, !hints_enabled()
+                             ? "Open the highlighted image to edit it"
+                             : "Edits apply in the large view \u2014 "
+                               "press Enter on the highlighted image first");
       return;
    }
    enhance_ctrl_toggle_preset(p_win->p_enhance_ctrl, i_idx);
@@ -2374,8 +2433,10 @@ _action_panel_op(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    }
    if (_get_view(p_win) != GGAZE_VIEW_LARGE ||
        !enhance_ctrl_is_open(p_win->p_enhance_ctrl)) {
-      _show_status(p_win, "Presets are picked and tuned in the edit panel "
-                          "\u2014 press a in the large view");
+      _show_status(p_win, !hints_enabled()
+                             ? "Open the edit panel to adjust presets"
+                             : "Presets are picked and tuned in the edit panel "
+                               "\u2014 press a in the large view");
       return;
    }
    if (_PANEL_OPS[u_op].i_select != 0) {
@@ -2426,7 +2487,9 @@ _action_batch_export(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    }
    gboolean b_raw = g_str_equal(g_action_get_name(G_ACTION(p_a)), "raw-export");
    if (!b_raw && enhance_ctrl_get_mask(p_win->p_enhance_ctrl) == 0) {
-      _show_status(p_win, "Enable a preset in the edit panel (a) first");
+      _show_status(p_win, hints_enabled()
+                             ? "Enable a preset in the edit panel (a) first"
+                             : "Enable a preset in the edit panel first");
       return;
    }
    GList *p_files = _capture_targets(p_win);
@@ -2531,8 +2594,10 @@ _rotate_quarter(GgazeWindow *p_win, gint i_dir) {
       return;
    }
    if (tool_ctrl_get_tool(p_win->p_tool_ctrl) != GGAZE_TOOL_NONE) {
-      _show_status(p_win, "Finish the current tool first (Enter applies, "
-                          "Esc cancels)");
+      _show_status(p_win, !hints_enabled()
+                             ? "Finish the current tool first"
+                             : "Finish the current tool first (Enter applies, "
+                               "Esc cancels)");
       return;
    }
    enhance_ctrl_rotate_quarter(p_win->p_enhance_ctrl, i_dir);
@@ -3011,6 +3076,18 @@ static void
 _on_pref_changed(GSettings *p_gs, const char *c_key, gpointer p_data) {
    (void)p_gs;
    GgazeWindow *p_win = GGAZE_WINDOW(p_data);
+   if (g_str_equal(c_key, "show-hints")) {
+      fileops_set_hints(p_win->p_fileops, hints_enabled());
+      if (p_win->p_grid != NULL) {
+         _set_grid_removed_hint(p_win);
+      }
+      if (p_win->p_nav == NULL) {
+         _describe_start_page(p_win);
+      } else if (_get_view(p_win) == GGAZE_VIEW_EMPTY) {
+         _describe_empty_folder(p_win);
+      }
+      return;
+   }
    if (g_str_equal(c_key, "background") ||
        g_str_equal(c_key, "scroll-behavior")) {
       _apply_viewer_prefs(p_win);
@@ -3153,8 +3230,9 @@ _on_viewer_zoom_changed(GgazeViewer *p_v, gpointer p_data) {
    gboolean b_soft = i_pct > 0 && !ggaze_viewer_is_fit(p_v) &&
                      ggaze_viewer_get_texel_scale(p_v) > 1.0 + 1e-6;
    if (b_soft && !p_win->b_soft_noted) {
-      char *c_msg = g_strdup_printf(
-         "Preview at %d %% resolution \u2014 s saves full size", i_pct);
+      char *c_msg =
+         g_strdup_printf("Preview at %d %% resolution%s", i_pct,
+                         hints_enabled() ? " — s saves full size" : "");
       _show_status(p_win, c_msg);
       g_free(c_msg);
    }
@@ -3994,6 +4072,7 @@ static const GActionEntry ACTIONS[] = {
    {.name = "marked-only", .activate = _action_marked_only},
    {.name = "mark-range", .activate = _action_mark_range},
    {.name = "copy", .activate = _action_copy},
+   {.name = "toggle-hints", .activate = _action_toggle_hints},
    {.name = "shortcuts", .activate = _action_shortcuts},
    {.name = "loupe", .activate = _action_loupe},
    {.name = "loupe-smaller", .activate = _action_loupe},
@@ -4401,7 +4480,10 @@ _action_empty_trash(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
       u_n == 1 ? "" : "s");
    gtk_alert_dialog_set_detail(p_dlg, "This cannot be undone.");
    gtk_alert_dialog_set_buttons(
-      p_dlg, (const char *[]){"_Cancel (Alt+c)", "_Empty Trash (Alt+e)", NULL});
+      p_dlg, (const char *[]){hints_enabled() ? "_Cancel (Alt+c)" : "_Cancel",
+                              hints_enabled() ? "_Empty Trash (Alt+e)"
+                                              : "_Empty Trash",
+                              NULL});
    gtk_alert_dialog_set_cancel_button(p_dlg, 0);
    _EmptyTrashCtx *p_ctx = g_new0(_EmptyTrashCtx, 1);
    p_ctx->p_win          = g_object_ref(p_win);
@@ -5080,7 +5162,7 @@ _init_tool_state(GgazeWindow *p_win) {
  *   - the four arrows: GtkWindow moves the keyboard focus with them, so in
  *     the large view only the vi keys and the Page keys changed the image;
  *   - in the grid, GtkFlowBox moves its own cursor with the arrows and the
- *     Page keys (without the folder-cell and placeholder rules), activates
+ *     Page keys, Home and End (ignoring folders and gaps), activates
  *     on Return / keypad Enter and takes Ctrl+a and Ctrl+Shift+a for
  *     select/unselect all, even in SINGLE selection mode. */
 static gboolean
@@ -5093,6 +5175,8 @@ _widget_bound_key(GgazeViewMode e_view, guint u_keyval,
    case GDK_KEY_Up:
    case GDK_KEY_Down:
       return (b_grid || e_view == GGAZE_VIEW_LARGE);
+   case GDK_KEY_Home:
+   case GDK_KEY_End:
    case GDK_KEY_Page_Up:
    case GDK_KEY_Page_Down:
    case GDK_KEY_Return:
@@ -5338,8 +5422,8 @@ _watch_pref_keys(GgazeWindow *p_win) {
       return;
    }
    static const char *KEYS[] = {
-      "destinations",    "editors",    "scripts",
-      "enhance-presets", "background", "scroll-behavior",
+      "destinations", "editors",         "scripts",    "enhance-presets",
+      "background",   "scroll-behavior", "show-hints",
    };
    for (gsize i = 0; i < G_N_ELEMENTS(KEYS); i++) {
       char *c_sig = g_strdup_printf("changed::%s", KEYS[i]);
@@ -5375,6 +5459,7 @@ _init_engines_and_settings(GgazeWindow *p_win) {
    p_win->p_undo   = undo_new();
    p_win->p_fileops =
       fileops_new(p_win->p_mover, p_win->p_undo, _fo_report, p_win);
+   fileops_set_hints(p_win->p_fileops, hints_enabled());
    p_win->p_delete_confirm = delete_confirm_new(&_DELETE_CONFIRM_OPS, p_win);
    p_win->p_save_gate      = save_gate_new(&_SAVE_GATE_OPS, p_win);
    if (p_win->p_settings != NULL) {
@@ -5436,6 +5521,9 @@ _header_content(const char *c_icon, const char *c_action) {
       c_key = a_keys[1];
    }
    GtkWidget *p_label = gtk_label_new(c_key);
+   if (c_icon != NULL) {
+      hints_bind(p_label);
+   }
    gtk_widget_add_css_class(p_label, "caption");
    gtk_widget_add_css_class(p_label, "dim-label");
    gtk_box_append(GTK_BOX(p_box), p_label);
@@ -5459,7 +5547,8 @@ _header_button(const char *c_icon, const char *c_action) {
    gtk_widget_set_focus_on_click(p_btn, FALSE);
    gtk_actionable_set_action_name(GTK_ACTIONABLE(p_btn), c_action);
    char *c_tip = shortcuts_tooltip_for_action(c_action);
-   gtk_widget_set_tooltip_text(p_btn, c_tip != NULL ? c_tip : c_action);
+   hints_bind_text(p_btn, "tooltip-text", c_tip != NULL ? c_tip : c_action,
+                   shortcuts_label_for_action(c_action));
    g_free(c_tip);
    return (p_btn);
 }
@@ -5513,7 +5602,7 @@ static const MenuEntry _MENU_TRASH[] = {
 static const MenuEntry _MENU_SELECT[] = {
    {"win.first", "First image"},
    {"win.last", "Last image"},
-   {"win.mark", "Mark / unmark"},
+   {"win.mark", "Mark / unmark or keep range"},
    {"win.mark-range", "Mark range"},
    {"win.mark-all", "Mark all"},
    {"win.clear-marks", "Clear all marks"},
@@ -5539,6 +5628,7 @@ static const MenuEntry _MENU_VIEW[] = {
 };
 static const MenuEntry _MENU_APP[] = {
    {"win.preferences", "Preferences"},
+   {"win.toggle-hints", "Toggle keyboard hints"},
    {"win.shortcuts", "Keyboard shortcuts"},
    {"win.about", "About ggaze"},
    {"win.quit", "Quit"},
@@ -5657,6 +5747,11 @@ _menu_key_cb(GtkEventControllerKey *p_ctrl, guint u_key, guint u_code,
    (void)u_code;
    GtkWidget *p_menu =
       gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(p_ctrl));
+   if (u_key == GDK_KEY_F3 &&
+       !(e_mods & gtk_accelerator_get_default_mod_mask())) {
+      hints_toggle();
+      return (TRUE);
+   }
    if (shortcuts_text_zoom_key(gtk_popover_get_child(GTK_POPOVER(p_menu)),
                                u_key, e_mods)) {
       return (TRUE);
@@ -5790,7 +5885,7 @@ _init_header_bar(GgazeWindow *p_win) {
    gtk_menu_button_set_popover(GTK_MENU_BUTTON(p_win->p_menu_btn),
                                _build_main_menu(p_win));
    char *c_tip = shortcuts_tooltip_for_action("win.menu");
-   gtk_widget_set_tooltip_text(p_win->p_menu_btn, c_tip);
+   hints_bind_text(p_win->p_menu_btn, "tooltip-text", c_tip, "Main menu");
    g_free(c_tip);
    p_win->p_menu_slot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
    gtk_box_append(GTK_BOX(p_win->p_menu_slot), p_win->p_menu_btn);
@@ -5874,10 +5969,7 @@ _init_stack_and_viewer(GgazeWindow *p_win) {
                                  "image-x-generic-symbolic");
    adw_status_page_set_title(ADW_STATUS_PAGE(p_win->p_status_page),
                              "Nothing open");
-   adw_status_page_set_description(
-      ADW_STATUS_PAGE(p_win->p_status_page),
-      "Press o to open a file, Shift+o a folder, or drop one here. "
-      "Press ? for the keyboard shortcuts.");
+   _describe_start_page(p_win);
    gtk_stack_add_named(GTK_STACK(p_win->p_stack), p_win->p_status_page,
                        VIEW_NAMES[GGAZE_VIEW_EMPTY]);
 

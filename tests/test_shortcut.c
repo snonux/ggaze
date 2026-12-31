@@ -605,9 +605,9 @@ static void
 test_help_window_from_table(void) {
    GtkWindow *p_w = GTK_WINDOW(shortcuts_build_help(NULL));
    g_assert_true(gtk_window_get_modal(p_w));
-   /* Base actions (57), search (6), confirmations and About (6),
+   /* Base actions (58), search (6), confirmations and About (6),
     * Preferences (19), plus the optional groups below. */
-   guint u_rows = 57 + 6 + 6 + 19 + 3; /* move setup */
+   guint u_rows = 58 + 6 + 6 + 19 + 3; /* move setup */
    u_rows += 1 + 10 + 6; /* clear marks, mouse and touch, choosers */
    u_rows += 1 + 2 + 3;  /* compact grid, square loupe and help text size */
 #if GGAZE_HAVE_RAW
@@ -696,6 +696,31 @@ open_shortcut_folder(char **pc_dir) {
    g_object_unref(p_src);
    g_object_unref(p_dir);
    return (p_win);
+}
+
+static void
+test_keep_shift_range(void) {
+   char        *c_dir  = NULL;
+   GgazeWindow *p_win  = open_shortcut_folder(&c_dir);
+   GtkWidget   *p_grid = GTK_WIDGET(window_grid(p_win));
+   press_key(p_win, GDK_KEY_Right, GDK_SHIFT_MASK);
+   press_key(p_win, GDK_KEY_Right, GDK_SHIFT_MASK);
+   g_assert_cmpuint(marked_cells(p_grid), ==, 3);
+   press_key(p_win, GDK_KEY_v, 0);
+   press_key(p_win, GDK_KEY_Right, 0);
+   g_assert_cmpuint(marked_cells(p_grid), ==, 3);
+   press_key(p_win, GDK_KEY_v, 0);
+   press_key(p_win, GDK_KEY_Right, 0);
+   g_assert_cmpuint(marked_cells(p_grid), ==, 4);
+   press_key(p_win, GDK_KEY_L, GDK_SHIFT_MASK);
+   press_key(p_win, GDK_KEY_v, 0);
+   press_key(p_win, GDK_KEY_Right, 0);
+   g_assert_cmpuint(marked_cells(p_grid), ==, 6);
+   press_key(p_win, GDK_KEY_Escape, 0);
+   g_assert_cmpuint(marked_cells(p_grid), ==, 0);
+   gtk_window_destroy(GTK_WINDOW(p_win));
+   ggtest_drain_main(300);
+   ggtest_cleanup_temp_dir(c_dir);
 }
 
 /* J/K use the same row selection as Shift+arrows, including shrinking a
@@ -1053,6 +1078,15 @@ test_grid_keys_delivered(void) {
    g_assert_true(deliver_key(p_win, GDK_KEY_Page_Up, 0));
    g_assert_cmpuint(title_position(p_win), ==, 1);
 
+   /* GtkFlowBox can consume Home/End with a stale cursor after the grid
+    * changes layout. Route to first/last just like g and Shift+g. */
+   g_assert_true(
+      offer_key(GTK_WIDGET(p_win), GTK_PHASE_CAPTURE, GDK_KEY_End, 0));
+   g_assert_cmpuint(title_position(p_win), ==, 17);
+   g_assert_true(
+      offer_key(GTK_WIDGET(p_win), GTK_PHASE_CAPTURE, GDK_KEY_Home, 0));
+   g_assert_cmpuint(title_position(p_win), ==, 1);
+
    g_assert_true(deliver_key(p_win, GDK_KEY_Right, GDK_SHIFT_MASK));
    g_assert_true(title_has(p_win, "2 marked"));
    g_assert_true(deliver_key(p_win, GDK_KEY_Down, GDK_SHIFT_MASK));
@@ -1311,6 +1345,33 @@ count_focus_grabbing_buttons(GtkWidget *p_root) {
    return (u_n);
 }
 
+static void
+test_hint_toggle(void) {
+   GgazeWindow *p_win  = new_window();
+   GtkWidget   *p_bar  = gtk_window_get_titlebar(GTK_WINDOW(p_win));
+   GtkWidget   *p_next = find_action_button(p_bar, "win.next");
+   GtkWidget   *p_key =
+      gtk_widget_get_last_child(gtk_button_get_child(GTK_BUTTON(p_next)));
+   g_assert_true(gtk_widget_get_visible(p_key));
+   g_assert_cmpstr(shortcuts_global_action(GDK_KEY_F3, 0), ==,
+                   "win.toggle-hints");
+   ggtest_fire(p_win, "win.toggle-hints");
+   g_assert_false(gtk_widget_get_visible(p_key));
+   g_assert_null(strstr(gtk_widget_get_tooltip_text(p_next), "Right"));
+   g_assert_true(
+      gtk_widget_get_visible(find_action_button(p_bar, "win.shortcuts")));
+   gtk_window_destroy(GTK_WINDOW(p_win));
+   p_win  = new_window();
+   p_bar  = gtk_window_get_titlebar(GTK_WINDOW(p_win));
+   p_next = find_action_button(p_bar, "win.next");
+   p_key  = gtk_widget_get_last_child(gtk_button_get_child(GTK_BUTTON(p_next)));
+   g_assert_false(gtk_widget_get_visible(p_key));
+   ggtest_fire(p_win, "win.toggle-hints");
+   g_assert_true(gtk_widget_get_visible(p_key));
+   gtk_window_destroy(GTK_WINDOW(p_win));
+   ggtest_drain_main(100);
+}
+
 /* 8o4: a click on a header-bar button must leave the keyboard focus where
  * it was. It used to move onto the button, and the next Return or Space
  * pressed that button again instead of doing its own job (Space is "hold to
@@ -1462,6 +1523,7 @@ main(int i_argc, char **c_argv) {
    g_test_add_func("/shortcut/menu_keys", test_menu_keys);
    g_test_add_func("/shortcut/help_window_from_table",
                    test_help_window_from_table);
+   g_test_add_func("/shortcut/keep_shift_range", test_keep_shift_range);
    g_test_add_func("/shortcut/shift_jk_backspace_marks",
                    test_shift_jk_and_backspace_marks);
    g_test_add_func("/shortcut/backspace_fullscreen", test_backspace_fullscreen);
@@ -1470,6 +1532,7 @@ main(int i_argc, char **c_argv) {
                    test_router_leaves_header_buttons_their_keys);
    g_test_add_func("/shortcut/about_keys", test_about_keys);
    g_test_add_func("/shortcut/esc_never_quits", test_esc_never_quits);
+   g_test_add_func("/shortcut/hint_toggle", test_hint_toggle);
    g_test_add_func("/shortcut/header_buttons_do_not_take_focus",
                    test_header_buttons_do_not_take_focus);
    g_test_add_func("/shortcut/shift_jk_pan_slideshow",

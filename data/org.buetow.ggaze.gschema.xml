@@ -62,6 +62,10 @@
          <description>Seconds between slides in slideshow mode.</description>
       </key>
 
+      <key name="show-hints" type="b">
+         <default>true</default>
+         <summary>Show keyboard hints and instructions</summary>
+      </key>
       <key name="compact-grid" type="b">
          <default>false</default>
          <summary>Show edge-to-edge thumbnails</summary>

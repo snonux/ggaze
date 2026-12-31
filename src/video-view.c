@@ -9,6 +9,7 @@
 
 #include "pathutil.h"
 #include "shortcuts.h"
+#include "hints.h"
 #include "video-stream.h"
 
 typedef struct {
@@ -312,7 +313,8 @@ _button(GtkWidget *p_group, const char *c_action, const char *c_icon,
    }
    gtk_actionable_set_action_name(GTK_ACTIONABLE(p_btn), c_action);
    char *c_hint = shortcuts_tooltip_for_action(c_action);
-   gtk_widget_set_tooltip_text(p_btn, c_hint);
+   hints_bind_text(p_btn, "tooltip-text", c_hint,
+                   shortcuts_title_for_action(c_action));
    gtk_accessible_update_property(GTK_ACCESSIBLE(p_btn),
                                   GTK_ACCESSIBLE_PROPERTY_LABEL, c_hint, -1);
    g_free(c_hint);

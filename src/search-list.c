@@ -7,6 +7,8 @@
 
 #include "search-list.h"
 
+#include "hints.h"
+
 /* Match each word as a subsequence, independently of word order. Keep
  * matches within a field so "ctrl" cannot span a title and an unrelated
  * key. All inputs are case-folded UTF-8. */
@@ -125,6 +127,10 @@ search_list_row(const char *c_group, const char *c_title, const char *c_keys,
       gtk_widget_add_css_class(p_keys, "monospace");
       gtk_label_set_wrap(GTK_LABEL(p_keys), TRUE);
       gtk_label_set_xalign(GTK_LABEL(p_keys), 1);
+      /* Explicit help always shows the keys. */
+      if (c_action != NULL) {
+         hints_bind(p_keys);
+      }
       gtk_box_append(GTK_BOX(p_box), p_keys);
    }
 

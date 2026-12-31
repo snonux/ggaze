@@ -38,6 +38,7 @@ typedef void (*FileOpsReportFn)(gpointer p_host, const char *c_msg);
 FileOps *fileops_new(Mover *p_mover, Undo *p_undo, FileOpsReportFn fn_report,
                      gpointer p_host);
 void     fileops_delete(FileOps *p_fo);
+void     fileops_set_hints(FileOps *p_fo, gboolean b_enabled);
 
 /* The open folder: its navigator and trash (both borrowed; NULL when no
  * folder is open). Call on every open and before the navigator is freed. */
