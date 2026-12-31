@@ -6297,9 +6297,10 @@ test_rewrite_during_save(void) {
    tool_fx_close(&fx);
 }
 
-/* Original and preset cards must follow a rewrite even without an edit. */
+/* Original and preset cards must follow a rewrite both with no edit and
+ * when toggling off a saved preset reloads the file before the monitor. */
 static void
-test_rewrite_refreshes_cards(void) {
+check_rewrite_refreshes_cards(gboolean b_reload) {
    char        *c_dir  = NULL;
    char        *c_path = NULL;
    GgazeWindow *p_win =
@@ -6312,8 +6313,23 @@ test_rewrite_refreshes_cards(void) {
    GtkPicture   *p_card     = g_ptr_array_index(p_pics, 1);
    GdkPaintable *p_old_orig = g_object_ref(gtk_picture_get_paintable(p_orig));
    GdkPaintable *p_old_card = g_object_ref(gtk_picture_get_paintable(p_card));
+   if (b_reload) {
+      fire_and_wait(p_win, "win.enhance-1");
+      fire(p_win, "win.enhance-save");
+      wait_for_status_prefix(p_win, "Saved plain-enhanced.jpg");
+      g_assert_false(ggaze_window_enhance_is_dirty(p_win));
+   }
    rewrite_as_200x150(c_path);
+   if (b_reload) {
+      fire(p_win, "win.enhance-1"); /* fresh decode before the rescan */
+   }
    wait_for_texture_size(p_win, 200, 150);
+   if (b_reload) {
+      ggtest_drain_main(700); /* the rescan now sees a cache hit */
+      fire_and_wait(p_win, "win.enhance-1");
+      assert_texture_size(p_win, 200, 150);
+      g_assert_true(ggaze_window_enhance_is_dirty(p_win));
+   }
    wait_for_pictures_painted(p_pics);
    g_assert_true(gtk_picture_get_paintable(p_orig) != p_old_orig);
    g_assert_true(gtk_picture_get_paintable(p_card) != p_old_card);
@@ -6321,6 +6337,16 @@ test_rewrite_refreshes_cards(void) {
    g_object_unref(p_old_card);
    g_ptr_array_unref(p_pics);
    close_presented(p_win, c_dir, c_path);
+}
+
+static void
+test_rewrite_refreshes_cards(void) {
+   check_rewrite_refreshes_cards(FALSE);
+}
+
+static void
+test_reload_before_rewrite_rescan(void) {
+   check_rewrite_refreshes_cards(TRUE);
 }
 
 /* The crop tool is OPEN when the file is rewritten in place with another
@@ -7043,6 +7069,8 @@ add_tool_review5_tests(void) {
                    test_rewrite_during_save);
    g_test_add_func("/enhance_flow/rewrite_refreshes_cards",
                    test_rewrite_refreshes_cards);
+   g_test_add_func("/enhance_flow/reload_before_rewrite_rescan",
+                   test_reload_before_rewrite_rescan);
    g_test_add_func("/enhance_flow/crop_tool_relays_out_on_rewritten_base",
                    test_crop_tool_relays_out_on_the_rewritten_base);
 }

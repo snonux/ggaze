@@ -75,6 +75,7 @@ static void     _drop_managed_orig(EnhanceCtrl *p_ctrl);
 static void     _fetch_managed_original(EnhanceCtrl *p_ctrl);
 static void     _drop_source(EnhanceCtrl *p_ctrl);
 static void     _reset_source(EnhanceCtrl *p_ctrl);
+static void     _rerender_rewritten(EnhanceCtrl *p_ctrl);
 static void     _build_source(EnhanceCtrl *p_ctrl, GFile *p_file);
 static void     _maybe_start_thumbs(EnhanceCtrl *p_ctrl);
 static void     _cancel_thumbs(EnhanceCtrl *p_ctrl);
@@ -811,6 +812,11 @@ _learn_original(EnhanceCtrl *p_ctrl, GdkTexture *p_tex) {
    }
    _note_orig_size(p_ctrl, gdk_texture_get_width(p_tex),
                    gdk_texture_get_height(p_tex));
+   if (b_replaced) {
+      /* A reload can beat the monitor's debounce. Its rescan will see
+       * this decode cached, so handle the replacement here too. */
+      _rerender_rewritten(p_ctrl);
+   }
    p_ctrl->p_ops->original_changed(p_ctrl->p_host);
    _build_for_waiting_cards(p_ctrl);
 }
@@ -2966,7 +2972,7 @@ _recheck_original(EnhanceCtrl *p_ctrl, GFile *p_cur) {
    return (FALSE);
 }
 
-/* The same file, rewritten (its cached original was evicted): a preview
+/* The same file, rewritten (its original was evicted or replaced): a preview
  * rendered from the old contents is stale on screen -- it stayed there,
  * the override winning over the reload, until the next state change --
  * so render the current state from the file as it is now. Only when the
