@@ -635,7 +635,7 @@ _require_folder(GgazeWindow *p_win) {
       return (TRUE);
    }
    _show_status(p_win,
-                "Nothing open \u2014 press o to open an image or Shift+o a "
+                "Nothing open \u2014 press o to open a file or Shift+o a "
                 "folder");
    return (FALSE);
 }
@@ -714,7 +714,7 @@ _describe_empty_folder(GgazeWindow *p_win) {
       c_title = g_strdup_printf("No images left in %s", c_folder);
       c_desc  = g_strdup(c_hint);
    } else {
-      const char *c_hint = "Press o to open an image, Shift+o a folder, "
+      const char *c_hint = "Press o to open a file, Shift+o a folder, "
                            "or drop one here";
 
       c_title = g_strdup_printf("No images in %s", c_folder);
@@ -2584,9 +2584,9 @@ ggaze_window_enhance_is_dirty(GgazeWindow *p_win) {
 }
 
 /* Space key controller (window-level, see _init_enhance_state): press shows
- * the original while held; release restores the modified preview. Always
- * propagates -- nothing else in this codebase binds Space, and claiming it
- * unconditionally would be surprising if that ever changes. */
+ * the original while held and release restores the modified preview.
+ * Propagate so the video router and focused widgets can handle Space
+ * outside the editor. */
 static gboolean
 _space_pressed_cb(GtkEventControllerKey *p_c, guint u_keyval, guint u_kc,
                   GdkModifierType e_state, gpointer p_data) {
@@ -4923,11 +4923,9 @@ _ensure_css(void) {
  * "Compare original vs modified") needs press AND release, which
  * shortcuts.c's GtkShortcutController (action triggers fire on press only)
  * cannot express, so this is a dedicated key controller straight on the
- * window, capture phase like the popovers' own controllers. Space is not
- * bound to anything else, so ordering relative to shortcuts_install's
- * GLOBAL-scope controller does not matter here. The controller owns every
- * enhance field + the Enhancer engine; the space callbacks route back into
- * it through the public ggaze_window_set_hold_original. */
+ * window, capture phase like the popovers' own controllers. The edit
+ * controller ignores comparison when there are no edits, including
+ * during video playback. */
 static void
 _init_enhance_state(GgazeWindow *p_win) {
    p_win->p_enhance_ctrl = enhance_ctrl_new(&_ENHANCE_OPS, p_win);
@@ -5726,7 +5724,7 @@ _init_stack_and_viewer(GgazeWindow *p_win) {
                              "Nothing open");
    adw_status_page_set_description(
       ADW_STATUS_PAGE(p_win->p_status_page),
-      "Press o to open an image, Shift+o a folder, or drop one here. "
+      "Press o to open a file, Shift+o a folder, or drop one here. "
       "Press ? for the keyboard shortcuts.");
    gtk_stack_add_named(GTK_STACK(p_win->p_stack), p_win->p_status_page,
                        VIEW_NAMES[GGAZE_VIEW_EMPTY]);

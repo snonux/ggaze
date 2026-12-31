@@ -72,6 +72,12 @@ test_help(void) {
    g_assert_nonnull(g_strstr_len(c_out, -1, "FILE"));
    g_assert_nonnull(g_strstr_len(c_out, -1, "FOLDER"));
    g_assert_nonnull(g_strstr_len(c_out, -1, "thumbnail grid"));
+#if GGAZE_HAVE_VIDEO
+   g_assert_nonnull(g_strstr_len(c_out, -1, "video"));
+   g_assert_nonnull(g_strstr_len(c_out, -1, "Ctrl+s"));
+#else
+   g_assert_null(g_strstr_len(c_out, -1, "video"));
+#endif
    g_free(c_out);
 }
 

@@ -69,13 +69,17 @@ main(int i_argc, char **c_argv) {
                                                      "[FILE\u2026 | FOLDER]");
    g_application_set_option_context_summary(
       G_APPLICATION(p_app),
+#if GGAZE_HAVE_VIDEO
+      "Review photos and local videos together. In a video, press Space to\n"
+      "play or pause and Ctrl+s to save a frame as a new JPEG.\n\n"
+#else
       "View and cull a folder of images.\n\n"
-      "  FILE     opens the image in the large view\n"
-      "  FOLDER   opens the folder as a thumbnail grid (so do several\n"
-      "           FILEs: the first one's folder, with it selected)\n"
-      "  nothing  starts empty: press o to open an image, Shift+o a "
-      "folder\n\n"
-      "Press ? in the window for the keyboard shortcuts.");
+#endif
+      "  FILE     opens the file in the large view\n"
+      "  FOLDER   opens the folder as a thumbnail grid\n"
+      "  FILES    opens the first file's folder with that file selected\n"
+      "  no path  starts empty. Press o for a file or Shift+o for a folder.\n\n"
+      "Press ? in the window for shortcuts and mouse controls.");
    g_signal_connect(p_app, "handle-local-options",
                     G_CALLBACK(_on_local_options), NULL);
    _report_missing_paths(i_argc, c_argv);
