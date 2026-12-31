@@ -420,6 +420,8 @@ test_photo_help(void) {
       g_free(c_key);
    }
    gtk_editable_set_text(p_query, "batch enhance jpeg");
+   g_assert_null(find_visible(p_root, GTK_TYPE_LABEL,
+                              "Batch RAW export to JPEG (DNG / RAF)"));
 #if GGAZE_HAVE_GEGL
    g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "Ctrl+Shift+s"));
    g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "Enter"));
@@ -485,12 +487,15 @@ test_fuzzy_search(void) {
    gtk_editable_set_text(p_query, "preferences move down");
    g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "Alt+j"));
    gtk_editable_set_text(p_query, "raw sidecar");
+   g_assert_null(find_visible(p_root, GTK_TYPE_LABEL, "Shift+a"));
+   g_assert_null(find_visible(p_root, GTK_TYPE_LABEL, "Batch enhance JPEGs"));
 #if GGAZE_HAVE_RAW
    g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, ","));
 #else
    g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "No matches"));
 #endif
    gtk_editable_set_text(p_query, "batch raw");
+   g_assert_null(find_visible(p_root, GTK_TYPE_LABEL, "Batch enhance JPEGs"));
 #if GGAZE_HAVE_RAW && GGAZE_HAVE_GEGL
    g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "Ctrl+e"));
    g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "Ctrl+a"));

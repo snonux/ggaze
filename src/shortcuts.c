@@ -282,8 +282,7 @@ static const ShortcutEntry SHORTCUTS[] = {
     "rotation)",
     _BATCH_GROUP},
    {GDK_KEY_Return, 0, NULL,
-    "Start saving full-size -enhanced.jpg copies beside the originals",
-    _BATCH_GROUP},
+    "Start saving full-size JPEG copies beside the originals", _BATCH_GROUP},
    {GDK_KEY_Escape, 0, NULL, "Cancel, stop after this file or close the result",
     _BATCH_GROUP},
 #endif
@@ -297,13 +296,13 @@ static const ShortcutEntry SHORTCUTS[] = {
     .c_label = "Edit panel"},
 #if GGAZE_HAVE_GEGL
    {GDK_KEY_A, GDK_SHIFT_MASK, "win.repeat-enhance",
-    "Repeat the last enhancement saved in this window. Apply presets and "
+    "In this window, repeat the last saved enhancement. Apply presets and "
     "strengths only, keeping this photo’s crop and rotation",
     "Edit panel", .c_label = "Repeat last saved presets"},
 #define _JPEG_GROUP "Batch enhance JPEGs"
    {GDK_KEY_v, 0, NULL,
-    "Mark photos to include. Hidden marks count. Without marks, use the "
-    "current photo",
+    "Mark photos to include. Hidden marks count. If none are marked, use "
+    "the current photo",
     _JPEG_GROUP},
    {GDK_KEY_a, 0, NULL, "Open the edit panel and enable presets with 1–8",
     _JPEG_GROUP},
