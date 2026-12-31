@@ -176,6 +176,49 @@ _test_display_names(gconstpointer p_data) {
 }
 
 static void
+test_compact_grid(void) {
+   char *c_dir = g_dir_make_tmp("ggaze-compact-XXXXXX", NULL);
+   copy_fixture(c_dir, "plain.jpg");
+   copy_fixture(c_dir, "rot6.jpg");
+   GFile       *p_dir  = g_file_new_for_path(c_dir);
+   GFile       *p_file = g_file_get_child(p_dir, "plain.jpg");
+   GgazeWindow *p_win  = new_window();
+   ggaze_window_open(p_win, p_dir);
+   gtk_window_present(GTK_WINDOW(p_win));
+   ggtest_drain_main(350);
+   GgazeGrid *p_grid = GGAZE_GRID(
+      gtk_stack_get_child_by_name(ggaze_window_get_stack(p_win), "grid"));
+   GtkWidget *p_box   = grid_cell_box(p_grid, p_file);
+   GtkWidget *p_pic   = find_below(p_box, GTK_TYPE_PICTURE, NULL);
+   GtkWidget *p_label = gtk_widget_get_last_child(p_box);
+   g_assert_true(gtk_widget_get_mapped(p_label));
+   g_assert_true(
+      gtk_widget_activate_action(GTK_WIDGET(p_win), "win.compact-grid", NULL));
+   ggtest_drain_main(200);
+   g_assert_false(gtk_widget_get_visible(p_label));
+   g_assert_cmpint(gtk_picture_get_content_fit(GTK_PICTURE(p_pic)), ==,
+                   GTK_CONTENT_FIT_COVER);
+   graphene_rect_t t_before, t_after;
+   g_assert_true(
+      gtk_widget_compute_bounds(p_pic, GTK_WIDGET(p_grid), &t_before));
+   ggtest_fire(p_win, "win.next");
+   ggtest_drain_main(100);
+   g_assert_true(
+      gtk_widget_compute_bounds(p_pic, GTK_WIDGET(p_grid), &t_after));
+   g_assert_true(graphene_rect_equal(&t_before, &t_after));
+   ggtest_fire(p_win, "win.compact-grid");
+   ggtest_drain_main(150);
+   g_assert_true(gtk_widget_get_mapped(p_label));
+   g_assert_cmpint(gtk_picture_get_content_fit(GTK_PICTURE(p_pic)), ==,
+                   GTK_CONTENT_FIT_CONTAIN);
+   gtk_window_destroy(GTK_WINDOW(p_win));
+   g_object_unref(p_dir);
+   g_object_unref(p_file);
+   ggtest_drain_main(300);
+   ggtest_cleanup_temp_dir(c_dir);
+}
+
+static void
 test_grid_cull_temp(void) {
    GError *p_err = NULL;
    char   *c_dir = g_dir_make_tmp("ggaze-grid-XXXXXX", &p_err);
@@ -320,6 +363,7 @@ main(int i_argc, char **c_argv) {
       g_print("1..0 # SKIP no display available (run under xvfb)\n");
       return (77);
    }
+   g_test_add_func("/grid/compact", test_compact_grid);
    g_test_add_func("/grid/cull_temp", test_grid_cull_temp);
    g_test_add_data_func("/grid/non_utf8", "caf\xe9", _test_display_names);
    g_test_add_data_func("/grid/utf8", "café", _test_display_names);

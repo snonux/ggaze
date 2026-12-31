@@ -236,6 +236,18 @@ settings_set_window_geometry(Settings *p_s, gint i_width, gint i_height,
 }
 
 gboolean
+settings_get_compact_grid(Settings *p_s) {
+   g_return_val_if_fail(p_s != NULL, FALSE);
+   return (g_settings_get_boolean(p_s->p_gs, "compact-grid"));
+}
+
+void
+settings_set_compact_grid(Settings *p_s, gboolean b_compact) {
+   g_return_if_fail(p_s != NULL);
+   g_settings_set_boolean(p_s->p_gs, "compact-grid", b_compact);
+}
+
+gboolean
 settings_get_hide_trashed(Settings *p_s) {
    g_return_val_if_fail(p_s != NULL, FALSE);
    return (g_settings_get_boolean(p_s->p_gs, "hide-trashed"));

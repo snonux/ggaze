@@ -63,6 +63,9 @@ void ggaze_grid_set_select_func(GgazeGrid *p_grid, GgazeGridSelectFunc fn,
 void ggaze_grid_set_thumbnail_size(GgazeGrid *p_grid, int i_size);
 int  ggaze_grid_get_thumbnail_size(GgazeGrid *p_grid);
 
+/* Fill the tiles and float a complete preview over the highlighted one. */
+void ggaze_grid_set_compact(GgazeGrid *p_grid, gboolean b_compact);
+
 /* Borrow the already decoded thumbnail for a rapid step. Never starts
  * work. Returns NULL for a missing, hidden, stale or removed cell. */
 GdkTexture *ggaze_grid_get_preview(GgazeGrid *p_grid, GFile *p_file);

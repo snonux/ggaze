@@ -94,9 +94,11 @@ struct _GgazeWindow {
    VideoView *p_video;
    gboolean   b_clip_selected;
 #endif
-   GtkWidget *p_viewer;    /* GgazeViewer — the large view */
-   GgazeGrid *p_grid;      /* the thumbnail grid (the "grid" stack child) */
-   int        i_grid_size; /* current thumbnail size (64-512, decision T) */
+   GtkWidget *p_viewer; /* GgazeViewer — the large view */
+   GgazeGrid *p_grid;   /* the thumbnail grid (the "grid" stack child) */
+   gboolean   b_compact_grid;
+   int        i_grid_size;    /* current thumbnail size (64-512, decision T) */
+   GtkWidget *p_help_overlay; /* fullscreen shortcut help, owned by p_overlay */
    GtkWidget *p_overlay;   /* GtkOverlay wrapping the stack (for info label) */
    GtkWidget *p_side_slot; /* GtkBox beside the overlay that the enhance
                             * side panel is appended to while open; shown
@@ -136,9 +138,10 @@ struct _GgazeWindow {
                                    * magnified and the status line has said so
                                    * (_on_viewer_zoom_changed): said once per
                                    * crossing into magnification, not per step */
-   guint u_load_count;            /* _load_current runs with a navigator so
-                                   * far (a test seam: an open is one load) */
-   GtkWindow     *p_batch;        /* weak, modal batch export dialog */
+   GFile *p_view_file;  /* file whose zoom and pan the viewer currently holds */
+   guint  u_load_count; /* _load_current runs with a navigator so
+                         * far (a test seam: an open is one load) */
+   GtkWindow     *p_batch;          /* weak, modal batch export dialog */
    DeleteConfirm *p_delete_confirm; /* bulk-delete confirm flow
                                      * (captured targets + outstanding
                                      * dialog + folder-identity re-check). */
@@ -259,6 +262,8 @@ static void     _init_enhance_state(GgazeWindow *p_win);
 static void     _init_tool_state(GgazeWindow *p_win);
 #endif
 static gboolean _filter_entry_focused(GgazeWindow *p_win);
+static void     _pause_shortcuts(GgazeWindow *p_win, gboolean b_pause);
+static void     _focus_current_view(GgazeWindow *p_win);
 static void     _filter_drop(GgazeWindow *p_win);
 static gboolean _filter_clear_applied(GgazeWindow *p_win);
 
@@ -1390,6 +1395,26 @@ _action_toggle_view(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    _enter_large_from_grid(p_win);
 }
 
+static void
+_set_compact_grid(GgazeWindow *p_win, gboolean b_compact) {
+   p_win->b_compact_grid = b_compact;
+   if (p_win->p_grid != NULL) {
+      ggaze_grid_set_compact(p_win->p_grid, b_compact);
+   }
+}
+
+static void
+_action_compact_grid(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
+   GgazeWindow *p_win = GGAZE_WINDOW(p_data);
+   if (_get_view(p_win) == GGAZE_VIEW_LARGE) {
+      _action_toggle_view(p_a, p_v, p_data);
+   }
+   _set_compact_grid(p_win, !p_win->b_compact_grid);
+   if (p_win->p_settings != NULL) {
+      settings_set_compact_grid(p_win->p_settings, p_win->b_compact_grid);
+   }
+}
+
 /* Both v and V target the highlighted image. A folder cell has no file,
  * but falling back to navigator.current there would mark another image. */
 static GFile *
@@ -1649,14 +1674,32 @@ _action_copy(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
 }
 
 static void
+_close_help(GgazeWindow *p_win) {
+   GtkWidget *p_help = g_steal_pointer(&p_win->p_help_overlay);
+   gtk_overlay_remove_overlay(GTK_OVERLAY(p_win->p_overlay), p_help);
+   _pause_shortcuts(p_win, FALSE);
+   _focus_current_view(p_win);
+}
+
+static void
 _action_shortcuts(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    (void)p_a;
    (void)p_v;
    GgazeWindow *p_win = GGAZE_WINDOW(p_data);
-   /* Build the help window from the same SHORTCUTS[] table the binding
-    * controller uses (shortcuts.c), so the help never drifts from the live
-    * keybindings. No builder lifetime to manage: the window owns its
-    * contents and is dropped on destroy. */
+   if (p_win->p_help_overlay != NULL) {
+      _close_help(p_win);
+      return;
+   }
+   if (gtk_window_is_fullscreen(GTK_WINDOW(p_win))) {
+      /* A second toplevel can switch desktops or drop fullscreen.
+       * Keep the photo in place behind the searchable shortcuts. */
+      _slideshow_stop(p_win, NULL);
+      _pause_shortcuts(p_win, TRUE);
+      p_win->p_help_overlay = shortcuts_build_help_overlay();
+      gtk_overlay_add_overlay(GTK_OVERLAY(p_win->p_overlay),
+                              p_win->p_help_overlay);
+      return;
+   }
    GtkWindow *p_w = shortcuts_build_help(GTK_WINDOW(p_win));
    gtk_window_present(p_w);
 }
@@ -2179,12 +2222,8 @@ _ensure_panel_open(GgazeWindow *p_win) {
    }
 }
 
-/* win.edit-revert (`x`, the panel's Revert button): drop every edit -- presets
- * and transform -- and show the original. The one key that discards (Esc
- * and `0` no longer do), so it is bound to the open panel ON SCREEN: with
- * the panel closed, or hidden beside the grid (`a` then `t`), it only says
- * where it works, rather than silently dropping a preview the user is not
- * looking at. */
+/* x targets the visible photo even when its edit panel is closed.
+ * Never discard an edit hidden behind the grid. */
 static void
 _action_edit_revert(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    (void)p_a;
@@ -2198,11 +2237,6 @@ _action_edit_revert(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
                           "image first (Enter or t)");
       return;
    }
-   if (!enhance_ctrl_is_open(p_win->p_enhance_ctrl)) {
-      _show_status(p_win, "x reverts edits in the edit panel — press a "
-                          "to open it");
-      return;
-   }
    if (!enhance_ctrl_is_active(p_win->p_enhance_ctrl)) {
       _show_status(p_win, "Nothing to revert — this is the original");
       return;
@@ -2210,15 +2244,16 @@ _action_edit_revert(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    /* Ends a tool first. Offer u only when the revert was recorded: a
     * straighten tool's live, unapplied angle goes without a step. */
    if (enhance_ctrl_revert_all(p_win->p_enhance_ctrl)) {
-      _show_status(p_win, "Reverted — every edit dropped, the original is "
-                          "back (u undoes)");
+      _show_status(p_win, enhance_ctrl_is_open(p_win->p_enhance_ctrl)
+                             ? "Reverted to original (u undoes)"
+                             : "Reverted to original (a then u undoes)");
    } else {
       _show_status(p_win, "Reverted — the original is back");
    }
 }
 
 /* Where win.edit-undo / win.edit-redo may act, else a status line saying
- * why not -- the same places x reverts: the open panel in the large view
+ * why not. Edit history keys require the open panel in the large view
  * (a real u / Ctrl+z reaches these only there, edit-mode.c; the menu can
  * fire them anywhere). A tool is REFUSED rather than cancelled: the
  * natural reading of u under the crop / straighten tool is "take back my
@@ -3002,6 +3037,10 @@ _on_folder_pref_changed(GSettings *p_gs, const char *c_key, gpointer p_data) {
    if (p_win->p_settings == NULL) {
       return;
    }
+   if (g_strcmp0(c_key, "compact-grid") == 0) {
+      _set_compact_grid(p_win, settings_get_compact_grid(p_win->p_settings));
+      return;
+   }
    if (g_strcmp0(c_key, "thumbnail-size") == 0) {
       int i_sz = settings_get_thumbnail_size(p_win->p_settings);
       if (i_sz != p_win->i_grid_size) {
@@ -3668,6 +3707,9 @@ _borrow_shortcut_controller(GtkWidget *p_widget) {
  * it. The second prompt then died in gtk_widget_add_controller. */
 static void
 _pause_shortcuts(GgazeWindow *p_win, gboolean b_pause) {
+   if (!b_pause && p_win->p_help_overlay != NULL) {
+      return;
+   }
    /* Dropping the name filter (for example on a new open) must not
     * reactivate file shortcuts under a menu query. */
    if (!b_pause && !p_win->b_disposed && p_win->p_menu_btn != NULL &&
@@ -3910,6 +3952,7 @@ static const GActionEntry ACTIONS[] = {
    {.name = "trash", .activate = _action_trash},
    {.name = "delete", .activate = _action_delete},
    {.name = "undo", .activate = _action_undo},
+   {.name = "compact-grid", .activate = _action_compact_grid},
    {.name = "toggle-view", .activate = _action_toggle_view},
    {.name = "mark", .activate = _action_mark},
    {.name = "mark-all", .activate = _action_mark_all},
@@ -4362,24 +4405,39 @@ _show_texture(GgazeWindow *p_win, GdkTexture *p_tex, gboolean b_decoded) {
     * identity it remembers is exactly the object on screen -- also after a
     * same-file reload that decoded a new one (the file touched, a preset
     * discarded), which an identity looked up once from the cache missed. */
+   GgazeViewer *p_viewer = GGAZE_VIEWER(p_win->p_viewer);
+   GFile       *p_file   = p_tex != NULL && p_win->p_nav != NULL
+                              ? navigator_get_current(p_win->p_nav)
+                              : NULL;
+   /* The last preset going off reloads the original through viewload.
+    * Even on a cache miss it belongs to the same view. A new file
+    * starts fitted, whichever of its partial, original or edit wins. */
+   gboolean b_same = p_file != NULL && p_win->p_view_file != NULL &&
+                     g_file_equal(p_file, p_win->p_view_file);
+   g_set_object(&p_win->p_view_file, p_file);
+   GdkTexture *p_shown = p_tex;
+   gboolean    b_hold  = FALSE;
 #if GGAZE_HAVE_GEGL
+   EnhanceCtrl *p_ctrl = p_win->p_enhance_ctrl;
    if (b_decoded) {
-      enhance_ctrl_texture_shown(p_win->p_enhance_ctrl, p_tex);
+      enhance_ctrl_texture_shown(p_ctrl, p_tex);
    }
-   GdkTexture *p_edit =
-      enhance_ctrl_override_texture(p_win->p_enhance_ctrl, NULL);
-   /* Space may be pressed before the first render has a texture. */
-   gboolean b_hold = enhance_ctrl_is_hold_original(p_win->p_enhance_ctrl);
-   if (p_edit != NULL || b_hold) {
-      ggaze_viewer_set_preview(GGAZE_VIEWER(p_win->p_viewer),
-                               p_edit != NULL ? p_edit : p_tex, b_hold);
+   p_shown             = enhance_ctrl_override_texture(p_ctrl, p_tex);
+   b_hold              = enhance_ctrl_is_hold_original(p_ctrl);
+   GdkTexture *p_right = enhance_ctrl_split_preview(p_ctrl);
+   if (b_same && p_right != NULL && p_shown != p_right) {
+      ggaze_viewer_set_comparison(p_viewer, p_shown, p_right);
       _sync_info_plot(p_win);
       return;
    }
 #else
    (void)b_decoded;
 #endif
-   ggaze_viewer_set_texture(GGAZE_VIEWER(p_win->p_viewer), p_tex);
+   if (b_same) {
+      ggaze_viewer_set_preview(p_viewer, p_shown, b_hold);
+   } else {
+      ggaze_viewer_set_texture(p_viewer, p_shown);
+   }
    /* After the override, so the card plots what is actually on screen. */
    _sync_info_plot(p_win);
 }
@@ -4686,6 +4744,7 @@ ggaze_window_dispose(GObject *p_obj) {
 #if GGAZE_HAVE_VIDEO
    g_clear_pointer(&p_win->p_video, video_view_delete);
 #endif
+   g_clear_object(&p_win->p_view_file);
    viewload_dispose(p_win->p_viewload); /* cancels loads; before the nav */
    if (p_win->p_nav != NULL) {
       g_signal_handlers_disconnect_by_data(p_win->p_nav, p_win);
@@ -4822,6 +4881,13 @@ static const char _GGAZE_CSS[] =
    "  border-radius: 4px;\n"
    "  background-color: alpha(@accent_bg_color, 0.15);\n"
    "}\n"
+   ".ggaze-compact, .ggaze-compact > flowboxchild, "
+   ".ggaze-compact .ggaze-cell { margin: 0; padding: 0; "
+   "border: none; border-radius: 0; }\n"
+   ".ggaze-compact > flowboxchild:selected { outline: 2px solid white; "
+   "outline-offset: -2px; }\n"
+   ".ggaze-compact .ggaze-marked { color: @accent_bg_color; "
+   "outline: 4px solid @accent_bg_color; outline-offset: -4px; }\n"
    "/* status line / EXIF card over the picture. */\n"
    ".ggaze-info {\n"
    "  background-color: rgba(0, 0, 0, 0.7);\n"
@@ -5060,7 +5126,7 @@ _key_router_cb(GtkEventControllerKey *p_c, guint u_keyval, guint u_kc,
    }
    /* The name-filter prompt is text. Edit keys, arrows and Return would
     * otherwise be claimed here, in the capture phase, before the entry. */
-   if (_filter_entry_focused(p_win)) {
+   if (p_win->p_help_overlay != NULL || _filter_entry_focused(p_win)) {
       return (GDK_EVENT_PROPAGATE);
    }
    if (_showing_video(p_win)) {
@@ -5241,7 +5307,8 @@ _watch_pref_keys(GgazeWindow *p_win) {
       g_free(c_sig);
    }
    static const char *FOLDER_KEYS[] = {
-      "sort", "wrap", "hide-raw-sidecars", "hide-trashed", "thumbnail-size",
+      "sort",         "wrap",           "hide-raw-sidecars",
+      "hide-trashed", "thumbnail-size", "compact-grid",
    };
    for (gsize i = 0; i < G_N_ELEMENTS(FOLDER_KEYS); i++) {
       char *c_sig = g_strdup_printf("changed::%s", FOLDER_KEYS[i]);
@@ -5273,6 +5340,7 @@ _init_engines_and_settings(GgazeWindow *p_win) {
    if (p_win->p_settings != NULL) {
       p_win->i_grid_size =
          CLAMP(settings_get_thumbnail_size(p_win->p_settings), 64, 512);
+      p_win->b_compact_grid = settings_get_compact_grid(p_win->p_settings);
       _watch_pref_keys(p_win);
    }
 #if GGAZE_HAVE_GEGL
@@ -5416,6 +5484,7 @@ static const MenuEntry _MENU_VIEW[] = {
    {"win.prev", "Previous image"},
    {"win.next", "Next image"},
    {"win.toggle-view", "Toggle grid / large"},
+   {"win.compact-grid", "Compact grid"},
    {"win.filter", "Filter by name"},
    {"win.fullscreen", "Fullscreen"},
    {"win.slideshow", "Slideshow"},
@@ -5518,6 +5587,10 @@ _menu_key_cb(GtkEventControllerKey *p_ctrl, guint u_key, guint u_code,
    (void)u_code;
    GtkWidget *p_menu =
       gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(p_ctrl));
+   if (shortcuts_text_zoom_key(gtk_popover_get_child(GTK_POPOVER(p_menu)),
+                               u_key, e_mods)) {
+      return (TRUE);
+   }
    GtkWidget *p_focus = gtk_root_get_focus(gtk_widget_get_root(p_menu));
 
    gboolean b_row = p_focus != NULL &&
@@ -5673,6 +5746,9 @@ _fullscreen_changed(GgazeWindow *p_win) {
    }
    gboolean   b_full = gtk_window_is_fullscreen(GTK_WINDOW(p_win));
    GtkWidget *p_btn  = p_win->p_menu_btn;
+   if (!b_full && p_win->p_help_overlay != NULL) {
+      _close_help(p_win);
+   }
    if (b_full == (gtk_widget_get_parent(p_btn) == p_win->p_overlay)) {
       return;
    }
@@ -5979,6 +6055,7 @@ _open_rebuild_grid(GgazeWindow *p_win, gboolean b_hide_trashed) {
    fileops_set_folder(p_win->p_fileops, p_win->p_nav, p_win->p_trash);
    p_win->p_grid = GGAZE_GRID(ggaze_grid_new(
       p_win->p_nav, p_win->p_thumb, p_win->i_grid_size, b_hide_trashed));
+   ggaze_grid_set_compact(p_win->p_grid, p_win->b_compact_grid);
    g_signal_connect(p_win->p_grid, "activate", G_CALLBACK(_on_grid_activate),
                     p_win);
    g_signal_connect(p_win->p_grid, "mark-requested",

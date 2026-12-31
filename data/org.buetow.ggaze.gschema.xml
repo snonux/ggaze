@@ -62,6 +62,11 @@
          <description>Seconds between slides in slideshow mode.</description>
       </key>
 
+      <key name="compact-grid" type="b">
+         <default>false</default>
+         <summary>Show edge-to-edge thumbnails</summary>
+         <description>Fill each photo tile and show an uncropped preview over the highlighted photo.</description>
+      </key>
       <key name="thumbnail-size" type="i">
          <range min="64" max="512"/>
          <default>128</default>

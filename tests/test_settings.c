@@ -54,6 +54,9 @@ test_scalars_roundtrip(void) {
    g_assert_cmpint(settings_get_background(p_s), ==, GGAZE_BG_DARK);
    g_assert_cmpint(settings_get_scroll_behavior(p_s), ==, GGAZE_SCROLL_ZOOM);
    g_assert_true(settings_get_wrap(p_s));
+   g_assert_false(settings_get_compact_grid(p_s));
+   settings_set_compact_grid(p_s, TRUE);
+   g_assert_true(settings_get_compact_grid(p_s));
    g_assert_false(settings_get_hide_trashed(p_s));
    g_assert_true(settings_get_hide_raw(p_s));
    g_assert_true(settings_get_enhance_preview_thumbnails(p_s));

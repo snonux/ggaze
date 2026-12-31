@@ -3383,25 +3383,27 @@ test_esc_never_discards_the_edit(void) {
    fixture_teardown(&fx);
 }
 
-/* 6i2: `0` is zoom and nothing else -- with the panel open it toggles fit /
- * 100% like anywhere, the edit and the panel stay. x is the revert: with
- * the panel closed it only says where it works; with it open it drops
- * every edit (status line), the panel staying up for the next attempt. */
+/* x is available on the visible image even after closing the panel.
+ * Keep the revert as one undoable step. 0 still only changes zoom. */
 static void
 test_zero_zooms_and_x_reverts(void) {
    DirtyFixture fx = {0};
    fixture_open(&fx, "ggaze-enhance-zero-XXXXXX");
-   fire(fx.p_win, "win.edit-revert"); /* panel closed: explains, keeps */
-   g_assert_true(g_str_has_prefix(status_text(fx.p_win), "x reverts"));
-   g_assert_true(ggaze_window_enhance_is_dirty(fx.p_win));
+   fire(fx.p_win, "win.edit-revert");
+   g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win));
+   g_assert_true(ggtest_viewer_texture(fx.p_win) == fx.p_orig);
+   g_assert_null(find_panel(fx.p_win));
+   g_assert_nonnull(strstr(status_text(fx.p_win), "a then u"));
    fire(fx.p_win, "win.enhance");
+   fire(fx.p_win, "win.edit-undo");
+   wait_for_texture_change(fx.p_win, fx.p_orig);
    GtkWidget *p_panel = find_panel(fx.p_win);
    g_assert_nonnull(p_panel);
    fire(fx.p_win, "win.zoom-reset"); /* a zoom toggle, nothing else */
    fire(fx.p_win, "win.zoom-reset");
    ggtest_drain_main(200);
    g_assert_true(ggaze_window_enhance_is_dirty(fx.p_win)); /* kept */
-   g_assert_true(ggtest_viewer_texture(fx.p_win) == fx.p_mod);
+   g_assert_true(ggtest_viewer_texture(fx.p_win) != fx.p_orig);
    fire(fx.p_win, "win.edit-revert");
    ggtest_drain_main(200);
    g_assert_true(g_str_has_prefix(status_text(fx.p_win), "Reverted"));
@@ -3972,6 +3974,11 @@ test_pointer_compare(void) {
    g_signal_emit_by_name(p_click, "released", 1, 2.0, 3.0);
    assert_texture_size(fx.p_win, TOOL_H, TOOL_W);
    g_signal_emit_by_name(p_click, "pressed", 1, 2.0, 3.0);
+   ggaze_window_set_hold_original(fx.p_win, TRUE);
+   g_assert_nonnull(enhance_ctrl_split_preview(ctrl(fx.p_win)));
+   ggaze_window_set_hold_original(fx.p_win, FALSE);
+   g_assert_null(enhance_ctrl_split_preview(ctrl(fx.p_win)));
+   assert_texture_size(fx.p_win, TOOL_W, TOOL_H);
    ggaze_window_set_hold_original(fx.p_win, TRUE);
    g_signal_emit_by_name(p_click, "cancel", NULL);
    assert_texture_size(fx.p_win, TOOL_W, TOOL_H);
@@ -9507,7 +9514,17 @@ test_deep_zoom_says_the_preview_is_scaled(void) {
    ggaze_viewer_zoom_in(p_v);
    g_assert_cmpfloat(ggaze_viewer_get_texel_scale(p_v), >, 1.0);
    g_assert_cmpstr(status_text(fx.p_win), ==, "marker");
-   fire_and_wait(fx.p_win, "win.enhance-2"); /* lands at fit */
+   double d_zoom = ggaze_viewer_get_scale(p_v);
+   fire_and_wait(fx.p_win, "win.enhance-2");
+   g_assert_cmpfloat(ggaze_viewer_get_scale(p_v), ==, d_zoom);
+   g_assert_false(ggaze_viewer_is_fit(p_v));
+   g_assert_cmpstr(status_text(fx.p_win), ==, SOFT_NOTE);
+   fire(fx.p_win, "win.enhance-2"); /* last preset off */
+   wait_for_settled(fx.p_win);
+   g_assert_true(ggtest_viewer_texture(fx.p_win) == fx.p_orig);
+   g_assert_cmpfloat(ggaze_viewer_get_scale(p_v), ==, d_zoom);
+   fire_and_wait(fx.p_win, "win.enhance-2");
+   fire(fx.p_win, "win.zoom-reset");
    g_assert_true(ggaze_viewer_is_fit(p_v));
    /* The 100 px source is magnified even at fit here (the test cap; a real
     * source covers the view), but fit says nothing: an explicit zoom does

@@ -1167,6 +1167,25 @@ test_menu_focus(void) {
    ggtest_cleanup_temp_dir(c_dir);
 }
 
+/* Request fullscreen before mapping so even Xvfb without a window
+ * manager can exercise the in-window help path. */
+static void
+test_fullscreen_help(void) {
+   GgazeWindow *p_win = new_window();
+   gtk_window_fullscreen(GTK_WINDOW(p_win));
+   g_assert_true(gtk_window_is_fullscreen(GTK_WINDOW(p_win)));
+   GListModel *p_tops  = gtk_window_get_toplevels();
+   guint       u_count = g_list_model_get_n_items(p_tops);
+   ggtest_fire(p_win, "win.shortcuts");
+   g_assert_cmpuint(g_list_model_get_n_items(p_tops), ==, u_count);
+   g_assert_false(has_ggaze_shortcuts(GTK_WIDGET(p_win)));
+   ggtest_fire(p_win, "win.shortcuts");
+   g_assert_true(has_ggaze_shortcuts(GTK_WIDGET(p_win)));
+   g_assert_true(gtk_window_is_fullscreen(GTK_WINDOW(p_win)));
+   gtk_window_destroy(GTK_WINDOW(p_win));
+   ggtest_drain_main(50);
+}
+
 /* `/` puts the prompt in the header and takes the shortcuts off the
  * window. Enter keeps the filter; Esc clears it. The title is the seam:
  * it names the current file and, while a filter is on, "· /query". */
@@ -1304,6 +1323,7 @@ main(int i_argc, char **c_argv) {
    g_test_add_func("/window/enhance_a_is_safe_with_and_without_gegl",
                    test_enhance_a_is_safe_with_and_without_gegl);
    g_test_add_func("/window/menu_focus", test_menu_focus);
+   g_test_add_func("/window/fullscreen_help", test_fullscreen_help);
    g_test_add_func("/window/name_filter_prompt", test_name_filter_prompt);
    g_test_add_func("/window/marked_only", test_marked_only);
 #if GGAZE_HAVE_GEGL

@@ -63,11 +63,13 @@ struct _GgazeGrid {
                               * the run goes on only from there */
    char *c_removed_hint;     /* what a placeholder says (owned) or
                               * NULL: nothing */
-   int                 i_size;
-   gboolean            b_hide_trashed;
-   gboolean            b_extending; /* applying an approved Shift move */
-   guint               u_nav_handler;
-   guint               u_visible_idle; /* queued viewport thumbnail scan */
+   int      i_size;
+   gboolean b_compact;
+   GFile   *p_hover; /* pointer preview only, never the navigation target */
+   gboolean b_hide_trashed;
+   gboolean b_extending; /* applying an approved Shift move */
+   guint    u_nav_handler;
+   guint    u_visible_idle;       /* queued viewport thumbnail scan */
    GCancellable       *p_cancel;  /* cancels pending thumbnails on dispose */
    GgazeGridSelectFunc fn_select; /* selection gate hook, or NULL */
    gpointer            p_select_data; /* fn_select's user data */
@@ -1036,6 +1038,7 @@ _on_child_activated(GtkFlowBox *p_flow, GtkFlowBoxChild *p_child,
 static void
 _on_selection_changed(GtkFlowBox *p_flow, gpointer p_data) {
    (void)p_flow;
+   g_clear_object(&GGAZE_GRID(p_data)->p_hover);
    ggaze_grid_sync_current(GGAZE_GRID(p_data));
 }
 
@@ -1419,6 +1422,123 @@ ggaze_grid_update_mark_badge(GgazeGrid *p_grid, GFile *p_file) {
    }
 }
 
+/* Keep the same cells and cached thumbnails in either layout. Folder
+ * names stay visible even when image captions are hidden. */
+static void
+_layout_cell(GgazeGrid *p_grid, GtkWidget *p_child, gpointer p_data) {
+   (void)p_data;
+   GtkWidget *p_box     = _cell_box(p_child);
+   GtkWidget *p_slot    = _box_slot(p_box);
+   gboolean   b_compact = p_grid->b_compact;
+   int        i_size    = p_grid->i_size;
+   gtk_widget_set_size_request(p_box, b_compact ? i_size : i_size + 4,
+                               b_compact ? i_size : i_size + 18);
+   gtk_widget_set_vexpand(p_slot, b_compact);
+   GtkWidget *p_pic = _box_picture(p_box);
+   if (p_pic != NULL) {
+      gtk_widget_set_visible(gtk_widget_get_last_child(p_box), !b_compact);
+      gtk_picture_set_content_fit(GTK_PICTURE(p_pic),
+                                  b_compact ? GTK_CONTENT_FIT_COVER
+                                            : GTK_CONTENT_FIT_CONTAIN);
+   }
+}
+
+void
+ggaze_grid_set_compact(GgazeGrid *p_grid, gboolean b_compact) {
+   g_return_if_fail(GGAZE_IS_GRID(p_grid));
+   if (b_compact == p_grid->b_compact) {
+      return;
+   }
+   p_grid->b_compact = b_compact;
+   g_clear_object(&p_grid->p_hover);
+   if (b_compact) {
+      gtk_widget_add_css_class(p_grid->p_flow, "ggaze-compact");
+   } else {
+      gtk_widget_remove_css_class(p_grid->p_flow, "ggaze-compact");
+   }
+   _foreach_cell(p_grid, _layout_cell, NULL);
+   _queue_visible_thumbnails(p_grid);
+}
+
+/* Paint the complete thumbnail above the grid. It cannot affect layout,
+ * steal a click or trigger another decode. Constrain it to the viewport
+ * even at the ends of a row and for panoramic or portrait images. */
+static void
+_grid_snapshot(GtkWidget *p_widget, GtkSnapshot *p_snap) {
+   GgazeGrid *p_grid = GGAZE_GRID(p_widget);
+   gtk_widget_snapshot_child(p_widget, p_grid->p_scrolled, p_snap);
+   if (!p_grid->b_compact) {
+      return;
+   }
+   GtkWidget *p_cell = _find_cell(p_grid, p_grid->p_hover);
+   if (p_cell == NULL) {
+      p_cell = _selected_cell(p_grid);
+   }
+   GtkWidget      *p_pic = p_cell != NULL ? _cell_picture(p_cell) : NULL;
+   graphene_rect_t t_tile;
+   if (p_pic == NULL || !gtk_widget_get_mapped(p_pic) ||
+       !gtk_widget_compute_bounds(p_pic, p_widget, &t_tile)) {
+      return;
+   }
+   GdkPaintable   *p_image = gtk_picture_get_paintable(GTK_PICTURE(p_pic));
+   float           f_w     = gtk_widget_get_width(p_widget);
+   float           f_h     = gtk_widget_get_height(p_widget);
+   graphene_rect_t t_view  = GRAPHENE_RECT_INIT(0, 0, f_w, f_h);
+   if (!GDK_IS_TEXTURE(p_image) || f_w <= 6 || f_h <= 6 ||
+       !graphene_rect_intersection(&t_view, &t_tile, NULL)) {
+      return;
+   }
+   float f_iw    = gdk_texture_get_width(GDK_TEXTURE(p_image));
+   float f_ih    = gdk_texture_get_height(GDK_TEXTURE(p_image));
+   float f_limit = 2.25f * p_grid->i_size;
+   float f_scale =
+      MIN(MIN(f_limit, f_w - 6) / f_iw, MIN(f_limit, f_h - 6) / f_ih);
+   float           f_width  = f_iw * f_scale;
+   float           f_height = f_ih * f_scale;
+   float           f_x = t_tile.origin.x + (t_tile.size.width - f_width) / 2;
+   float           f_y = t_tile.origin.y + (t_tile.size.height - f_height) / 2;
+   graphene_rect_t t_rect =
+      GRAPHENE_RECT_INIT(CLAMP(f_x, 3, f_w - f_width - 3),
+                         CLAMP(f_y, 3, f_h - f_height - 3), f_width, f_height);
+   graphene_rect_t t_frame = t_rect;
+   graphene_rect_inset(&t_frame, -3, -3);
+   GdkRGBA t_edge = {1, 1, 1, 1};
+   if (gtk_widget_has_css_class(_cell_box(p_cell), "ggaze-marked")) {
+      gtk_widget_get_color(_cell_box(p_cell), &t_edge);
+   }
+   gtk_snapshot_append_color(p_snap, &t_edge, &t_frame);
+   graphene_rect_inset(&t_frame, 2, 2);
+   const GdkRGBA t_bg = {0.08, 0.08, 0.08, 1};
+   gtk_snapshot_append_color(p_snap, &t_bg, &t_frame);
+   gtk_snapshot_append_texture(p_snap, GDK_TEXTURE(p_image), &t_rect);
+}
+
+static void
+_hover_cell(GtkEventControllerMotion *p_controller, double d_x, double d_y,
+            gpointer p_data) {
+   (void)p_controller;
+   GgazeGrid *p_grid = GGAZE_GRID(p_data);
+   if (!p_grid->b_compact) {
+      return;
+   }
+   GtkFlowBoxChild *p_cell =
+      gtk_flow_box_get_child_at_pos(GTK_FLOW_BOX(p_grid->p_flow), d_x, d_y);
+   GFile *p_file = p_cell != NULL ? _cell_file(GTK_WIDGET(p_cell)) : NULL;
+   if (g_set_object(&p_grid->p_hover, p_file)) {
+      gtk_widget_queue_draw(GTK_WIDGET(p_grid));
+   }
+}
+
+static void
+_leave_grid(GtkEventControllerMotion *p_controller, gpointer p_data) {
+   (void)p_controller;
+   GgazeGrid *p_grid = GGAZE_GRID(p_data);
+   if (p_grid->p_hover != NULL) {
+      g_clear_object(&p_grid->p_hover);
+      gtk_widget_queue_draw(GTK_WIDGET(p_grid));
+   }
+}
+
 /* Put p_file's cell at u_pos: the kept one from p_cells (GFile -> its
  * flow-box child), an image cell's mark/removed look brought up to date,
  * or a new one of the kind b_folder says. */
@@ -1429,6 +1549,9 @@ _place_cell(GgazeGrid *p_grid, GHashTable *p_cells, GFile *p_file, guint u_pos,
    if (p_child == NULL) {
       p_child = b_folder ? _make_folder_cell(p_grid, p_file)
                          : _make_cell(p_grid, p_file);
+      if (p_grid->b_compact) {
+         _layout_cell(p_grid, p_child, NULL);
+      }
       gtk_flow_box_insert(GTK_FLOW_BOX(p_grid->p_flow), p_child, (int)u_pos);
       g_hash_table_insert(p_cells, _cell_key(p_child), p_child);
       return;
@@ -1693,6 +1816,7 @@ ggaze_grid_dispose(GObject *p_obj) {
    p_grid->p_nav = NULL; /* detached; don't touch it after this */
    g_clear_pointer(&p_grid->p_cells, g_hash_table_unref);
    g_clear_pointer(&p_grid->p_scrolled, gtk_widget_unparent);
+   g_clear_object(&p_grid->p_hover);
    G_OBJECT_CLASS(ggaze_grid_parent_class)->dispose(p_obj);
 }
 
@@ -1719,6 +1843,7 @@ ggaze_grid_class_init(GgazeGridClass *p_klass) {
    p_oc->dispose        = ggaze_grid_dispose;
    p_oc->finalize       = ggaze_grid_finalize;
    p_wc->grab_focus     = _grab_focus;
+   p_wc->snapshot       = _grid_snapshot;
    /* GgazeGrid has a single child (the GtkScrolledWindow holding the
     * GtkFlowBox); GtkBinLayout allocates it to fill the grid so the flowbox
     * actually gets sized and renders instead of staying a 0x0 black area. */
@@ -1758,7 +1883,11 @@ ggaze_grid_init(GgazeGrid *p_grid) {
                     G_CALLBACK(_on_adjustment_changed), p_grid);
    g_signal_connect(p_vadjustment, "value-changed",
                     G_CALLBACK(_on_adjustment_changed), p_grid);
-   p_grid->p_flow = gtk_flow_box_new();
+   p_grid->p_flow               = gtk_flow_box_new();
+   GtkEventController *p_motion = gtk_event_controller_motion_new();
+   g_signal_connect(p_motion, "motion", G_CALLBACK(_hover_cell), p_grid);
+   g_signal_connect(p_motion, "leave", G_CALLBACK(_leave_grid), p_grid);
+   gtk_widget_add_controller(p_grid->p_flow, p_motion);
    gtk_flow_box_set_homogeneous(GTK_FLOW_BOX(p_grid->p_flow), TRUE);
    /* As many cells in a row as fit: the default of 7 capped every row at
     * seven cells however wide the window and however small the cells. */
@@ -1837,7 +1966,7 @@ _resize_cell_step(GgazeGrid *p_grid, GtkWidget *p_child, gpointer p_data) {
       p_d->b_stale = p_d->p_task != NULL;
       p_d->b_done  = FALSE;
    }
-   gtk_widget_set_size_request(p_box, p_grid->i_size + 4, p_grid->i_size + 18);
+   _layout_cell(p_grid, p_child, NULL);
 }
 
 /* One cell's notice gets the new text (only cells that ever were a

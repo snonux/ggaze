@@ -708,6 +708,8 @@ _build_general_page(GSettings *p_gs) {
                             SETTINGS_THUMBNAIL_SIZE_MAX, 32, "thumbnail-size",
                             p_gs, TRUE));
    adw_preferences_group_add(
+      p_grp, _make_switch_row("Compact grid (Shift+t)", "compact-grid", p_gs));
+   adw_preferences_group_add(
       p_grp, _make_switch_row("Hide trashed items", "hide-trashed", p_gs));
    adw_preferences_group_add(
       p_grp, _make_switch_row("Hide RAW sidecars", "hide-raw-sidecars", p_gs));

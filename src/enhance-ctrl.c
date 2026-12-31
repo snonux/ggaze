@@ -859,20 +859,30 @@ enum {
    COMPARE_POINTER = 2
 };
 
+GdkTexture *
+enhance_ctrl_split_preview(EnhanceCtrl *p_ctrl) {
+   if (!(p_ctrl->u_compare & COMPARE_SPACE) || !_has_work(p_ctrl)) {
+      return (NULL);
+   }
+   return (p_ctrl->p_enhance_tex);
+}
+
 static void
 _set_compare(EnhanceCtrl *p_ctrl, guint u_input, gboolean b_pressed) {
    if (_disposed(p_ctrl) || !_has_navigator(p_ctrl) ||
        p_ctrl->p_enhancer == NULL || !_has_work(p_ctrl)) {
       return;
    }
-   gboolean b_was_held = p_ctrl->u_compare != 0;
+   guint u_before = p_ctrl->u_compare;
    if (b_pressed) {
       p_ctrl->u_compare |= u_input;
    } else {
       p_ctrl->u_compare &= ~u_input;
    }
    gboolean b_hold = p_ctrl->u_compare != 0;
-   if (b_hold == b_was_held) {
+   /* Space changes the split mode even with Original still pressed. */
+   if (u_before == p_ctrl->u_compare ||
+       (u_input == COMPARE_POINTER && (u_before & COMPARE_SPACE))) {
       return;
    }
    if (b_hold) {
@@ -896,7 +906,7 @@ _set_compare(EnhanceCtrl *p_ctrl, guint u_input, gboolean b_pressed) {
       if (p_orig != NULL) {
          _show_texture(p_ctrl, p_orig);
       }
-      if (_compare_original(p_ctrl) == NULL) {
+      if (!u_before && _compare_original(p_ctrl) == NULL) {
          _fetch_managed_original(p_ctrl); /* full size: the exact compare */
       }
    } else if (p_ctrl->p_enhance_tex != NULL) {
@@ -1534,16 +1544,17 @@ _apply_landed(EnhanceCtrl *p_ctrl, const _Req *p_req, GdkTexture *p_tex,
       _drop_managed(p_ctrl); /* rewritten into a file with nothing to manage */
    }
    p_ctrl->b_managed = p_req->b_managed;
-   _show_texture(p_ctrl, p_tex);
-   _update_header(p_ctrl);
-   if (_note_orig_size(p_ctrl, i_w, i_h)) {
-      p_ctrl->p_ops->original_changed(p_ctrl->p_host);
-   }
    if (p_req->b_hint) {
       /* Without the panel nothing on screen says how to compare or keep
        * the result; say it once, when the first preview of a file lands. */
       _show_status(p_ctrl, "Edited preview — hold Space to compare, "
                            "s saves a copy, a shows the presets");
+   }
+   /* A scaled-preview warning at manual zoom takes priority. */
+   _show_texture(p_ctrl, p_tex);
+   _update_header(p_ctrl);
+   if (_note_orig_size(p_ctrl, i_w, i_h)) {
+      p_ctrl->p_ops->original_changed(p_ctrl->p_host);
    }
 }
 

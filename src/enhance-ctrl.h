@@ -268,6 +268,10 @@ gboolean enhance_ctrl_is_current_render(EnhanceCtrl *p_ctrl, GdkTexture *p_tex);
  * preview (enhance_ctrl_set_hold_original). */
 gboolean enhance_ctrl_is_hold_original(EnhanceCtrl *p_ctrl);
 
+/* Borrow the latest edited frame for the right side of a Space comparison.
+ * The Original button alone keeps the entire original on screen. */
+GdkTexture *enhance_ctrl_split_preview(EnhanceCtrl *p_ctrl);
+
 /* The size of the base image the crop rectangle refers to (the original
  * after the current turn and straighten, crop ignored --
  * transform_base_size), or FALSE while the original's size is not known:
