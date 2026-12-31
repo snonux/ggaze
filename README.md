@@ -6,6 +6,11 @@ cull the rejects, move on.** Think `feh` / `nsxiv` / `qiv`, but GNOME-native
 and KISS — no library, no database, no sidecars. The layout nods to gthumb
 (header bar, thumbnail grid, full-window viewer) without the weight.
 
+**[Read the illustrated ggaze guide](docs/guide/README.md)**. Follow
+[your first shoot](docs/guide/02-first-shoot.md), set up
+[one-key moves into Keep](docs/guide/06-moving.md), or learn to
+[repeat an edit and enhance a batch](docs/guide/10-batch.md).
+
 ![ggaze thumbnail grid: a folder of fifteen landscape images in four columns under a dark header bar](docs/screenshots/grid.png)
 
 ![ggaze large view: a dusk mountain landscape with the info card (dimensions, format, size, camera, RGB histogram) in the top-left corner](docs/screenshots/large-view.png)
@@ -42,8 +47,8 @@ Hold `Space` to compare with the original. Press `s` to save a full-size
 edited copy. Left and Right still browse photos with the panel open.
 
 **Find a shortcut** with `?` or `F1`. Type a few letters, such as `prvimg`
-for Previous image, `magnify` for the loupe or `batch raw` for the whole
-JPEG export workflow. The help includes dialog keys. Try `unsaved` for
+for Previous image, `magnify` for the loupe, `batch enhance jpeg` for
+JPEGs or `batch raw` for RAW export. Help includes dialog keys. Try `unsaved` for
 Save, Discard and Cancel. **Find an action** with `F10`. Type to narrow the menu, press `Ctrl+n` or `↓` to focus
 a result and `Enter` to run it. `Esc` closes the menu or help.
 
