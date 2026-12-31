@@ -24,6 +24,11 @@ re-renders them and re-takes both shots under Xvfb.*
 > LibRaw support opens camera RAW files. Animated GIF/WebP play in the large
 > view when the decoder supplies frames. Thumbnails use the first frame.
 
+Hold `h` or `l` to [scan a burst](docs/guide/04-large-view.md#scan-a-burst).
+ggaze loads ahead in your direction of travel and can reuse a grid preview
+while the full photo loads. The decoded photo cache holds up to four files
+within a 384 MiB pixel budget. A larger current image can occupy it alone.
+
 ## Quick start
 
 ```

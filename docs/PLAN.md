@@ -10,6 +10,13 @@ milestone in one place. Update it as we go.
 
 ---
 
+## 0.5.0 — faster browsing
+
+Scaled JPEG thumbnails, directional prefetch with in-flight reuse, rapid
+navigation previews, a byte budget on the texture cache and faster folder
+sorting are implemented. See [the benchmark](../README.md#measure-browsing-speed) for reproduction
+and [the load pipeline](architecture.md) for the cache rules.
+
 ## Elevator pitch
 
 `ggaze ~/Downloads/Camera/` opens the grid. Press `Enter` for the large view,

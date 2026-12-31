@@ -126,7 +126,9 @@ together.
   Details in [tech-stack.md](tech-stack.md) "The decode gate".
 - **navigator** — lists the current directory by image extension, hides
   RAW twins when requested, sorts by name, modification time or size
-  and exposes `current/prev/next`.
+  and exposes `current/prev/next`. Reopening a folder still enumerates
+  it to pick up additions and changes. A bounded per-thread cache reuses
+  filename collation keys across scans.
   A name filter (`navigator_set_name_filter`, the window's `/`) narrows
   that public listing to image basenames: shown indexes into the full file
   list, which the monitor still diffs unchanged. Sub-folders are not
@@ -357,10 +359,17 @@ y / Ctrl+c → ggaze_window_get_copy_provider(win)
                  preview "Copied edited preview (W×H) — s saves full size"
 ```
 
-When the current image loads, ggaze prefetches its neighbours into a
-four-entry texture cache. It skips DNG and RAF neighbours so background
-sensor development cannot delay the next visible photo. Grid thumbnails
-still use the camera preview when available.
+The first load starts a decode on either side of the current photo.
+After a step ggaze favours the next two files in the direction of travel.
+If a requested file is already loading and its stamp matches, that worker
+finishes the visible load. DNG and RAF skip background development.
+
+Interrupt a pending load within 80 ms and a fresh cache miss waits 45 ms
+before launching another decode. During that wait or a promoted load, the
+viewer can borrow the local grid thumbnail after checking its file stamp.
+Editing and clipboard operations still use the full image. On cold grid
+loads libjpeg can decode JPEGs at reduced resolution. Colour profiles and
+decoder warnings send the file through the regular decoder.
 
 ### Batch JPEG enhancement and RAW export
 
@@ -385,8 +394,10 @@ changes the edit controller’s saved flag.
   caused file identification failures after GEGL initialization. The lock
   is released before JPEG preview decoding and the progress callback.
 - Thumbnail I/O runs on a bounded `GThreadPool`.
-- A bounded LRU of decoded `GdkTexture`s (cap 4) to bound memory on large
-  folders / huge images. Every entry carries the file's stamp (mtime to
+- The LRU holds up to four decoded textures within 384 MiB of estimated
+  pixel data, counting animation frames. An oversized visible file may
+  occupy the cache alone. This budget excludes decoder and GPU memory.
+  Every entry carries the file's stamp (mtime to
   the nanosecond where the filesystem records it, byte count, inode) as
   the cache miss read it BEFORE the decode started, and a `get` re-checks
   it with one query: a file rewritten in place -- even within the same
@@ -410,13 +421,13 @@ changes the edit controller’s saved flag.
   and peaks at 270 MB during it (the decoder's frames and the copies live
   side by side until the decoder is dropped); one frame more takes the
   still path at 8 MB. Worst case if every file in sight is a maximal
-  animation: 4 cache entries × 128 MiB held plus three decodes in flight
+  animation: 3 cache entries × 128 MiB held plus three decodes in flight
   (the visible load and two neighbour prefetches, which take every frame
   too — a first-frame-only prefetch would leave an entry a hit could not
-  play; `viewload.c` `_prefetch`) at ~256 MiB peak each, ~1.3 GiB,
+  play; `viewload.c` `_prefetch`) at ~256 MiB peak each, ~1.125 GiB,
   plus the renderer's upload of the visible animation's frames as they
   play (up to another 128 MiB, system RAM on an integrated GPU with
-  shared memory), ~1.4 GiB.
+  shared memory), ~1.25 GiB.
   The enhance controller may hold two more outside that cap — the current
   file's original as the viewer last showed it (the identity the tools
   and hold-`Space` compare against, learned at the window's texture choke
