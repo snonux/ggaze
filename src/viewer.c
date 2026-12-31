@@ -36,7 +36,7 @@
  * there with it. It ends on the last frame once the file's plays are done
  * (a GIF without a loop extension plays once). It restarts from the first
  * frame -- plays counted afresh -- on every set_texture, remap and hold
- * release, the same way zoom resets; and it holds the
+ * release. It holds the
  * first frame while a crop / straighten tool is up (hold_first_frame),
  * since the tool frames and applies against the first frame.
  *
@@ -91,6 +91,8 @@ typedef struct {
 struct _GgazeViewer {
    GtkWidget   parent_instance;
    GdkTexture *p_texture;
+   GdkTexture *p_comparison; /* edited side while p_texture is the original */
+   double      d_split_x;    /* widget coordinates, negative until motion */
    gboolean    b_comparing;
    ViewState   t_before_compare;
    gboolean    b_loupe;
@@ -341,6 +343,14 @@ _fit_scale(GgazeViewer *p_v, int i_w, int i_h) {
    return (MIN((gdouble)i_w / i_tw, (gdouble)i_h / i_th));
 }
 
+/* Keep each edge within the canvas for a smaller picture, and vice versa
+ * for a zoomed-in one. */
+static double
+_place_axis(int i_canvas, double d_size, double d_pan) {
+   double d_gap = i_canvas - d_size;
+   return (CLAMP(d_gap / 2 + d_pan, MIN(0, d_gap), MAX(0, d_gap)));
+}
+
 /* Display scale + clamped top-left for the current state. Also writes the
  * clamped pan back so stored state matches what is drawn (no "dead zone" when
  * a new drag begins from a clamped edge). */
@@ -354,17 +364,14 @@ _compute_geom(GgazeViewer *p_v, int i_w, int i_h, gdouble *p_scale,
 
    gdouble dw = (gdouble)i_tw * s;
    gdouble dh = (gdouble)i_th * s;
-   gdouble x  = ((gdouble)i_w - dw) / 2.0 + p_v->d_pan_x;
-   gdouble y  = ((gdouble)i_h - dh) / 2.0 + p_v->d_pan_y;
-
-   /* Clamp so the image can't drift off-screen. */
-   gdouble cx =
-      CLAMP(x, MIN(0.0, (gdouble)i_w - dw), MAX(0.0, (gdouble)i_w - dw));
-   gdouble cy =
-      CLAMP(y, MIN(0.0, (gdouble)i_h - dh), MAX(0.0, (gdouble)i_h - dh));
-   /* Write clamped pan back so the stored state tracks the drawn position. */
-   p_v->d_pan_x = cx - ((gdouble)i_w - dw) / 2.0;
-   p_v->d_pan_y = cy - ((gdouble)i_h - dh) / 2.0;
+   gdouble cx = _place_axis(i_w, dw, p_v->d_pan_x);
+   gdouble cy = _place_axis(i_h, dh, p_v->d_pan_y);
+   /* A temporary original can clamp differently from a cropped edit.
+    * Keep both sides anchored to the same pan until the hold ends. */
+   if (!p_v->b_comparing) {
+      p_v->d_pan_x = cx - ((gdouble)i_w - dw) / 2.0;
+      p_v->d_pan_y = cy - ((gdouble)i_h - dh) / 2.0;
+   }
 
    if (p_scale != NULL) {
       *p_scale = s;
@@ -631,6 +638,69 @@ _draw_loupe(GgazeViewer *p_v, GtkSnapshot *p_snap,
    }
 }
 
+/* A stationary hold shows the entire original. Only motion over the
+ * picture starts a split, never a pointer parked in the letterbox. */
+static void
+_compare_motion(GtkEventControllerMotion *p_ctrl, double d_x, double d_y,
+                gpointer p_data) {
+   (void)p_ctrl;
+   GgazeViewer    *p_v = p_data;
+   GgazeViewerGeom t_g;
+   if (p_v->p_comparison == NULL || !isfinite(d_x) || !isfinite(d_y) ||
+       !ggaze_viewer_get_geometry(p_v, &t_g)) {
+      return;
+   }
+   if (p_v->d_split_x < 0 &&
+       (d_x < t_g.d_x || d_x >= t_g.d_x + t_g.i_img_w * t_g.d_scale ||
+        d_y < t_g.d_y || d_y >= t_g.d_y + t_g.i_img_h * t_g.d_scale)) {
+      return;
+   }
+   p_v->d_split_x = CLAMP(d_x, 0, gtk_widget_get_width(GTK_WIDGET(p_v)));
+   gtk_widget_queue_draw(GTK_WIDGET(p_v));
+}
+
+/* A crop or quarter turn has its own bounds and can clamp the pan
+ * differently. Recreate the edited view without stretching it onto the
+ * original or disturbing either texture's logical size. */
+static graphene_rect_t
+_edited_bounds(GgazeViewer *p_v, int i_w, int i_h) {
+   int i_tw, i_th;
+   logical_size_get(p_v->p_comparison, &i_tw, &i_th);
+   double d_scale =
+      p_v->b_fit ? MIN((double)i_w / i_tw, (double)i_h / i_th) : p_v->d_zoom;
+   double d_w = i_tw * d_scale;
+   double d_h = i_th * d_scale;
+   double d_x = _place_axis(i_w, d_w, p_v->d_pan_x);
+   double d_y = _place_axis(i_h, d_h, p_v->d_pan_y);
+   return (GRAPHENE_RECT_INIT(d_x, d_y, d_w, d_h));
+}
+
+static void
+_draw_comparison(GgazeViewer *p_v, GtkSnapshot *p_snap,
+                 const graphene_rect_t *p_orig, int i_w, int i_h) {
+   float           f_x     = MIN(floor(p_v->d_split_x), i_w);
+   graphene_rect_t t_edit  = _edited_bounds(p_v, i_w, i_h);
+   graphene_rect_t t_left  = GRAPHENE_RECT_INIT(0, 0, f_x, i_h);
+   graphene_rect_t t_right = GRAPHENE_RECT_INIT(f_x, 0, i_w - f_x, i_h);
+   gtk_snapshot_push_clip(p_snap, &t_left);
+   gtk_snapshot_append_texture(p_snap, _drawn_texture(p_v), p_orig);
+   gtk_snapshot_pop(p_snap);
+   gtk_snapshot_push_clip(p_snap, &t_right);
+   gtk_snapshot_append_texture(p_snap, p_v->p_comparison, &t_edit);
+   gtk_snapshot_pop(p_snap);
+
+   float   f_top    = MAX(0, MIN(p_orig->origin.y, t_edit.origin.y));
+   float   f_bottom = MIN(i_h, MAX(p_orig->origin.y + p_orig->size.height,
+                                   t_edit.origin.y + t_edit.size.height));
+   GdkRGBA t_ink    = {0, 0, 0, 0.75f};
+   GdkRGBA t_line   = {1, 1, 1, 1};
+   graphene_rect_t t_bar =
+      GRAPHENE_RECT_INIT(f_x - 1, f_top, 3, f_bottom - f_top);
+   gtk_snapshot_append_color(p_snap, &t_ink, &t_bar);
+   graphene_rect_inset(&t_bar, 1, 0);
+   gtk_snapshot_append_color(p_snap, &t_line, &t_bar);
+}
+
 static void
 ggaze_viewer_snapshot(GtkWidget *p_widget, GtkSnapshot *p_snap) {
    GgazeViewer *p_v = GGAZE_VIEWER(p_widget);
@@ -655,8 +725,12 @@ ggaze_viewer_snapshot(GtkWidget *p_widget, GtkSnapshot *p_snap) {
       GRAPHENE_RECT_INIT((float)x, (float)y, (float)dw, (float)dh);
    /* The current animation frame, if playing, at the first frame's
     * geometry (the frames are the canvas size, so nothing moves). */
-   gtk_snapshot_append_texture(p_snap, _drawn_texture(p_v), &rect);
-   _draw_loupe(p_v, p_snap, &rect, i_w, i_h);
+   if (p_v->p_comparison != NULL && p_v->d_split_x >= 0) {
+      _draw_comparison(p_v, p_snap, &rect, i_w, i_h);
+   } else {
+      gtk_snapshot_append_texture(p_snap, _drawn_texture(p_v), &rect);
+      _draw_loupe(p_v, p_snap, &rect, i_w, i_h);
+   }
    if (p_v->fn_overlay != NULL) {
       GgazeViewerGeom t_geom;
       if (ggaze_viewer_get_geometry(p_v, &t_geom)) {
@@ -713,6 +787,7 @@ ggaze_viewer_dispose(GObject *p_obj) {
    GgazeViewer *p_v = GGAZE_VIEWER(p_obj);
    _anim_stop(p_v);
    p_v->p_anim = NULL; /* borrowed from p_texture, which goes next */
+   g_clear_object(&p_v->p_comparison);
    g_clear_object(&p_v->p_texture);
    G_OBJECT_CLASS(ggaze_viewer_parent_class)->dispose(p_obj);
 }
@@ -1112,6 +1187,10 @@ ggaze_viewer_init(GgazeViewer *p_v) {
 
    gtk_widget_set_focusable(GTK_WIDGET(p_v), TRUE);
 
+   GtkEventController *p_motion = gtk_event_controller_motion_new();
+   g_signal_connect(p_motion, "motion", G_CALLBACK(_compare_motion), p_v);
+   gtk_widget_add_controller(GTK_WIDGET(p_v), p_motion);
+
    GtkGesture *p_drag  = gtk_gesture_drag_new();
    p_v->p_drag_gesture = p_drag;
    gtk_widget_add_controller(GTK_WIDGET(p_v), GTK_EVENT_CONTROLLER(p_drag));
@@ -1143,8 +1222,7 @@ static void
 _set_texture(GgazeViewer *p_viewer, GdkTexture *p_texture, gboolean b_reset) {
    g_return_if_fail(GGAZE_IS_VIEWER(p_viewer));
    /* Whatever was playing stops with its texture: a still, or the same
-    * animation again, starts over from the first frame (the picture is
-    * being (re)set, and zoom resets on the same rule). */
+    * animation again, starts over from the first frame. */
    _anim_stop(p_viewer);
    g_set_object(&p_viewer->p_texture, p_texture);
    p_viewer->p_anim = animation_lookup(p_texture);
@@ -1167,24 +1245,39 @@ void
 ggaze_viewer_set_texture(GgazeViewer *p_v, GdkTexture *p_texture) {
    g_return_if_fail(GGAZE_IS_VIEWER(p_v));
    p_v->b_comparing = FALSE;
+   g_clear_object(&p_v->p_comparison);
    _set_texture(p_v, p_texture, TRUE);
 }
 
-void
-ggaze_viewer_set_preview(GgazeViewer *p_v, GdkTexture *p_texture,
-                         gboolean b_original) {
+static void
+_set_preview(GgazeViewer *p_v, GdkTexture *p_texture, gboolean b_original,
+             GdkTexture *p_edit) {
    g_return_if_fail(GGAZE_IS_VIEWER(p_v));
    /* An untransformed original can clamp the pan differently. Keep
     * the exact edited view across even a second, managed original. */
    gboolean b_returning = p_v->b_comparing && !b_original;
    if (b_original && !p_v->b_comparing) {
       _view_save(p_v, &p_v->t_before_compare);
+      p_v->d_split_x = -1;
    }
    p_v->b_comparing = b_original;
-   _set_texture(p_v, p_texture, !b_original && !b_returning && !p_v->b_loupe);
+   g_set_object(&p_v->p_comparison, p_edit);
+   _set_texture(p_v, p_texture, FALSE);
    if (b_returning) {
       _view_restore(p_v, &p_v->t_before_compare);
    }
+}
+
+void
+ggaze_viewer_set_preview(GgazeViewer *p_v, GdkTexture *p_texture,
+                         gboolean b_original) {
+   _set_preview(p_v, p_texture, b_original, NULL);
+}
+
+void
+ggaze_viewer_set_comparison(GgazeViewer *p_v, GdkTexture *p_original,
+                            GdkTexture *p_edit) {
+   _set_preview(p_v, p_original, TRUE, p_edit);
 }
 
 GdkTexture *

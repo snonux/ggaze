@@ -273,6 +273,148 @@ count_emission(GgazeViewer *p_v, gpointer p_data) {
    (*(guint *)p_data)++;
 }
 
+/* A small, deterministic canvas. The logical size can differ from the
+ * actual preview pixels just as it does for an edit. */
+static GdkTexture *
+solid(guint32 u_rgba, int i_w, int i_h) {
+   GdkPixbuf *p_pix = gdk_pixbuf_new(GDK_COLORSPACE_RGB, TRUE, 8, 24, 16);
+   gdk_pixbuf_fill(p_pix, u_rgba);
+   GBytes     *p_bytes = gdk_pixbuf_read_pixel_bytes(p_pix);
+   GdkTexture *p_tex =
+      gdk_memory_texture_new(24, 16, GDK_MEMORY_R8G8B8A8, p_bytes, 24 * 4);
+   g_bytes_unref(p_bytes);
+   g_object_unref(p_pix);
+   logical_size_set(p_tex, i_w, i_h);
+   return (p_tex);
+}
+
+static void
+motion(GgazeViewer *p_v, double d_x, double d_y) {
+   GListModel *p_ctrls = gtk_widget_observe_controllers(GTK_WIDGET(p_v));
+   for (guint u = 0; u < g_list_model_get_n_items(p_ctrls); u++) {
+      GtkEventController *p_ctrl = g_list_model_get_item(p_ctrls, u);
+      if (GTK_IS_EVENT_CONTROLLER_MOTION(p_ctrl)) {
+         g_signal_emit_by_name(p_ctrl, "motion", d_x, d_y);
+      }
+      g_object_unref(p_ctrl);
+   }
+   g_object_unref(p_ctrls);
+}
+
+/* Read an actual rendered pixel, including snapshot clips and divider. */
+static guint32
+pixel(GgazeViewer *p_v, int i_x, int i_y) {
+   GtkWidget   *p_widget = GTK_WIDGET(p_v);
+   GtkSnapshot *p_snap   = gtk_snapshot_new();
+   GTK_WIDGET_GET_CLASS(p_widget)->snapshot(p_widget, p_snap);
+   GskRenderNode   *p_node = gtk_snapshot_free_to_node(p_snap);
+   cairo_surface_t *p_surface =
+      cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 240, 160);
+   cairo_t *p_cr = cairo_create(p_surface);
+   gsk_render_node_draw(p_node, p_cr);
+   cairo_destroy(p_cr);
+   gsk_render_node_unref(p_node);
+   cairo_surface_flush(p_surface);
+   const guint8 *p_row = cairo_image_surface_get_data(p_surface) +
+                         i_y * cairo_image_surface_get_stride(p_surface);
+
+   guint32 u_pixel = ((const guint32 *)p_row)[i_x];
+   cairo_surface_destroy(p_surface);
+   return (u_pixel);
+}
+
+static void
+test_split(void) {
+   GgazeViewer *p_v = GGAZE_VIEWER(g_object_ref_sink(ggaze_viewer_new()));
+   gtk_widget_allocate(GTK_WIDGET(p_v), 240, 160, -1, NULL);
+   GdkTexture *p_orig   = solid(0xff0000ff, 480, 320);
+   GdkTexture *p_edit   = solid(0x0000ffff, 480, 320);
+   GdkTexture *p_latest = solid(0x00ff00ff, 480, 320);
+   ggaze_viewer_set_texture(p_v, p_edit);
+   motion(p_v, 120, 80);
+   ggaze_viewer_set_comparison(p_v, p_orig, p_edit);
+   g_assert_cmphex(pixel(p_v, 180, 80), ==, 0xffff0000);
+   motion(p_v, 120, 80);
+   g_assert_cmphex(pixel(p_v, 60, 80), ==, 0xffff0000);
+   g_assert_cmphex(pixel(p_v, 180, 80), ==, 0xff0000ff);
+   g_assert_cmphex(pixel(p_v, 120, 80), ==, 0xffffffff);
+   motion(p_v, 70, 80);
+   g_assert_cmphex(pixel(p_v, 100, 80), ==, 0xff0000ff);
+   ggaze_viewer_set_comparison(p_v, p_latest, p_edit);
+   g_assert_cmphex(pixel(p_v, 40, 80), ==, 0xff00ff00);
+   g_assert_cmphex(pixel(p_v, 100, 80), ==, 0xff0000ff);
+   ggaze_viewer_set_preview(p_v, p_edit, FALSE);
+   g_assert_cmphex(pixel(p_v, 40, 80), ==, 0xff0000ff);
+   ggaze_viewer_set_comparison(p_v, p_orig, p_edit);
+   g_assert_cmphex(pixel(p_v, 180, 80), ==, 0xffff0000);
+   motion(p_v, 120, 80);
+   gpointer p_weak = p_edit;
+   g_object_add_weak_pointer(G_OBJECT(p_edit), &p_weak);
+   g_object_unref(p_edit);
+   g_assert_nonnull(p_weak);
+   ggaze_viewer_set_texture(p_v, p_latest);
+   g_assert_null(p_weak);
+   motion(p_v, 120, 80);
+   g_assert_cmphex(pixel(p_v, 180, 80), ==, 0xff00ff00);
+   g_object_unref(p_latest);
+   g_object_unref(p_orig);
+   g_object_unref(p_v);
+}
+
+static void
+test_split_geometry(void) {
+   GgazeViewer *p_v = GGAZE_VIEWER(g_object_ref_sink(ggaze_viewer_new()));
+   gtk_widget_allocate(GTK_WIDGET(p_v), 240, 160, -1, NULL);
+   GdkTexture *p_tall = solid(0xff0000ff, 160, 320);
+   GdkTexture *p_wide = solid(0x0000ffff, 480, 320);
+   ggaze_viewer_set_texture(p_v, p_wide);
+   ggaze_viewer_set_comparison(p_v, p_tall, p_wide);
+   motion(p_v, 30, 80); /* letterbox */
+   motion(p_v, 100, NAN);
+   g_assert_cmphex(pixel(p_v, 140, 80), ==, 0xffff0000);
+   motion(p_v, 120, 80);
+   g_assert_cmphex(pixel(p_v, 210, 80), ==, 0xff0000ff);
+   /* A narrower edit leaves background visible beyond its right edge.
+    * No distortion and no original bleeding through. */
+   ggaze_viewer_set_comparison(p_v, p_wide, p_tall);
+   g_assert_cmphex(pixel(p_v, 140, 80), ==, 0xffff0000);
+   g_assert_cmphex(pixel(p_v, 210, 80), !=, 0xff0000ff);
+   g_assert_cmphex(pixel(p_v, 210, 80), !=, 0xffff0000);
+   ggaze_viewer_set_preview(p_v, p_tall, FALSE);
+   g_assert_true(ggaze_viewer_is_fit(p_v));
+   g_object_unref(p_tall);
+   g_object_unref(p_wide);
+   g_object_unref(p_v);
+}
+
+static void
+test_preview_keeps_zoom(void) {
+   GgazeViewer *p_v = GGAZE_VIEWER(g_object_ref_sink(ggaze_viewer_new()));
+   gtk_widget_allocate(GTK_WIDGET(p_v), 240, 160, -1, NULL);
+   GdkTexture *p_orig = solid(0xff0000ff, 480, 320);
+   GdkTexture *p_edit = solid(0x0000ffff, 480, 320);
+   ggaze_viewer_set_texture(p_v, p_orig);
+   ggaze_viewer_toggle_fit_100(p_v);
+   ggaze_viewer_pan(p_v, 40, -20);
+   ggaze_viewer_set_preview(p_v, p_edit, FALSE);
+   g_assert_cmpfloat(ggaze_viewer_get_scale(p_v), ==, 1);
+   logical_size_set(p_orig, 240, 160);
+   ggaze_viewer_set_comparison(p_v, p_orig, p_edit);
+   motion(p_v, 120, 80);
+   g_assert_cmphex(pixel(p_v, 180, 80), ==, 0xff0000ff);
+   ggaze_viewer_set_preview(p_v, p_edit, FALSE);
+   g_assert_cmpfloat(ggaze_viewer_get_scale(p_v), ==, 1);
+   double d_x, d_y;
+   ggaze_viewer_get_pan(p_v, &d_x, &d_y);
+   g_assert_cmpfloat(d_x, ==, 40);
+   g_assert_cmpfloat(d_y, ==, -20);
+   ggaze_viewer_set_texture(p_v, p_edit);
+   g_assert_cmpfloat(ggaze_viewer_get_scale(p_v), ==, 0.5);
+   g_object_unref(p_orig);
+   g_object_unref(p_edit);
+   g_object_unref(p_v);
+}
+
 /* 8l2 review: how magnified the texture's own pixels are drawn -- device
  * pixels per texture pixel -- and the "zoom-changed" signal the window
  * watches it by. A quarter-resolution texture standing for the image is
@@ -1049,6 +1191,9 @@ main(int i_argc, char **c_argv) {
       return (77);
    }
 
+   g_test_add_func("/viewer/split", test_split);
+   g_test_add_func("/viewer/split_geometry", test_split_geometry);
+   g_test_add_func("/viewer/preview_keeps_zoom", test_preview_keeps_zoom);
    g_test_add_func("/viewer/zoom_in_action_increases_scale",
                    test_zoom_in_action_increases_scale);
    g_test_add_func("/viewer/zoom_out_action_decreases_scale",

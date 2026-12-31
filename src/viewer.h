@@ -66,10 +66,16 @@ GtkWidget *ggaze_viewer_new(void);
  * from its first frame, if the widget is mapped; whatever played before
  * stops. */
 void ggaze_viewer_set_texture(GgazeViewer *p_viewer, GdkTexture *p_texture);
-/* A preview of the same photo, including the temporary original under
- * Space. Keep the inspected area through comparison and loupe renders. */
+/* A preview of the same photo. Preserve zoom, pan and fit through edits.
+ * TRUE temporarily shows only the original. FALSE also ends a comparison
+ * and restores the edited view. */
 void ggaze_viewer_set_preview(GgazeViewer *p_viewer, GdkTexture *p_texture,
                               gboolean b_original);
+/* Start or refresh a hold. Show the original until the pointer moves over
+ * it, then draw the edit to the right of the pointer. Both textures are
+ * referenced. get_texture() still returns the original. */
+void ggaze_viewer_set_comparison(GgazeViewer *p_viewer, GdkTexture *p_original,
+                                 GdkTexture *p_edit);
 
 #define GGAZE_LOUPE_FACTOR 4
 void ggaze_viewer_set_loupe(GgazeViewer *p_viewer, gboolean b_enabled);
