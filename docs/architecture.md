@@ -367,7 +367,8 @@ finishes the visible load. DNG and RAF skip background development.
 Interrupt a pending load within 80 ms and a fresh cache miss waits 45 ms
 before launching another decode. During that wait or a promoted load, the
 viewer can borrow the local grid thumbnail after checking its file stamp.
-Editing and clipboard operations still use the full image. On cold grid
+The editor waits for the full decode. With no marks, Copy uses the displayed
+texture, which may be a preview. On cold grid
 loads libjpeg can decode JPEGs at reduced resolution. Colour profiles and
 decoder warnings send the file through the regular decoder.
 

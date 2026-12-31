@@ -11,7 +11,8 @@ settings. You can do all three without leaving the picture.
 Hold `l` to skim forward or `h` to go back. You can also use the arrow
 buttons in the header. If you have already browsed this part of the grid,
 you may see the thumbnail briefly while the full photo loads. Release the
-key and wait for loading to finish before you judge focus at 100%.
+key and wait for loading to finish before judging focus at 100% or copying
+the picture. With no marks, `y` copies what you see, even a preview.
 
 ## Fit or actual size
 
