@@ -585,6 +585,32 @@ test_extend_marks(void) {
    ggtest_cleanup_temp_dir(c_dir);
 }
 
+static void
+test_reopen_listing(void) {
+   char  *c_dir = make_temp_dir();
+   GFile *p_dir = g_file_new_for_path(c_dir);
+   write_file(c_dir, "img10.jpg", "1", 1);
+   write_file(c_dir, "img2.jpg", "222", 3);
+   write_file(c_dir, "noext", "GIF89a\001\000\001\000", 10);
+   touch_file(c_dir, ".ignore.jpg");
+   for (int i = 0; i < 2; i++) {
+      Navigator *p_nav = navigator_new(p_dir, GGAZE_SORT_NAME, TRUE, TRUE);
+      g_assert_cmpuint(navigator_get_count(p_nav), ==, 3);
+      assert_name(navigator_get_file(p_nav, 0), "img2.jpg");
+      assert_name(navigator_get_file(p_nav, 2), "noext");
+      navigator_set_sort(p_nav, GGAZE_SORT_SIZE);
+      assert_name(navigator_get_file(p_nav, 0), i ? "img2.jpg" : "img10.jpg");
+      navigator_delete(p_nav);
+      write_file(c_dir, "img10.jpg", "4444", 4);
+   }
+   write_file(c_dir, "noext", "plain text", -1);
+   Navigator *p_nav = navigator_new(p_dir, GGAZE_SORT_NAME, TRUE, TRUE);
+   g_assert_cmpuint(navigator_get_count(p_nav), ==, 2);
+   navigator_delete(p_nav);
+   g_object_unref(p_dir);
+   ggtest_cleanup_temp_dir(c_dir);
+}
+
 /* Sub-folders are listed apart from the images, by name, without the
  * dot-folders; one appearing later is a LISTING change for the views. */
 static void
@@ -1833,6 +1859,7 @@ main(int i_argc, char **c_argv) {
    g_test_add_func("/navigator/remove_only_match", test_remove_only_match);
    g_test_add_func("/navigator/monitor_add", test_monitor_add);
    g_test_add_func("/navigator/subdirs", test_subdirs);
+   g_test_add_func("/navigator/reopen_listing", test_reopen_listing);
    g_test_add_func("/navigator/extend_marks", test_extend_marks);
    g_test_add_func("/navigator/monitor_reports_exact_changes",
                    test_monitor_reports_exact_changes);

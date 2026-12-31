@@ -155,17 +155,31 @@ _entry_free(gpointer p_void) {
    g_free(p_e);
 }
 
-/* Collation key for the name sort. The raw name is in the filesystem's byte
- * encoding and may not be valid UTF-8 (Latin-1 names from old cameras or
- * Windows archives); g_utf8_collate() on such bytes crashes inside GLib, so
- * the key is built from the guaranteed-UTF-8 display name. The
- * for_filename variant also orders "img2" before "img10", which is what a
- * camera dump needs. Computed once per entry and compared with strcmp. */
+/* Only the collation key depends solely on the raw basename. Keep a
+ * bounded set per browsing thread across folder changes. The app sets
+ * its locale at startup. Always enumerate afresh, including the metadata
+ * for time and size sorts. No monitors, paths or GFiles live in the cache. */
 static gchar *
 _collate_key_for(const char *c_name) {
-   gchar *c_display = g_filename_display_name(c_name);
-   gchar *c_key     = g_utf8_collate_key_for_filename(c_display, -1);
+   static GPrivate _keys  = G_PRIVATE_INIT((GDestroyNotify)g_hash_table_unref);
+   GHashTable     *p_keys = g_private_get(&_keys);
+   if (p_keys == NULL) {
+      p_keys = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+      g_private_set(&_keys, p_keys);
+   }
+   char *c_hit = g_hash_table_lookup(p_keys, c_name);
+   if (c_hit != NULL) {
+      return (g_strdup(c_hit));
+   }
+   /* A raw filename may be invalid UTF-8. Sort its display form, with
+    * img2 before img10. Entries own copies so eviction is safe mid-sort. */
+   char *c_display = g_filename_display_name(c_name);
+   char *c_key     = g_utf8_collate_key_for_filename(c_display, -1);
    g_free(c_display);
+   if (g_hash_table_size(p_keys) >= 16384) {
+      g_hash_table_remove_all(p_keys);
+   }
+   g_hash_table_insert(p_keys, g_strdup(c_name), g_strdup(c_key));
    return (c_key);
 }
 
@@ -286,19 +300,62 @@ _files_index(Navigator *p_nav, guint u_shown, guint *p_file) {
    return (TRUE);
 }
 
-/* Order two sub-folders by the collation of their basenames. */
-static gint
-_compare_subdirs(gconstpointer p_a, gconstpointer p_b) {
-   char *c_a   = g_file_get_basename(*(GFile *const *)p_a);
-   char *c_b   = g_file_get_basename(*(GFile *const *)p_b);
-   char *c_ka  = _collate_key_for(c_a);
-   char *c_kb  = _collate_key_for(c_b);
-   gint  i_cmp = strcmp(c_ka, c_kb);
-   g_free(c_ka);
-   g_free(c_kb);
-   g_free(c_a);
-   g_free(c_b);
-   return (i_cmp);
+/* Avoid asking GIO to open every camera file for sniffing. Unknown
+ * names still use the original MIME rule, including extensionless photos. */
+static gboolean
+_accept_file(GFile *p_file, const char *c_name, GFileInfo *p_entry) {
+   if (!g_file_is_native(p_file)) {
+      return (navigator_is_image_file(c_name,
+                                      g_file_info_get_content_type(p_entry)));
+   }
+   if (navigator_is_image_file(c_name, NULL)) {
+      return (TRUE);
+   }
+   GFileInfo *p_info =
+      g_file_query_info(p_file, G_FILE_ATTRIBUTE_STANDARD_CONTENT_TYPE,
+                        G_FILE_QUERY_INFO_NONE, NULL, NULL);
+   if (p_info == NULL) {
+      return (FALSE);
+   }
+   gboolean b_image =
+      navigator_is_image_file(NULL, g_file_info_get_content_type(p_info));
+   g_object_unref(p_info);
+   return (b_image);
+}
+
+static void
+_collect_entry(Navigator *p_nav, GFileInfo *p_info, GPtrArray *p_entries,
+               GPtrArray *p_dirs, GHashTable *p_jpeg_stems) {
+   const char *c_name = g_file_info_get_name(p_info);
+   GFileType   e_type = g_file_info_get_file_type(p_info);
+   if (c_name == NULL || c_name[0] == '.' ||
+       (e_type != G_FILE_TYPE_REGULAR && e_type != G_FILE_TYPE_DIRECTORY)) {
+      return;
+   }
+   GFile *p_child = g_file_get_child(p_nav->p_dir, c_name);
+   if (e_type == G_FILE_TYPE_REGULAR &&
+       !_accept_file(p_child, c_name, p_info)) {
+      g_object_unref(p_child);
+      return;
+   }
+   Entry *p_e  = g_new0(Entry, 1);
+   p_e->p_file = p_child;
+   p_e->c_key  = _collate_key_for(c_name);
+   if (e_type == G_FILE_TYPE_DIRECTORY) {
+      g_ptr_array_add(p_dirs, p_e);
+   } else {
+      p_e->c_name = g_strdup(c_name);
+      if (p_nav->e_sort == GGAZE_SORT_TIME) {
+         p_e->i_mtime = (gint64)g_file_info_get_attribute_uint64(
+            p_info, G_FILE_ATTRIBUTE_TIME_MODIFIED);
+      } else if (p_nav->e_sort == GGAZE_SORT_SIZE) {
+         p_e->i_size = (gint64)g_file_info_get_size(p_info);
+      }
+      if (p_nav->b_hide_raw && navigator_is_jpeg_name(c_name)) {
+         g_hash_table_add(p_jpeg_stems, _stem_lower(c_name));
+      }
+      g_ptr_array_add(p_entries, p_e);
+   }
 }
 
 /* Enumerate p_nav's folder into Entry structs (regular image files only,
@@ -310,12 +367,19 @@ _compare_subdirs(gconstpointer p_a, gconstpointer p_b) {
 static GPtrArray *
 _enumerate_entries(Navigator *p_nav, GHashTable *p_jpeg_stems) {
    g_ptr_array_set_size(p_nav->p_subdirs, 0);
-   GError          *p_err  = NULL;
+   GError     *p_err   = NULL;
+   const char *c_attrs = "standard::name,standard::type";
+   if (!g_file_is_native(p_nav->p_dir)) {
+      /* Remote backends can fetch these in one round trip. */
+      c_attrs = "standard::name,standard::type,standard::content-type,"
+                "time::modified,standard::size";
+   } else if (p_nav->e_sort == GGAZE_SORT_TIME) {
+      c_attrs = "standard::name,standard::type,time::modified";
+   } else if (p_nav->e_sort == GGAZE_SORT_SIZE) {
+      c_attrs = "standard::name,standard::type,standard::size";
+   }
    GFileEnumerator *p_enum = g_file_enumerate_children(
-      p_nav->p_dir,
-      "standard::name,standard::type,standard::content-type,"
-      "time::modified,standard::size",
-      G_FILE_QUERY_INFO_NONE, NULL, &p_err);
+      p_nav->p_dir, c_attrs, G_FILE_QUERY_INFO_NONE, NULL, &p_err);
    if (p_enum == NULL) {
       g_free(p_nav->c_error);
       p_nav->c_error = g_strdup(p_err != NULL ? p_err->message : "?");
@@ -324,36 +388,20 @@ _enumerate_entries(Navigator *p_nav, GHashTable *p_jpeg_stems) {
    }
    g_clear_pointer(&p_nav->c_error, g_free);
    GPtrArray *p_entries = g_ptr_array_new_with_free_func(_entry_free);
+   GPtrArray *p_dirs    = g_ptr_array_new_with_free_func(_entry_free);
    GFileInfo *p_info    = NULL;
    while ((p_info = g_file_enumerator_next_file(p_enum, NULL, NULL)) != NULL) {
-      const char *c_name = g_file_info_get_name(p_info);
-      const char *c_ct   = g_file_info_get_content_type(p_info);
-      if (c_name != NULL && c_name[0] != '.' &&
-          g_file_info_get_file_type(p_info) == G_FILE_TYPE_DIRECTORY) {
-         g_ptr_array_add(p_nav->p_subdirs,
-                         g_file_get_child(p_nav->p_dir, c_name));
-      }
-      if (c_name == NULL || c_name[0] == '.' ||
-          g_file_info_get_file_type(p_info) != G_FILE_TYPE_REGULAR ||
-          !navigator_is_image_file(c_name, c_ct)) {
-         g_object_unref(p_info);
-         continue;
-      }
-      Entry *p_e   = g_new(Entry, 1);
-      p_e->p_file  = g_file_get_child(p_nav->p_dir, c_name);
-      p_e->c_name  = g_strdup(c_name);
-      p_e->c_key   = _collate_key_for(c_name);
-      p_e->i_mtime = (gint64)g_file_info_get_attribute_uint64(
-         p_info, G_FILE_ATTRIBUTE_TIME_MODIFIED);
-      p_e->i_size = (gint64)g_file_info_get_size(p_info);
+      _collect_entry(p_nav, p_info, p_entries, p_dirs, p_jpeg_stems);
       g_object_unref(p_info);
-      if (navigator_is_jpeg_name(p_e->c_name)) {
-         g_hash_table_add(p_jpeg_stems, _stem_lower(p_e->c_name));
-      }
-      g_ptr_array_add(p_entries, p_e);
    }
    g_object_unref(p_enum);
-   g_ptr_array_sort(p_nav->p_subdirs, _compare_subdirs);
+   g_ptr_array_sort_with_data(p_dirs, _compare_entries,
+                              GINT_TO_POINTER(GGAZE_SORT_NAME));
+   for (guint u = 0; u < p_dirs->len; u++) {
+      Entry *p_dir = g_ptr_array_index(p_dirs, u);
+      g_ptr_array_add(p_nav->p_subdirs, g_steal_pointer(&p_dir->p_file));
+   }
+   g_ptr_array_unref(p_dirs);
    return (p_entries);
 }
 
