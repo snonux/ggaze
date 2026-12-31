@@ -70,7 +70,7 @@
  * best-effort in the same way. A GIF is the one format read whole there,
  * because its frames can only be bounded by walking the file -- once,
  * at most LOADER_GIF_WALK_MAX_BYTES of it (a larger one is refused by its
- * size, unread: _read_gif_for_walk()), and freed before the decode opens
+ * size, unread: _read_bounded()), and freed before the decode opens
  * it again.
  *
  * GGAZE_HAVE_ANY_BACKEND (ggaze-config.h) is 0 in the minimal build (every
@@ -94,6 +94,10 @@
 #include "detect.h"
 #include "ggaze-config.h"
 #include "pixbuf-util.h"
+
+#if GGAZE_HAVE_JPEG
+#include "backends/jpeg.h"
+#endif
 
 #if GGAZE_HAVE_RAW
 #include "backends/raw.h"
@@ -487,8 +491,8 @@ _scaled_via_backend(GFile *p_file, int i_max_px, GCancellable *p_cancel,
 }
 #endif
 
-/* Read the GIF p_file whole for the frame walk -- at most
- * LOADER_GIF_WALK_MAX_BYTES of it. A larger file is refused by its size,
+/* Read a GIF for the frame walk or a JPEG for direct scaling.
+ * Limit input to u_limit bytes. A larger file is refused by its size,
  * unread (review of sn4: the read had no limit, so a 1 GiB file that
  * merely began like a GIF was pulled into memory once per thumbnail, and
  * a 5 GiB one took the process down). The size is asked of the OPEN
@@ -496,8 +500,8 @@ _scaled_via_backend(GFile *p_file, int i_max_px, GCancellable *p_cancel,
  * (or is swapped) behind the query is refused too instead of read on.
  * TRUE with *pp_buf (g_free) and *pu_len; FALSE with p_err set. */
 static gboolean
-_read_gif_for_walk(GFile *p_file, GCancellable *p_cancel, guint8 **pp_buf,
-                   gsize *pu_len, GError **p_err) {
+_read_bounded(GFile *p_file, GCancellable *p_cancel, gsize u_limit,
+              guint8 **pp_buf, gsize *pu_len, GError **p_err) {
    GFileInputStream *p_in = g_file_read(p_file, p_cancel, p_err);
    if (p_in == NULL) {
       return (FALSE);
@@ -506,14 +510,13 @@ _read_gif_for_walk(GFile *p_file, GCancellable *p_cancel, guint8 **pp_buf,
       p_in, G_FILE_ATTRIBUTE_STANDARD_SIZE, p_cancel, NULL);
    /* No size to be had (a stream that cannot say): assume the cap, the
     * read below still stops there. */
-   goffset i_size = (p_info != NULL) ? g_file_info_get_size(p_info)
-                                     : (goffset)LOADER_GIF_WALK_MAX_BYTES;
+   goffset i_size =
+      (p_info != NULL) ? g_file_info_get_size(p_info) : (goffset)u_limit;
    g_clear_object(&p_info);
-   gsize    u_want = (gsize)MIN(i_size, (goffset)LOADER_GIF_WALK_MAX_BYTES) + 1;
-   guint8  *p_buf  = (i_size <= (goffset)LOADER_GIF_WALK_MAX_BYTES)
-                        ? g_try_malloc(u_want)
-                        : NULL;
-   gsize    u_got  = 0;
+   gsize   u_want = (gsize)MIN(i_size, (goffset)u_limit) + 1;
+   guint8 *p_buf =
+      (i_size >= 0 && i_size <= (goffset)u_limit) ? g_try_malloc(u_want) : NULL;
+   gsize    u_got = 0;
    gboolean b_read =
       p_buf != NULL && g_input_stream_read_all(G_INPUT_STREAM(p_in), p_buf,
                                                u_want, &u_got, p_cancel, p_err);
@@ -522,11 +525,11 @@ _read_gif_for_walk(GFile *p_file, GCancellable *p_cancel, guint8 **pp_buf,
       g_free(p_buf);
       return (FALSE);
    }
-   if (p_buf == NULL || u_got > LOADER_GIF_WALK_MAX_BYTES) {
+   if (p_buf == NULL || u_got > u_limit || u_got == u_want) {
       g_free(p_buf);
       g_set_error(p_err, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
-                  "GIF frame: file too large to check (over %u MiB)",
-                  (guint)(LOADER_GIF_WALK_MAX_BYTES / (1024 * 1024)));
+                  "file too large to check (over %u MiB)",
+                  (guint)(u_limit / (1024 * 1024)));
       return (FALSE);
    }
    *pp_buf = p_buf;
@@ -558,7 +561,9 @@ _declared_size_guards(GFile *p_file, const guint8 *p_head, gsize u_len,
    }
    guint8 *p_buf  = NULL;
    gsize   u_file = 0;
-   if (!_read_gif_for_walk(p_file, p_cancel, &p_buf, &u_file, p_err)) {
+   if (!_read_bounded(p_file, p_cancel, LOADER_GIF_WALK_MAX_BYTES, &p_buf,
+                      &u_file, p_err)) {
+      g_prefix_error(p_err, "GIF frame: ");
       return (FALSE);
    }
    gboolean b_ok = animation_gif_frames_within_bounds(p_buf, u_file, p_err);
@@ -612,6 +617,23 @@ _scaled_via_pixbuf(GFile *p_file, int i_max_px, GCancellable *p_cancel,
    return (p_up);
 }
 
+#if GGAZE_HAVE_JPEG
+/* Larger inputs and unusual JPEGs (e.g. CMYK) fall through to the
+ * guarded stream decoder. Bound the compressed bytes per grid worker. */
+static GdkPixbuf *
+_try_jpeg_thumbnail(GFile *p_file, int i_max_px, GCancellable *p_cancel) {
+   guint8 *p_bytes = NULL;
+   gsize   u_len   = 0;
+   if (i_max_px > 512 || !_read_bounded(p_file, p_cancel, 64u * 1024 * 1024,
+                                        &p_bytes, &u_len, NULL)) {
+      return (NULL);
+   }
+   GdkPixbuf *p_pix = jpeg_thumbnail(p_bytes, u_len, i_max_px, p_cancel);
+   g_free(p_bytes);
+   return (p_pix);
+}
+#endif
+
 GdkPixbuf *
 loader_load_pixbuf_scaled(GFile *p_file, int i_max_px, GCancellable *p_cancel,
                           GError **p_err) {
@@ -635,6 +657,22 @@ loader_load_pixbuf_scaled(GFile *p_file, int i_max_px, GCancellable *p_cancel,
          return (p_pix);
       }
       return (_scaled_via_backend(p_file, i_max_px, p_cancel, p_err));
+   }
+#endif
+#if GGAZE_HAVE_JPEG
+   if (jpeg_backend.can_load(head, (gsize)i_read)) {
+      GdkPixbuf *p_pix = _try_jpeg_thumbnail(p_file, i_max_px, p_cancel);
+      if (g_cancellable_set_error_if_cancelled(p_cancel, p_err)) {
+         g_clear_object(&p_pix);
+         return (NULL);
+      }
+      if (p_pix != NULL) {
+         return (p_pix);
+      }
+      if (!_scaled_size_guards(p_file, head, (gsize)i_read, p_cancel, p_err)) {
+         return (NULL);
+      }
+      return (_scaled_via_pixbuf(p_file, i_max_px, p_cancel, p_err));
    }
 #endif
 #if GGAZE_HAVE_ANY_BACKEND

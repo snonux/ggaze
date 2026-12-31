@@ -657,6 +657,41 @@ test_jpeg_cancelled(void) {
    g_free(c_path);
 }
 
+/* The direct scaled decode stays RGB all the way to the thumbnail. The
+ * old full-size texture download introduced an opaque alpha channel. */
+static void
+test_scaled_rgb(void) {
+   char *c_path =
+      g_build_filename(g_getenv("GGAZE_FIXTURES_DIR"), "rot6-corner.jpg", NULL);
+   GFile    *p_file    = g_file_new_for_path(c_path);
+   const int a_sizes[] = {7, 8, 15, 16, 25, 32, 63, 128};
+   for (guint u = 0; u < G_N_ELEMENTS(a_sizes); u++) {
+      int        i_side = MIN(64, a_sizes[u]);
+      GError    *p_err  = NULL;
+      GdkPixbuf *p_pix =
+         loader_load_pixbuf_scaled(p_file, a_sizes[u], NULL, &p_err);
+      g_assert_no_error(p_err);
+      g_assert_nonnull(p_pix);
+      g_assert_false(gdk_pixbuf_get_has_alpha(p_pix));
+      g_assert_cmpint(gdk_pixbuf_get_width(p_pix), ==, i_side / 2);
+      g_assert_cmpint(gdk_pixbuf_get_height(p_pix), ==, i_side);
+      int           i_stride = gdk_pixbuf_get_rowstride(p_pix);
+      const guchar *p_px     = gdk_pixbuf_read_pixels(p_pix);
+      g_assert_cmpint(p_px[(i_side / 2 - 1) * 3], >, 180);
+      g_assert_cmpint(p_px[(i_side - 1) * i_stride], <, 70);
+      g_object_unref(p_pix);
+   }
+   GError       *p_err    = NULL;
+   GCancellable *p_cancel = g_cancellable_new();
+   g_cancellable_cancel(p_cancel);
+   g_assert_null(loader_load_pixbuf_scaled(p_file, 8, p_cancel, &p_err));
+   g_assert_error(p_err, G_IO_ERROR, G_IO_ERROR_CANCELLED);
+   g_clear_error(&p_err);
+   g_object_unref(p_cancel);
+   g_object_unref(p_file);
+   g_free(c_path);
+}
+
 int
 main(int i_argc, char **c_argv) {
    g_test_init(&i_argc, &c_argv, NULL);
@@ -665,6 +700,7 @@ main(int i_argc, char **c_argv) {
       return (g_test_run());
    }
    g_test_add_func("/loader/jpeg/progressive", test_progressive_jpeg);
+   g_test_add_func("/loader/jpeg/scaled_rgb", test_scaled_rgb);
    for (guint u = 1; u <= 8; u++) { /* every EXIF orientation */
       gchar *c_test = g_strdup_printf("/loader/jpeg/progressive_rotated/%u", u);
       g_test_add_data_func(c_test, GUINT_TO_POINTER(u),

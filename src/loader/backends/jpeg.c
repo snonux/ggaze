@@ -1,8 +1,7 @@
 /*:*
  * ggaze — libjpeg-turbo direct JPEG backend (progressive low-res preview)
  *
- * Two-phase decode: a quick 1/8-scale decode (coarse frame, <50 ms for a
- * 40 MP JPEG) is emitted via the progress callback, then the full decode
+ * Two-phase decode: a 1/8-scale preview is emitted, then the full decode
  * completes and is returned. Uses libjpeg-turbo's jpeg_mem_src + scale_num/
  * scale_denom for the low-res phase; libjpeg does not rotate, so the coarse
  * frame is turned by the file's EXIF Orientation (read with libexif) before
@@ -17,16 +16,10 @@
  * visible load with a progress callback. The pixbuf backend never sees a
  * JPEG in that build.
  *
- * Safety, libjpeg side: the low-res *direct* decode (_decode_at_scale())
- * treats libjpeg's reported dimensions as untrusted. A JPEG SOF marker can
- * declare up to 65535x65535 using only a few header bytes, so
- * _jpeg_check_dims() bounds width/height with detect_dims_within_bounds()
- * and computes the RGB/RGBA buffer sizes with checked guint64 arithmetic
- * BEFORE either g_malloc() call -- g_malloc() aborts the process on
- * failure. A bound violation yields a recoverable G_IO_ERROR, never an
- * abort. At 1/8 scale libjpeg's own JPEG_MAX_DIMENSION (65500) tops out at
- * 8188x8188 (~67M pixels), under the cap, so the guard is defense in depth
- * here; tests/test_loader_jpeg.c covers it directly.
+ * Thumbnails share the preview decoder. The input bytes must pass the
+ * same size checks first. The decoder also checks the scaled output
+ * dimensions before allocating the RGB pixbuf and checks cancellation
+ * between rows. The caller falls back for unsupported colour spaces.
  *
  * Safety, GdkPixbuf side: the full decode (_jpeg_full_decode_via_pixbuf(),
  * used by _jpeg_load() and phase 2 of the progressive load) goes through
@@ -49,6 +42,8 @@
  * Copyright (c) 2026 ggaze contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
  *:*/
+
+#include "jpeg.h"
 
 #include <gdk-pixbuf/gdk-pixbuf.h>
 #include <gdk/gdk.h>
@@ -76,109 +71,54 @@ _jerr_exit(j_common_ptr p_cinfo) {
    longjmp(p_ej->buf, 1);
 }
 
-/* Validate libjpeg's post-scale output dimensions and compute the RGB row
- * stride plus the RGB/RGBA buffer sizes with checked arithmetic. On success
- * stores the values in p_rowstride/p_rgb_len/p_rgba_len and returns TRUE; on
- * failure sets a recoverable GError and returns FALSE. Must run before
- * either g_malloc() in _decode_at_scale() below. */
-static gboolean
-_jpeg_check_dims(int i_w, int i_h, gsize *p_rowstride, gsize *p_rgb_len,
-                 gsize *p_rgba_len, GError **p_err) {
-   if (i_w <= 0 || i_h <= 0) {
-      g_set_error(p_err, G_IO_ERROR, G_IO_ERROR_FAILED,
-                  "jpeg: invalid dimensions (%dx%d)", i_w, i_h);
-      return (FALSE);
-   }
-   /* Shared per-side / pixel-count caps + checked RGBA size. */
-   if (!detect_dims_within_bounds("jpeg", (guint64)i_w, (guint64)i_h,
-                                  p_rgba_len, p_err)) {
-      return (FALSE);
-   }
-   /* Sides are capped, so the RGB product fits every 64-bit gsize; the check
-    * stays for 32-bit portability. */
-   guint64 u_rowstride = (guint64)i_w * 3u;
-   guint64 u_rgb_len   = (guint64)i_h * u_rowstride;
-   if (u_rgb_len > (guint64)G_MAXSIZE) {
-      g_set_error(p_err, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
-                  "jpeg: buffer size overflows gsize");
-      return (FALSE);
-   }
-   *p_rowstride = (gsize)u_rowstride;
-   *p_rgb_len   = (gsize)u_rgb_len;
-   return (TRUE);
-}
-
-/* Convert planar RGB pixels to interleaved RGBA (alpha forced to 255).
- * u_pixels/u_rgba_len are the already-validated (_jpeg_check_dims) pixel
- * count and output byte length, so the index arithmetic below cannot
- * overflow. Caller frees the returned buffer. */
-static guint8 *
-_rgb_to_rgba(const guint8 *p_rgb, gsize u_pixels, gsize u_rgba_len) {
-   guint8 *p_rgba = g_malloc(u_rgba_len);
-   for (gsize u = 0; u < u_pixels; u++) {
-      p_rgba[u * 4 + 0] = p_rgb[u * 3 + 0];
-      p_rgba[u * 4 + 1] = p_rgb[u * 3 + 1];
-      p_rgba[u * 4 + 2] = p_rgb[u * 3 + 2];
-      p_rgba[u * 4 + 3] = 255;
-   }
-   return (p_rgba);
-}
-
-/* Decode JPEG data at the given scale denominator, returning RGBA pixels.
- * Caller frees *pp_pixels. Returns TRUE on success. Dimensions are bounded
- * and buffer sizes computed with checked arithmetic (_jpeg_check_dims)
- * before either allocation, so a maximum-dimension header is rejected with a
- * G_IO_ERROR instead of overflowing i_w*i_h or forcing a g_malloc abort. */
-static gboolean
-_decode_at_scale(const guint8 *p_data, gsize u_len, int i_denom, int *p_w,
-                 int *p_h, guint8 **pp_pixels, GError **p_err) {
-   struct jpeg_decompress_struct cinfo;
+/* Read straight into the RGB pixbuf. A decoder error can longjmp after
+ * allocation, so keep its owner volatile until the last libjpeg call. */
+static GdkPixbuf *
+_decode_at_scale(const guint8 *p_data, gsize u_len, int i_denom,
+                 GCancellable *p_cancel) {
+   struct jpeg_decompress_struct cinfo = {0};
    struct _jerr_jmp              jerr;
-   cinfo.err           = jpeg_std_error(&jerr.pub);
-   jerr.pub.error_exit = _jerr_exit;
-   /* p_rgb is allocated after setjmp and freed on the success path; on a
-    * libjpeg longjmp during decode it must be freed here too, so it is
-    * volatile (read after longjmp) and starts NULL (g_free(NULL) is safe on
-    * the initial setjmp entry). */
-   guint8 *volatile p_rgb = NULL;
+   cinfo.err                 = jpeg_std_error(&jerr.pub);
+   jerr.pub.error_exit       = _jerr_exit;
+   GdkPixbuf *volatile p_pix = NULL;
    if (setjmp(jerr.buf)) {
       jpeg_destroy_decompress(&cinfo);
-      g_free((gpointer)p_rgb);
-      g_set_error(p_err, G_IO_ERROR, G_IO_ERROR_FAILED, "jpeg: decode error");
-      return (FALSE);
+      if (p_pix != NULL) {
+         g_object_unref(p_pix);
+      }
+      return (NULL);
    }
    jpeg_create_decompress(&cinfo);
-   jpeg_mem_src(&cinfo, (const unsigned char *)p_data, (unsigned long)u_len);
+   jpeg_mem_src(&cinfo, p_data, u_len);
    jpeg_read_header(&cinfo, TRUE);
    cinfo.scale_num       = 1;
    cinfo.scale_denom     = (unsigned int)i_denom;
    cinfo.out_color_space = JCS_RGB;
    jpeg_start_decompress(&cinfo);
-
-   int   i_w = (int)cinfo.output_width;
-   int   i_h = (int)cinfo.output_height;
-   gsize u_rowstride, u_rgb_len, u_rgba_len;
-   if (!_jpeg_check_dims(i_w, i_h, &u_rowstride, &u_rgb_len, &u_rgba_len,
-                         p_err)) {
-      jpeg_destroy_decompress(&cinfo);
-      return (FALSE);
+   int i_w = (int)cinfo.output_width;
+   int i_h = (int)cinfo.output_height;
+   if (cinfo.output_components == 3 &&
+       detect_dims_within_bounds("jpeg", i_w, i_h, NULL, NULL)) {
+      p_pix = gdk_pixbuf_new(GDK_COLORSPACE_RGB, FALSE, 8, i_w, i_h);
    }
-   p_rgb = g_malloc(u_rgb_len);
-
-   while (cinfo.output_scanline < (JDIMENSION)i_h) {
-      guint8 *p_rows[1] = {p_rgb + (gsize)cinfo.output_scanline * u_rowstride};
-      jpeg_read_scanlines(&cinfo, p_rows, 1);
+   if (p_pix == NULL) {
+      jpeg_destroy_decompress(&cinfo);
+      return (NULL);
+   }
+   gsize   u_stride   = gdk_pixbuf_get_rowstride(p_pix);
+   guchar *p_data_out = gdk_pixbuf_get_pixels(p_pix);
+   while (cinfo.output_scanline < cinfo.output_height) {
+      JSAMPROW p_row = p_data_out + cinfo.output_scanline * u_stride;
+      if (g_cancellable_is_cancelled(p_cancel) ||
+          jpeg_read_scanlines(&cinfo, &p_row, 1) != 1) {
+         jpeg_destroy_decompress(&cinfo);
+         g_object_unref(p_pix);
+         return (NULL);
+      }
    }
    jpeg_finish_decompress(&cinfo);
    jpeg_destroy_decompress(&cinfo);
-
-   gsize u_pixels = (gsize)i_w * (gsize)i_h;
-   *pp_pixels     = _rgb_to_rgba(p_rgb, u_pixels, u_rgba_len);
-   g_free(p_rgb);
-   p_rgb = NULL;
-   *p_w  = i_w;
-   *p_h  = i_h;
-   return (TRUE);
+   return (p_pix);
 }
 
 /* The EXIF Orientation (1-8) of the JPEG in p_data, or 0 when it carries
@@ -210,59 +150,73 @@ _jpeg_exif_orientation(const guint8 *p_data, gsize u_len) {
    return ((i_orient >= 1 && i_orient <= 8) ? i_orient : 0);
 }
 
-static void
-_free_partial_pixels(guchar *p_pixels, gpointer p_data) {
-   (void)p_data;
-   g_free(p_pixels);
-}
-
-/* The low-res partial as an upright texture: the i_w x i_h RGBA pixels of
- * _decode_at_scale() (ownership taken) turned by i_orientation (EXIF 1-8;
- * 0 = none) the way the full decode will be -- through a GdkPixbuf carrying
- * the "orientation" option and pixbuf_util_to_upright_texture(), i.e. the
- * very code phase 2 ends with. Without it every rotated camera photo
- * flashed sideways until the full decode landed. An unrotated partial is
- * not copied (the texture shares the pixbuf's pixels). If the upright copy
- * cannot be made, pixbuf_util falls back to the pixels as decoded: the
- * partial is then shown unrotated rather than not at all. */
-static GdkTexture *
-_jpeg_partial_texture(int i_w, int i_h, guint8 *p_pixels, int i_orientation) {
-   GdkPixbuf *p_pix =
-      gdk_pixbuf_new_from_data(p_pixels, GDK_COLORSPACE_RGB, TRUE, 8, i_w, i_h,
-                               i_w * 4, _free_partial_pixels, NULL);
-   if (i_orientation > 1) {
-      const char c_value[2] = {(char)('0' + i_orientation), '\0'};
-      gdk_pixbuf_set_option(p_pix, "orientation", c_value);
+/* Rotate only after the final resize. Both callers own p_pix. */
+static GdkPixbuf *
+_upright(GdkPixbuf *p_pix, const guint8 *p_buf, gsize u_len) {
+   int i_orientation = _jpeg_exif_orientation(p_buf, u_len);
+   if (i_orientation <= 1) {
+      return (p_pix);
    }
-   GdkTexture *p_tex = pixbuf_util_to_upright_texture(p_pix);
+   const char c_value[2] = {(char)('0' + i_orientation), 0};
+   gdk_pixbuf_set_option(p_pix, "orientation", c_value);
+   GdkPixbuf *p_out = pixbuf_util_upright(p_pix);
    g_object_unref(p_pix);
-   return (p_tex);
+   return (p_out);
 }
 
-/* Phase 1 of the progressive load: decode p_buf at 1/8 scale and hand the
- * upright result to p_progress. Emits nothing when the load is already
- * cancelled, the decode fails (phase 2 reports the error) or there is no
- * callback. */
+GdkPixbuf *
+jpeg_thumbnail(const guint8 *p_buf, gsize u_len, int i_max_px,
+               GCancellable *p_cancel) {
+   guint32             u_w = 0, u_h = 0;
+   GgazeJpegPeekStatus e_status =
+      detect_jpeg_peek_dims_from_bytes(p_buf, u_len, &u_w, &u_h);
+   if (e_status != GGAZE_JPEG_PEEK_OK ||
+       !detect_jpeg_peek_admits(e_status, u_w, u_h, NULL) ||
+       g_cancellable_is_cancelled(p_cancel)) {
+      return (NULL);
+   }
+   /* Pick the coarsest native DCT scale still covering the requested
+    * box. Use the original dimensions for rounding odd aspect ratios. */
+   int i_side  = (int)MAX(u_w, u_h);
+   int i_denom = GGAZE_JPEG_LORES_DENOM;
+   while (i_denom > 1 && i_side / i_denom < i_max_px) {
+      i_denom /= 2;
+   }
+   GdkPixbuf *p_pix = _decode_at_scale(p_buf, u_len, i_denom, p_cancel);
+   if (p_pix == NULL) {
+      return (NULL);
+   }
+   int i_target = MIN(i_max_px, i_side);
+   int i_w      = MAX(1, (int)((guint64)u_w * i_target / i_side));
+   int i_h      = MAX(1, (int)((guint64)u_h * i_target / i_side));
+   if (i_w != gdk_pixbuf_get_width(p_pix) ||
+       i_h != gdk_pixbuf_get_height(p_pix)) {
+      GdkPixbuf *p_small =
+         gdk_pixbuf_scale_simple(p_pix, i_w, i_h, GDK_INTERP_BILINEAR);
+      g_object_unref(p_pix);
+      p_pix = p_small;
+   }
+   return (p_pix == NULL ? NULL : _upright(p_pix, p_buf, u_len));
+}
+
 static void
 _jpeg_emit_partial(const guint8 *p_buf, gsize u_len, GCancellable *p_cancel,
                    LoaderProgressCb p_progress, gpointer p_progress_data) {
-   int     i_lw = 0;
-   int     i_lh = 0;
-   guint8 *p_lp = NULL;
-   if (g_cancellable_is_cancelled(p_cancel) ||
-       !_decode_at_scale(p_buf, u_len, GGAZE_JPEG_LORES_DENOM, &i_lw, &i_lh,
-                         &p_lp, NULL)) {
+   if (p_progress == NULL || g_cancellable_is_cancelled(p_cancel)) {
       return;
    }
-   GdkTexture *p_partial = _jpeg_partial_texture(
-      i_lw, i_lh, p_lp, _jpeg_exif_orientation(p_buf, u_len));
-   if (p_partial == NULL) {
+   GdkPixbuf *p_pix =
+      _decode_at_scale(p_buf, u_len, GGAZE_JPEG_LORES_DENOM, p_cancel);
+   if (p_pix == NULL) {
       return;
    }
-   if (!g_cancellable_is_cancelled(p_cancel) && p_progress != NULL) {
+   p_pix                 = _upright(p_pix, p_buf, u_len);
+   GdkTexture *p_partial = pixbuf_util_to_texture(p_pix);
+   g_object_unref(p_pix);
+   if (p_partial != NULL && !g_cancellable_is_cancelled(p_cancel)) {
       p_progress(p_partial, p_progress_data);
    }
-   g_object_unref(p_partial);
+   g_clear_object(&p_partial);
 }
 
 static gboolean    _jpeg_reject_if_oversized(const guint8 *p_buf, gsize u_len,
@@ -279,7 +233,7 @@ _jpeg_load(GFile *p_file, GCancellable *p_cancel, GError **p_err) {
    /* Sync / prefetch load: the orientation-aware GdkPixbuf path the
     * progressive backend uses for its full-decode phase, so a sync
     * loader_load() of a JPEG (e.g. the GEGL enhancer) is upright (decision
-    * #26). The libjpeg _decode_at_scale() fast path is only used for the
+    * #26). The libjpeg _decode_at_scale() fast path is used for the
     * progressive low-res preview (_jpeg_emit_partial, which turns it
     * upright itself). Reject
     * an oversized header before the GdkPixbuf call -- see
