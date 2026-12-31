@@ -578,6 +578,15 @@ _remap_chain(const _PresetMove *p_mv, guint32 *p_mask, gdouble *p_strength) {
    return (b_changed);
 }
 
+/* Only offer Repeat when the new rows still produce the saved chain. */
+static void
+_remap_repeat(EnhanceCtrl *p_ctrl, const _PresetMove *p_mv) {
+   if (p_ctrl->u_repeat_mask != 0 &&
+       _remap_chain(p_mv, &p_ctrl->u_repeat_mask, p_ctrl->d_repeat_strength)) {
+      p_ctrl->u_repeat_mask = 0;
+   }
+}
+
 /* The selection follows its preset; a removed one's row goes to the row
  * that took its place (the last, when it was the last). */
 static void
@@ -608,10 +617,7 @@ _carry_edit(EnhanceCtrl *p_ctrl, const _PresetMove *p_mv) {
       p_ctrl->b_have_saved = FALSE;
       g_clear_pointer(&p_ctrl->c_saved_name, g_free);
    }
-   if (p_ctrl->u_repeat_mask != 0 &&
-       _remap_chain(p_mv, &p_ctrl->u_repeat_mask, p_ctrl->d_repeat_strength)) {
-      p_ctrl->u_repeat_mask = 0;
-   }
+   _remap_repeat(p_ctrl, p_mv);
    p_ctrl->u_list_gen++; /* an export in flight is in the old rows */
    edit_history_remap(p_ctrl->p_history, _move_snapshot, (gpointer)p_mv);
    _move_selection(p_ctrl, p_mv);
@@ -926,11 +932,12 @@ enhance_ctrl_can_save(EnhanceCtrl *p_ctrl) {
  * without dangling (it then only releases), and the hold on the
  * application that lets the export finish after the last window closed. */
 typedef struct {
-   gpointer          p_host; /* ref'd window */
-   GApplication     *p_app;  /* held and ref'd; NULL = there is none */
-   EnhanceCtrl      *p_ctrl; /* borrowed, valid while p_host is alive */
-   GFile            *p_src;  /* owned: the image this is an export OF */
-   GFile            *p_out;  /* owned */
+   gpointer          p_host;    /* ref'd window */
+   GApplication     *p_app;     /* held and ref'd; NULL = there is none */
+   EnhanceCtrl      *p_ctrl;    /* borrowed, valid while p_host is alive */
+   GFile            *p_src;     /* owned: the image this is an export OF */
+   GFile            *p_out;     /* owned */
+   GPtrArray        *p_presets; /* ref to the original rows for Repeat */
    guint32           u_mask;
    gdouble           d_strength[GGAZE_ENHANCE_MAX_PRESETS];
    Transform         t_xf;
@@ -1036,6 +1043,27 @@ _release_application(GApplication *p_app) {
    }
 }
 
+/* Repeat follows request order across files. The list is immutable, so
+ * even if Preferences replaced it while the export ran we can carry the
+ * saved chain into the current rows, just like a change after the save. */
+static void
+_record_repeat(EnhanceCtrl *p_ctrl, const _SaveReq *p_req) {
+   if (p_req->u_mask == 0 || p_req->u_seq <= p_ctrl->u_repeat_seq) {
+      return;
+   }
+   p_ctrl->u_repeat_seq  = p_req->u_seq;
+   p_ctrl->u_repeat_mask = p_req->u_mask;
+   memcpy(p_ctrl->d_repeat_strength, p_req->d_strength,
+          sizeof(p_ctrl->d_repeat_strength));
+   if (p_req->u_list_gen != p_ctrl->u_list_gen) {
+      gint        i_map[GGAZE_ENHANCE_MAX_PRESETS];
+      _PresetMove t_mv = {p_req->p_presets, enhance_ctrl_get_presets(p_ctrl),
+                          i_map};
+      enhancer_presets_map(t_mv.p_old, t_mv.p_new, i_map);
+      _remap_repeat(p_ctrl, &t_mv);
+   }
+}
+
 /* A finished export, on a live controller: it leaves the "Saving" line,
  * is reported, and records the pair it wrote as the saved one; the preview
  * is then saved iff the state still is (or comes back to) that pair -- a
@@ -1053,14 +1081,8 @@ _save_landed(EnhanceCtrl *p_ctrl, const _SaveReq *p_req, gboolean b_ok,
    if (b_ok && _save_is_the_saved_state(p_ctrl, p_req)) {
       _record_saved(p_ctrl, p_req);
    }
-   /* An export can finish after navigation. Repeat follows request order
-    * across files, independently of this image's saved state. */
-   if (b_ok && p_req->u_mask != 0 && p_req->u_list_gen == p_ctrl->u_list_gen &&
-       p_req->u_seq > p_ctrl->u_repeat_seq) {
-      p_ctrl->u_repeat_seq  = p_req->u_seq;
-      p_ctrl->u_repeat_mask = p_req->u_mask;
-      memcpy(p_ctrl->d_repeat_strength, p_req->d_strength,
-             sizeof(p_ctrl->d_repeat_strength));
+   if (b_ok) {
+      _record_repeat(p_ctrl, p_req);
    }
    _sync_panel(p_ctrl); /* "Saving …" goes, whatever the outcome */
    /* The reserved name is on disk now, or free again: -1, -2 ... */
@@ -1097,6 +1119,7 @@ _save_done_cb(GObject *p_src, GAsyncResult *p_res, gpointer p_data) {
    g_clear_error(&p_err);
    g_object_unref(p_req->p_src);
    g_object_unref(p_req->p_out);
+   g_ptr_array_unref(p_req->p_presets);
    g_object_unref(p_req->p_host);
    _release_application(p_req->p_app);
    g_free(p_req);
@@ -1114,6 +1137,8 @@ _save_req_new(EnhanceCtrl *p_ctrl, GFile *p_out, EnhanceSaveDoneFn fn_done,
    p_req->p_out    = p_out;
    p_req->u_mask   = p_ctrl->u_enhance_mask;
    p_req->t_xf     = p_ctrl->t_xf;
+   p_req->p_presets =
+      g_ptr_array_ref((GPtrArray *)enhance_ctrl_get_presets(p_ctrl));
    memcpy(p_req->d_strength, p_ctrl->d_strength, sizeof(p_req->d_strength));
    p_req->u_list_gen  = p_ctrl->u_list_gen;
    p_req->u_seq       = ++p_ctrl->u_save_seq;
@@ -1140,8 +1165,8 @@ _save_launch(EnhanceCtrl *p_ctrl, _SaveReq *p_req) {
    g_ptr_array_add(p_ctrl->p_save_reqs, p_req);
    /* The strengths go in as resolved graphs; the export snapshots the
     * list, so it is released right away. */
-   GPtrArray *p_resolved = enhancer_presets_resolve(
-      enhancer_get_presets(p_ctrl->p_enhancer), p_ctrl->d_strength);
+   GPtrArray *p_resolved =
+      enhancer_presets_resolve(p_req->p_presets, p_req->d_strength);
    enhancer_export_chain_async(p_req->p_src, p_resolved, p_req->u_mask,
                                &p_req->t_xf, p_req->p_out, NULL, _save_done_cb,
                                p_req);

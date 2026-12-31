@@ -8546,6 +8546,45 @@ test_preferences_change_during_a_save(void) {
    wait_for_title(fx.p_win, "Delta, Beta");
    g_assert_true(ggaze_window_enhance_is_dirty(fx.p_win));
    g_assert_null(find_label_prefix(find_panel(fx.p_win), "Saved as "));
+   fire(fx.p_win, "win.repeat-enhance");
+   assert_status_prefix(fx.p_win, "Save a photo with presets");
+   tool_fx_close(&fx);
+   reset_user_presets();
+}
+
+/* An unrelated new preset can move the enabled rows during a save.
+ * Repeat still belongs to that export, with the original strengths. */
+static void
+test_repeat_after_preferences_during_save(void) {
+   static const char *const G[]  = {_GAMMA};
+   static const char *const BG[] = {_BETA, _GAMMA};
+   set_user_presets(G, 1);
+   ToolFx fx;
+   tool_fx_open(&fx, FALSE);
+   fire(fx.p_win, "win.enhance");
+   edit_key_and_wait(fx.p_win, GDK_KEY_1, 0);
+   fire(fx.p_win, "win.enhance-save");
+   wait_for_status_prefix(fx.p_win, "Saved ");
+   edit_key_and_wait(fx.p_win, GDK_KEY_1, 0);
+   edit_key_and_wait(fx.p_win, GDK_KEY_2, 0);
+   edit_key_and_wait(fx.p_win, GDK_KEY_l, 0);
+   for (guint u = 0; u < 7; u++) {
+      edit_key(fx.p_win, GDK_KEY_j, 0);
+   }
+   edit_key_and_wait(fx.p_win, GDK_KEY_l, 0);
+   wait_for_title(fx.p_win, "Brightness +0.6, Gamma 0.6");
+   HoldFirst t_hold = {0, 0};
+   enhancer_test_set_load_hook(hold_first_load, &t_hold);
+   fire(fx.p_win, "win.enhance-save");
+   set_user_presets(BG, 2);
+   g_atomic_int_set(&t_hold.i_release, 1);
+   wait_for_status_prefix(fx.p_win, "Saved tool-enhanced-1.png");
+   enhancer_test_set_load_hook(NULL, NULL);
+   fire_and_wait(fx.p_win, "win.edit-revert");
+   fire_and_wait(fx.p_win, "win.repeat-enhance");
+   g_assert_false(card_on(fx.p_win, 0)); /* the previous save */
+   g_assert_false(card_on(fx.p_win, 8)); /* Beta now occupies Gamma's row */
+   wait_for_title(fx.p_win, "Brightness +0.6, Gamma 0.6");
    tool_fx_close(&fx);
    reset_user_presets();
 }
@@ -8622,6 +8661,8 @@ add_user_preset_tests(void) {
    g_test_add_func("/enhance_flow/repeat_enhance", test_repeat_enhance);
    g_test_add_func("/enhance_flow/repeat_after_preferences",
                    test_repeat_after_preferences);
+   g_test_add_func("/enhance_flow/repeat_after_preferences_during_save",
+                   test_repeat_after_preferences_during_save);
    g_test_add_func("/enhance_flow/user_presets_are_panel_rows",
                    test_user_presets_are_panel_rows);
    g_test_add_func("/enhance_flow/user_presets_scroll_and_cap",
