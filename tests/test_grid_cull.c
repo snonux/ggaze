@@ -15,6 +15,7 @@
 #include "window.h"
 #include "temp_dir.h"
 #include "gtk_helpers.h"
+#include "wait_until.h"
 
 #include <gdk/gdk.h>
 #include <gio/gio.h>
@@ -219,6 +220,104 @@ test_compact_grid(void) {
 }
 
 static void
+assert_preview(GtkWidget *p_grid, GtkWidget *p_pic) {
+   GtkSnapshot *p_snap = gtk_snapshot_new();
+   GTK_WIDGET_GET_CLASS(p_grid)->snapshot(p_grid, p_snap);
+   GskRenderNode *p_root = gtk_snapshot_free_to_node(p_snap);
+   g_assert_nonnull(p_root);
+   g_assert_cmpint(gsk_render_node_get_node_type(p_root), ==,
+                   GSK_CONTAINER_NODE);
+   /* The uncropped preview is painted last, above the scrolled tiles. */
+   guint          u_count = gsk_container_node_get_n_children(p_root);
+   GskRenderNode *p_top   = gsk_container_node_get_child(p_root, u_count - 1);
+   g_assert_cmpint(gsk_render_node_get_node_type(p_top), ==, GSK_TEXTURE_NODE);
+   g_assert_true(GDK_PAINTABLE(gsk_texture_node_get_texture(p_top)) ==
+                 gtk_picture_get_paintable(GTK_PICTURE(p_pic)));
+   gsk_render_node_unref(p_root);
+}
+
+static void
+hover_at(GtkWidget *p_widget, double d_x, double d_y) {
+   GListModel *p_ctrls = gtk_widget_observe_controllers(p_widget);
+   for (guint u = 0; u < g_list_model_get_n_items(p_ctrls); u++) {
+      GtkEventController *p_ctrl = g_list_model_get_item(p_ctrls, u);
+      if (GTK_IS_EVENT_CONTROLLER_MOTION(p_ctrl)) {
+         g_signal_emit_by_name(p_ctrl, "motion", d_x, d_y);
+      }
+      g_object_unref(p_ctrl);
+   }
+   g_object_unref(p_ctrls);
+}
+
+static gboolean
+grid_allocated(gpointer p_data) {
+   return (gtk_widget_get_mapped(p_data) && gtk_widget_get_height(p_data) > 0);
+}
+
+static GtkWidget *
+set_grid_picture(GtkWidget *p_grid, GFile *p_file) {
+   GtkWidget  *p_box = grid_cell_box(GGAZE_GRID(p_grid), p_file);
+   GtkWidget  *p_pic = find_below(p_box, GTK_TYPE_PICTURE, NULL);
+   GdkTexture *p_tex = gdk_texture_new_from_file(p_file, NULL);
+   g_assert_nonnull(p_tex);
+   gtk_picture_set_paintable(GTK_PICTURE(p_pic), GDK_PAINTABLE(p_tex));
+   g_object_unref(p_tex);
+   return (p_pic);
+}
+
+static void
+test_compact_scroll(void) {
+   char *c_dir = g_dir_make_tmp("ggaze-hover-XXXXXX", NULL);
+   copy_fixture(c_dir, "plain.jpg");
+   copy_fixture(c_dir, "rot6.jpg");
+   copy_fixture(c_dir, "rgba.png");
+   copy_fixture(c_dir, "small.png");
+   GFile     *p_dir = g_file_new_for_path(c_dir);
+   Navigator *p_nav = navigator_new(p_dir, GGAZE_SORT_NAME, FALSE, FALSE);
+   /* One column, with two distinct pictures set synchronously. No thumbnail
+    * worker or deferred decode can change either during the scroll. */
+   GtkWidget *p_grid = ggaze_grid_new(p_nav, NULL, 128, FALSE);
+   ggaze_grid_set_compact(GGAZE_GRID(p_grid), TRUE);
+   GtkWidget *p_flow = find_flow_box(p_grid);
+   gtk_flow_box_set_max_children_per_line(GTK_FLOW_BOX(p_flow), 1);
+   GtkWidget *p_a   = set_grid_picture(p_grid, navigator_get_file(p_nav, 1));
+   GtkWidget *p_b   = set_grid_picture(p_grid, navigator_get_file(p_nav, 2));
+   GtkWindow *p_win = GTK_WINDOW(gtk_window_new());
+   gtk_window_set_default_size(p_win, 168, 360);
+   gtk_window_set_child(p_win, p_grid);
+   gtk_window_present(p_win);
+   g_assert_true(ggtest_wait_until(grid_allocated, p_b, 5 * G_USEC_PER_SEC));
+   graphene_rect_t t_a, t_b;
+   g_assert_true(gtk_widget_compute_bounds(p_a, p_grid, &t_a));
+   g_assert_true(gtk_widget_compute_bounds(p_b, p_grid, &t_b));
+   double d_x = t_a.origin.x + t_a.size.width / 2;
+   double d_y = t_a.origin.y + t_a.size.height / 2;
+   /* Before scrolling the flow and viewport coordinates agree. Deliver
+    * motion once to both, then scroll and lay out without another motion. */
+   hover_at(p_flow, d_x, d_y);
+   hover_at(p_grid, d_x, d_y);
+   assert_preview(p_grid, p_a);
+   GtkWidget *p_scroll =
+      gtk_widget_get_ancestor(p_flow, GTK_TYPE_SCROLLED_WINDOW);
+   GtkAdjustment *p_adj =
+      gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(p_scroll));
+   gtk_adjustment_set_value(p_adj, t_b.origin.y - t_a.origin.y);
+   gtk_widget_allocate(p_grid, gtk_widget_get_width(p_grid),
+                       gtk_widget_get_height(p_grid), -1, NULL);
+   g_assert_true(gtk_widget_compute_bounds(p_b, p_grid, &t_b));
+   g_assert_cmpfloat(t_b.origin.y, ==, t_a.origin.y);
+   g_test_message("A new row has moved under the stationary pointer");
+   assert_preview(p_grid, p_b);
+   g_assert_true(g_file_equal(ggaze_grid_get_selected_file(GGAZE_GRID(p_grid)),
+                              navigator_get_file(p_nav, 0)));
+   ggaze_grid_detach(GGAZE_GRID(p_grid));
+   gtk_window_destroy(p_win);
+   navigator_delete(p_nav);
+   g_object_unref(p_dir);
+   ggtest_cleanup_temp_dir(c_dir);
+}
+
+static void
 test_grid_cull_temp(void) {
    GError *p_err = NULL;
    char   *c_dir = g_dir_make_tmp("ggaze-grid-XXXXXX", &p_err);
@@ -364,6 +463,7 @@ main(int i_argc, char **c_argv) {
       return (77);
    }
    g_test_add_func("/grid/compact", test_compact_grid);
+   g_test_add_func("/grid/compact_scroll", test_compact_scroll);
    g_test_add_func("/grid/cull_temp", test_grid_cull_temp);
    g_test_add_data_func("/grid/non_utf8", "caf\xe9", _test_display_names);
    g_test_add_data_func("/grid/utf8", "café", _test_display_names);
