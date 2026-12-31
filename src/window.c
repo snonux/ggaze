@@ -4371,12 +4371,26 @@ _vl_set_loading(gpointer p_host, gboolean b_loading) {
    }
 }
 
+/* A rapid step can reuse the grid without scheduling another decode.
+ * Only the final load may teach the editor the original dimensions. */
+static void
+_vl_show_cached_preview(gpointer p_host, GFile *p_file) {
+   GgazeWindow *p_win = GGAZE_WINDOW(p_host);
+   if (p_win->p_grid != NULL && _get_view(p_win) == GGAZE_VIEW_LARGE) {
+      GdkTexture *p_tex = ggaze_grid_get_preview(p_win->p_grid, p_file);
+      if (p_tex != NULL) {
+         _vl_show_partial(p_win, p_tex);
+      }
+   }
+}
+
 static const ViewLoadHostOps _VIEWLOAD_OPS = {
-   .show_texture  = _vl_show_texture,
-   .show_partial  = _vl_show_partial,
-   .update_header = _vl_update_header,
-   .show_failure  = _vl_show_failure,
-   .set_loading   = _vl_set_loading,
+   .show_cached_preview = _vl_show_cached_preview,
+   .show_texture        = _vl_show_texture,
+   .show_partial        = _vl_show_partial,
+   .update_header       = _vl_update_header,
+   .show_failure        = _vl_show_failure,
+   .set_loading         = _vl_set_loading,
 };
 
 #if GGAZE_HAVE_GEGL

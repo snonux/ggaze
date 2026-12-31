@@ -259,11 +259,21 @@ test_grid_loads_newly_visible_after_resize(void) {
    g_assert_nonnull(p_first);
    g_assert_nonnull(p_last);
    g_assert_true(wait_for_paintable(p_first, 5000));
+   GFile      *p_photo = g_object_ref(navigator_get_file(p_nav, 0));
+   GdkTexture *p_tex   = ggaze_grid_get_preview(p_grid, p_photo);
+   g_assert_nonnull(p_tex);
+   g_assert_true(GDK_PAINTABLE(p_tex) ==
+                 gtk_picture_get_paintable(GTK_PICTURE(p_first)));
+   g_assert_null(ggaze_grid_get_preview(p_grid, p_dir));
+   navigator_rescan(p_nav);
+   g_assert_true(ggaze_grid_get_preview(p_grid, p_photo) == p_tex);
    /* A small fixture finishes quickly even in a loaded CI lane. Waiting here
     * makes this assert distinguish "never submitted" from merely "queued
     * behind the visible cells" under the old eager map-based scheduler. */
    ggtest_drain_main(2000);
    g_assert_null(gtk_picture_get_paintable(GTK_PICTURE(p_last)));
+   g_assert_null(
+      ggaze_grid_get_preview(p_grid, navigator_get_file(p_nav, u_count - 1)));
 
    int i_initial_width  = gtk_widget_get_width(GTK_WIDGET(p_grid));
    int i_initial_height = gtk_widget_get_height(GTK_WIDGET(p_grid));
@@ -281,6 +291,9 @@ test_grid_loads_newly_visible_after_resize(void) {
    g_assert_cmpint(gtk_widget_get_height(GTK_WIDGET(p_grid)), >,
                    i_initial_height);
    g_assert_true(wait_for_paintable(p_last, 5000));
+   navigator_set_name_filter(p_nav, "no-file-matches");
+   g_assert_null(ggaze_grid_get_preview(p_grid, p_photo));
+   g_object_unref(p_photo);
 
    ggaze_grid_detach(p_grid);
    gtk_window_destroy(p_win);

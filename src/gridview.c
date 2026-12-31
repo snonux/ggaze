@@ -49,18 +49,19 @@ static const char *FOLDER_THUMB_KEY = "ggaze-folder-thumb";
 #define GGAZE_GRID_MAX_COLUMNS 128
 
 struct _GgazeGrid {
-   GtkWidget  parent_instance;
-   Navigator *p_nav;
-   Thumbnail *p_thumb;
-   GtkWidget *p_flow;       /* GtkFlowBox */
-   GtkWidget *p_scrolled;   /* GtkScrolledWindow */
-   GFile     *p_parent;     /* the ".." cell's folder (owned) or NULL */
-   GFile     *p_ext_anchor; /* where the running Shift+cursor
-                             * selection began (owned) or NULL */
-   GFile *p_ext_cursor;     /* the cell it last moved to (owned):
-                             * the run goes on only from there */
-   char *c_removed_hint;    /* what a placeholder says (owned) or
-                             * NULL: nothing */
+   GtkWidget   parent_instance;
+   Navigator  *p_nav;
+   Thumbnail  *p_thumb;
+   GHashTable *p_cells;      /* GFile -> child, both borrowed from the flow */
+   GtkWidget  *p_flow;       /* GtkFlowBox */
+   GtkWidget  *p_scrolled;   /* GtkScrolledWindow */
+   GFile      *p_parent;     /* the ".." cell's folder (owned) or NULL */
+   GFile      *p_ext_anchor; /* where the running Shift+cursor
+                              * selection began (owned) or NULL */
+   GFile *p_ext_cursor;      /* the cell it last moved to (owned):
+                              * the run goes on only from there */
+   char *c_removed_hint;     /* what a placeholder says (owned) or
+                              * NULL: nothing */
    int                 i_size;
    gboolean            b_hide_trashed;
    gboolean            b_extending; /* applying an approved Shift move */
@@ -211,18 +212,11 @@ _foreach_cell(GgazeGrid *p_grid, GgazeGridCellFn fn, gpointer p_data) {
 /* The cell showing p_file, or NULL when it has none (hidden or gone). */
 static GtkWidget *
 _find_cell(GgazeGrid *p_grid, GFile *p_file) {
-   if (p_grid->p_flow == NULL || p_file == NULL) {
+   if (p_grid->p_cells == NULL || p_file == NULL) {
       return (NULL);
    }
-   GtkWidget *p_child = gtk_widget_get_first_child(p_grid->p_flow);
-   while (p_child != NULL) {
-      GFile *p_f = _cell_file(p_child);
-      if (p_f != NULL && g_file_equal(p_f, p_file)) {
-         return (p_child);
-      }
-      p_child = gtk_widget_get_next_sibling(p_child);
-   }
-   return (NULL);
+   GtkWidget *p_child = g_hash_table_lookup(p_grid->p_cells, p_file);
+   return (p_child != NULL && _cell_file(p_child) != NULL ? p_child : NULL);
 }
 
 /* Apply the "ggaze-marked" badge state to one cell's box. */
@@ -351,6 +345,27 @@ static GtkWidget *
 _cell_picture(GtkWidget *p_child) {
    GtkWidget *p_box = _cell_box(p_child);
    return ((p_box != NULL) ? _box_picture(p_box) : NULL);
+}
+
+GdkTexture *
+ggaze_grid_get_preview(GgazeGrid *p_grid, GFile *p_file) {
+   g_return_val_if_fail(GGAZE_IS_GRID(p_grid), NULL);
+   GtkWidget *p_child = _find_cell(p_grid, p_file);
+   if (p_child == NULL || p_grid->p_nav == NULL ||
+       _cell_is_removed(p_grid, p_child) ||
+       navigator_was_modified(p_grid->p_nav, p_file)) {
+      return (NULL);
+   }
+   GtkWidget *p_pic = _cell_picture(p_child);
+   CellData  *p_d   = _cell_data(p_pic);
+   if (!p_d->b_done || p_d->b_stale) {
+      return (NULL);
+   }
+   if (p_d->p_ready != NULL) {
+      return (p_d->p_ready);
+   }
+   GdkPaintable *p_image = gtk_picture_get_paintable(GTK_PICTURE(p_pic));
+   return (GDK_IS_TEXTURE(p_image) ? GDK_TEXTURE(p_image) : NULL);
 }
 
 /* Paint in flow order within the viewport. An unfinished offscreen
@@ -1368,6 +1383,7 @@ _place_cell(GgazeGrid *p_grid, GHashTable *p_cells, GFile *p_file, guint u_pos,
       p_child = b_folder ? _make_folder_cell(p_grid, p_file)
                          : _make_cell(p_grid, p_file);
       gtk_flow_box_insert(GTK_FLOW_BOX(p_grid->p_flow), p_child, (int)u_pos);
+      g_hash_table_insert(p_cells, _cell_key(p_child), p_child);
       return;
    }
    if (!b_folder) {
@@ -1426,7 +1442,9 @@ static void
 _sort_out_cell_step(GgazeGrid *p_grid, GtkWidget *p_child, gpointer p_data) {
    Reconcile *p_rc = (Reconcile *)p_data;
    GFile     *p_f  = _cell_key(p_child);
-   if (p_f != NULL && g_hash_table_contains(p_rc->p_wanted, p_f)) {
+   if (p_f != NULL && g_hash_table_contains(p_rc->p_wanted, p_f) &&
+       GPOINTER_TO_INT(g_hash_table_lookup(p_rc->p_wanted, p_f)) ==
+          (_cell_folder(p_child) != NULL)) {
       g_hash_table_insert(p_rc->p_cells, p_f, p_child);
    } else {
       _release_focus(p_child); /* before the cell is destroyed */
@@ -1453,10 +1471,14 @@ ggaze_grid_refresh(GgazeGrid *p_grid) {
    Reconcile  st_rc;
    st_rc.p_wanted =
       g_hash_table_new((GHashFunc)g_file_hash, (GEqualFunc)g_file_equal);
+   /* Drop the borrowed index before removing children. Keep the new
+    * one for subsequent cursor steps and thumbnail lookups. */
+   g_clear_pointer(&p_grid->p_cells, g_hash_table_unref);
    st_rc.p_cells =
       g_hash_table_new((GHashFunc)g_file_hash, (GEqualFunc)g_file_equal);
    for (guint u_i = 0; u_i < p_wanted->len; u_i++) {
-      g_hash_table_add(st_rc.p_wanted, g_ptr_array_index(p_wanted, u_i));
+      g_hash_table_insert(st_rc.p_wanted, g_ptr_array_index(p_wanted, u_i),
+                          GINT_TO_POINTER(u_i < u_folders));
    }
    _foreach_cell(p_grid, _sort_out_cell_step, &st_rc);
    for (guint u_i = 0; u_i < p_wanted->len; u_i++) {
@@ -1464,7 +1486,7 @@ ggaze_grid_refresh(GgazeGrid *p_grid) {
                   (GFile *)g_ptr_array_index(p_wanted, u_i), u_i,
                   u_i < u_folders);
    }
-   g_hash_table_unref(st_rc.p_cells);
+   p_grid->p_cells = st_rc.p_cells;
    g_hash_table_unref(st_rc.p_wanted);
    g_ptr_array_unref(p_wanted);
    _queue_visible_thumbnails(p_grid);
@@ -1622,6 +1644,7 @@ ggaze_grid_dispose(GObject *p_obj) {
       p_grid->u_nav_handler = 0;
    }
    p_grid->p_nav = NULL; /* detached; don't touch it after this */
+   g_clear_pointer(&p_grid->p_cells, g_hash_table_unref);
    g_clear_pointer(&p_grid->p_scrolled, gtk_widget_unparent);
    G_OBJECT_CLASS(ggaze_grid_parent_class)->dispose(p_obj);
 }

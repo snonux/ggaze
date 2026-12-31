@@ -62,6 +62,10 @@ void ggaze_grid_set_select_func(GgazeGrid *p_grid, GgazeGridSelectFunc fn,
  * thumbnail texture painted on them. */
 void ggaze_grid_set_thumbnail_size(GgazeGrid *p_grid, int i_size);
 int  ggaze_grid_get_thumbnail_size(GgazeGrid *p_grid);
+
+/* Borrow the already decoded thumbnail for a rapid step. Never starts
+ * work. Returns NULL for a missing, hidden, stale or removed cell. */
+GdkTexture *ggaze_grid_get_preview(GgazeGrid *p_grid, GFile *p_file);
 /* What the grey placeholder of a trashed / deleted image says in place of
  * its picture (copied; NULL for nothing), e.g. "Press Ctrl+r\nto refresh".
  * The owner supplies it because it names a key and the grid knows no
