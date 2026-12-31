@@ -10,6 +10,12 @@ milestone in one place. Update it as we go.
 
 ---
 
+## 0.6.0 — mixed camera folders
+
+Optional video playback, cached posters with duration, frame export and
+mixed-file selection are implemented. The [video guide](guide/15-video.md)
+covers the controls and codec limits.
+
 ## 0.5.0 — faster browsing
 
 Scaled JPEG thumbnails, directional prefetch with in-flight reuse, rapid

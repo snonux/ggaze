@@ -2,6 +2,7 @@
 # Capture the handbook on a private X display using generated photos.
 # Run from the checkout after a full build. Needs the README screenshot
 # tools, plus Openbox, gsettings and the WebP encoder in ImageMagick.
+# Video builds also use ffmpeg with libvpx for a silent camera pan.
 set -euo pipefail
 
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -23,6 +24,14 @@ if [[ ${1:-} != --capture ]]; then
    cp "${work}/Coast"/07-*.jpg "${work}/Trip/Forest/"
    cp tests/fixtures/bayer.dng "${work}/Camera/frame.dng"
    cp "${work}/Coast"/01-*.jpg "${work}/Camera/frame.jpg"
+   if grep -q '^#define GGAZE_HAVE_VIDEO 1' "${build_dir}/ggaze-config.h"; then
+      mkdir -p "${work}/Mixed"
+      cp "${work}/Coast"/0{1,2,4,5,6,7,8}-*.jpg "${work}/Mixed/"
+      ffmpeg -loglevel error -loop 1 -framerate 24 -i "${work}/Coast"/03-*.jpg \
+         -t 12 -vf 'crop=1024:576:48*t:(ih-oh)/2,format=yuv420p' \
+         -c:v libvpx -threads 3 -deadline realtime -b:v 2M \
+         "${work}/Mixed/03-pan.webm"
+   fi
    env -u WAYLAND_DISPLAY GDK_BACKEND=x11 GTK_A11Y=none \
       GSETTINGS_SCHEMA_DIR="${build_dir}/data" GSETTINGS_BACKEND=keyfile \
       XDG_RUNTIME_DIR="${work}/runtime" XDG_CONFIG_HOME="${work}/config" \
@@ -95,6 +104,24 @@ search_view() {
    shot "${3}"
    press Escape
 }
+
+if [[ -f "${work}/Mixed/03-pan.webm" ]]; then
+   launch "${work}/Mixed/03-pan.webm"
+   press t
+   shot video-grid 2
+   press t
+   sleep 1
+   press j bracketleft
+   shot video-player
+   press ctrl+s
+   sleep 2
+   test -s "${work}/Mixed/03-pan-frame.jpg"
+   press t
+   shot video-frame 2
+fi
+if [[ ${GGAZE_GUIDE_VIDEO_ONLY:-0} == 1 ]]; then
+   exit
+fi
 
 launch "${work}/Trip"
 shot folders

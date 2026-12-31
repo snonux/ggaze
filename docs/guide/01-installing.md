@@ -46,6 +46,11 @@ The installed `ggaze` command on its own opens an empty window.
 
 ## Which features do I have?
 
+Search Help for `video`. If you find **Play or pause**, you can
+[review clips and save frames](15-video.md). The optional video build
+uses GStreamer. The Fedora installer includes the base and good plugin
+sets. Some camera codecs need additional decoders.
+
 Press `?` and search for `crop`. If you see the crop tool, your build
 has **GEGL**, the image editor. Search for `camera raw` to check for
 **LibRaw**. To develop a batch of RAWs to JPEG you need both.

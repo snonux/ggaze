@@ -74,7 +74,9 @@ details on how the operations fit together.
 
 Preferences and the command lists live in GSettings under
 `org.buetow.ggaze`. The window remembers its size and maximized state.
-Fullscreen is temporary. Thumbnails can be shared with other desktop
+Fullscreen is temporary. The [video player](15-video.md) remembers
+whether you muted sound and enabled Autoplay.
+Thumbnails can be shared with other desktop
 apps through the cache, normally `~/.cache/thumbnails/`.
 
 Marks, undo steps and the last enhancement are temporary. If you want

@@ -17,6 +17,8 @@
     <p>With LibRaw and GEGL enabled, open DNG and RAF photos, adjust
     brightness, crop or straighten the picture and save a separate JPEG
     alongside the original.</p>
+    <p>With GStreamer enabled, play local videos alongside your photos and
+    save individual frames as new JPEG files.</p>
   </description>
   <launchable type="desktop-id">org.buetow.ggaze.desktop</launchable>
   <url type="homepage">https://codeberg.org/snonux/ggaze</url>
@@ -41,6 +43,14 @@
   </recommends>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.6.0" date="2026-12-31">
+      <description>
+        <p>Browse local videos alongside photos and mark, move or trash them
+        together. Use the playback controls to slow down, step through a
+        clip and save a frame as a new JPEG. Press F1 and search for video
+        to find the shortcuts. Playback requires GStreamer and suitable codecs.</p>
+      </description>
+    </release>
     <release version="0.5.0" date="2026-12-31">
       <description>
         <p>JPEG thumbnails and repeat folder scans are faster. Hold h or l

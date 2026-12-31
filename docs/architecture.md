@@ -372,6 +372,21 @@ texture, which may be a preview. On cold grid
 loads libjpeg can decode JPEGs at reduced resolution. Colour profiles and
 decoder warnings send the file through the regular decoder.
 
+### Video in mixed folders
+
+With the optional video feature the navigator lists local clips alongside
+photos. The thumbnail pool caches a GStreamer poster and duration together.
+The still-image loader skips clips during prefetch. Selecting one detaches
+the image pipeline and clears its texture. A hidden grid selection never
+starts playback. A video stack page counts as large view for navigation.
+
+The video stream uses GStreamer playbin and a one-buffer appsink. GTK polls
+for preroll or the latest frame without waiting on the decoder. A texture
+owns the copied pixels independently of the pipeline. Leaving playback
+stops the pipeline. Saving a frame snapshots that texture and writes a new
+JPEG asynchronously with exclusive creation. The video control keys use
+the same scoped table as the edit tools.
+
 ### Batch JPEG enhancement and RAW export
 
 `Ctrl+Shift+s` and `Ctrl+e` capture the marked files or current image once.

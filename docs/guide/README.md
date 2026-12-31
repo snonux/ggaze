@@ -1,6 +1,6 @@
 # The ggaze guide
 
-A short book about going through a folder of photos, from the first
+A short book about going through a folder of photos and clips, from the first
 look at the whole shoot to the last edited copy. You can follow along
 with a few pictures of your own. Start with copies while you get
 comfortable with the keys for moving and deleting files.
@@ -10,8 +10,9 @@ comfortable with the keys for moving and deleting files.
 Already have ggaze? Start with [your first shoot](02-first-shoot.md).
 If you're here to speed up a familiar job, jump to
 [reviewing the keepers](05-marks.md#a-second-pass),
-[moving them straight to a subfolder](06-moving.md#move-in-one-keystroke)
-or [enhancing several JPEGs together](10-batch.md#batch-enhance-jpegs).
+[moving them straight to a subfolder](06-moving.md#move-in-one-keystroke),
+[enhancing several JPEGs together](10-batch.md#batch-enhance-jpegs)
+or [saving a video frame](15-video.md#save-a-still).
 
 In ggaze, click **?** or press `F1` to look up a key or gesture.
 Right-click a photo or press `F10` to find and run a command. This book
@@ -37,6 +38,7 @@ shows a build with all optional features enabled.
    - [Sort the shoot](03-grid.md#sort-the-shoot)
    - [When the folder changes](03-grid.md#when-the-folder-changes)
 4. [Looking closely](04-large-view.md)
+   - [Scan a burst](04-large-view.md#scan-a-burst)
    - [Fit or actual size](04-large-view.md#fit-or-actual-size)
    - [The magnifying glass](04-large-view.md#the-magnifying-glass)
    - [Camera details and the histogram](04-large-view.md#camera-details-and-the-histogram)
@@ -100,11 +102,17 @@ shows a build with all optional features enabled.
    - [Edit and export](14-keyboard.md#edit-and-export)
    - [Mouse and touch](14-keyboard.md#mouse-and-touch)
    - [Back out or quit](14-keyboard.md#back-out-or-quit)
+15. [Picking a frame from a video](15-video.md)
+   - [Find the clip](15-video.md#find-the-clip)
+   - [Find a moment](15-video.md#find-a-moment)
+   - [Save a still](15-video.md#save-a-still)
+   - [Sort a mixed shoot](15-video.md#sort-a-mixed-shoot)
+   - [If a clip will not play](15-video.md#if-a-clip-will-not-play)
 
 ## About the pictures
 
-The screenshots come from the running Linux application. The landscapes
-are generated pictures and the DNG is a small test file. You can
+The screenshots come from the running Linux application. The landscapes and
+the silent video pan are generated. The DNG is a small test file. You can
 [recreate the screenshots](../screenshots/make-guide.sh) from the
 source tree after a full build. The script runs ggaze on a private
 display with its own preferences and temporary photo folders.

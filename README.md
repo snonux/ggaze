@@ -10,6 +10,7 @@ and KISS — no library, no database, no sidecars. The layout nods to gthumb
 [your first shoot](docs/guide/02-first-shoot.md), set up
 [one-key moves into Keep](docs/guide/06-moving.md), or learn to
 [repeat an edit and enhance a batch](docs/guide/10-batch.md).
+[Pick a frame from a video](docs/guide/15-video.md) covers clips in mixed folders.
 
 ![ggaze thumbnail grid: a folder of fifteen landscape images in four columns under a dark header bar](docs/screenshots/grid.png)
 
@@ -28,6 +29,18 @@ Hold `h` or `l` to [scan a burst](docs/guide/04-large-view.md#scan-a-burst).
 ggaze loads ahead in your direction of travel and can reuse a grid preview
 while the full photo loads. The decoded photo cache holds up to four files
 within a 384 MiB pixel budget. A larger current image can occupy it alone.
+
+## Video in a camera folder
+
+The optional GStreamer player opens local MP4, M4V, MOV, WebM, MKV and AVI
+clips with the installed codecs. Look for a play triangle and duration in
+the grid. Clips start paused and muted by default. Click the controls under
+the picture or press `Space` to play, `j` or `k` to jump forward or back,
+`,` or `.` to step through frames and `Ctrl+s` to save a new JPEG.
+Use `h` and `l` to change files. Marking, moving and trashing work across
+photos and clips. Press `F1` and search for `video` for the full list.
+
+![Paused video with timeline, frame controls and Save frame](docs/guide/images/video-player.webp)
 
 ## Quick start
 
@@ -181,7 +194,7 @@ make uninstall                    # remove what the last install put in place
 ```
 
 `make` alone just builds (`build-release/`), `make test` runs the unit tests.
-Optional backends (GEGL, JPEG XL, AVIF, HEIF, libjpeg, LibRaw) are used when their
+Optional backends (GEGL, JPEG XL, AVIF, HEIF, libjpeg, LibRaw, GStreamer) are used when their
 `-devel` packages are installed; override with e.g.
 `make install MESON_OPTS="-Dgegl=disabled"`. With the `~/.local` prefix,
 make sure `~/.local/bin` is on your `PATH`; the desktop entry, icon, man page
@@ -201,13 +214,13 @@ A minimal build (GdkPixbuf-only, no GEGL, no libjpeg) is valid and fast,
 and is what the minimal CI lane builds:
 
 ```sh
-meson setup build -Dgegl=disabled -Djxl=disabled -Davif=disabled -Dheif=disabled -Djpeg=disabled -Draw=disabled
+meson setup build -Dgegl=disabled -Djxl=disabled -Davif=disabled -Dheif=disabled -Djpeg=disabled -Draw=disabled -Dvideo=disabled
 ```
 
 Enable optional backends with the matching feature option (`auto` by default):
 
 ```sh
-meson setup build -Draw=enabled -Dgegl=enabled
+meson setup build -Draw=enabled -Dgegl=enabled -Dvideo=enabled
 ```
 
 Coverage (every plain-C module ≥80% of its lines, gated in CI; needs
@@ -215,7 +228,7 @@ Coverage (every plain-C module ≥80% of its lines, gated in CI; needs
 
 ```sh
 meson setup build-cov -Db_coverage=true -Draw=enabled -Dgegl=enabled \
-  -Djxl=enabled -Davif=enabled -Dheif=enabled -Djpeg=enabled
+  -Djxl=enabled -Davif=enabled -Dheif=enabled -Djpeg=enabled -Dvideo=enabled
 ninja -C build-cov
 env -u WAYLAND_DISPLAY XDG_RUNTIME_DIR=$(mktemp -d) \
   xvfb-run -a -s "-screen 0 1280x1024x24" meson test -C build-cov
@@ -232,6 +245,8 @@ meson ninja-build gcc pkgconf-pkg-config desktop-file-utils
 # required
 gtk4-devel glib2-devel libadwaita-devel gdk-pixbuf2-devel libexif-devel
 # optional (each a meson feature, `auto`: used when installed)
+gstreamer1-devel gstreamer1-plugins-base-devel  # video, GStreamer 1.20+
+gstreamer1-plugins-base gstreamer1-plugins-good # playback and WebM tests
 libjpeg-turbo-devel                      # jpeg: fast JPEG decode, JPEG export
 LibRaw-devel                             # raw: camera RAW files (>= 0.21)
 libjxl-devel   libavif-devel   libheif-devel

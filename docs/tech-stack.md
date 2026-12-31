@@ -13,6 +13,7 @@
 | Packaging     | RPM (Fedora)                              | AppStream metainfo                       |
 | Conventions   | c-best-practices skill                   | see [coding-conventions.md](coding-conventions.md) |
 | Image proc.  | GEGL + babl *(optional, feature-gated)* | quick enhance, color mgmt, export copy; see [gegl.md](gegl.md) |
+| Video | GStreamer 1.20+ with app and video libraries (optional) | Playback, thumbnails and JPEG frame capture |
 | Clipboard    | GdkClipboard + GdkContentProvider        | `image/png` (pixels) and `text/uri-list` (files) for `Ctrl+c` |
 | Folder watch | GFileMonitor (GIO)                       | live auto-refresh of the current dir (external adds/deletes) |
 | Testing      | `meson test` + gcov/gcovr                 | ≥80% per plain-C module, gated in CI; see Testing below |
@@ -433,6 +434,22 @@ skip the partial frame.
   `Thumb::MTime` silently yields `NULL`, i.e. "stale", i.e. a cache that is
   written on every run and never read.
 
+## Video
+
+`-Dvideo=auto` detects `gstreamer-app-1.0` and `gstreamer-video-1.0`.
+Use `-Dvideo=disabled` to omit the player, discovery and MIME associations.
+Playback and poster decoding require matching plugins for the container
+and codec. The shared thumbnail cache stores clip length in microseconds
+as `ggaze::DurationUS`. See [mixed folders](architecture.md#video-in-mixed-folders).
+
+The silent fixture in `tests/fixtures/clip.webm` uses the VP8 decoder
+from the good plugin set. To regenerate it, use a test pattern with
+the same dimensions, duration and frame rate.
+
+```sh
+ffmpeg -f lavfi -i testsrc2=size=160x90:rate=24 -t 3 -an -c:v libvpx -g 24 -threads 2 -b:v 100k clip.webm
+```
+
 ## Settings keys (GSettings schema `org.buetow.ggaze`)
 
 - `sort`            — enum: name / capture-time / size. The historical
@@ -441,6 +458,8 @@ skip the partial frame.
 - `background`      — enum: black / dark / grey / checker
 - `scroll-behavior` — enum: zoom / pan-when-zoomed / navigate
 - `slideshow-delay` — double (seconds)
+- `video-muted` — boolean, defaults to true
+- `video-autoplay` — boolean, defaults to false
 - `thumbnail-size` — int: grid thumbnail pixel size (resizable via `+`/`-`)
 - `hide-trashed`    — bool
 - `hide-raw-sidecars` — bool: hide RAW files with JPEG twins by default.

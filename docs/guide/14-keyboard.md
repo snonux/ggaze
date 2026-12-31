@@ -1,10 +1,11 @@
 # 14. Keyboard, mouse and touch
 
-[Contents](README.md) · [← Preferences and your data](13-settings.md)
+[Contents](README.md) · [← Preferences and your data](13-settings.md) · [Picking a frame from a video →](15-video.md)
 
 If a key suddenly does something different, look at what's open.
 In the grid `j` goes down a row. In the editor it picks the next
-preset. With the crop tool active it moves the rectangle down.
+preset. With the crop tool active it moves the rectangle down. In a
+[video](15-video.md) it jumps five seconds ahead.
 
 ## Ask ggaze
 
@@ -124,8 +125,8 @@ To get back to the grid **keeping your marks**, use `t`. `Backspace`
 or `Alt+Up` also backs out of the active view and can take you to
 the parent folder from the grid.
 
-Press `,` for [Preferences and list shortcuts](13-settings.md).
+Press `Ctrl+,` for [Preferences and list shortcuts](13-settings.md).
 `F2` opens About, with `Alt+w` for the website and `Alt+l` for
 the license. `Esc` closes About. Press `q` in the viewer to quit.
 
-[Contents](README.md) · [← Preferences and your data](13-settings.md)
+[Contents](README.md) · [← Preferences and your data](13-settings.md) · [Picking a frame from a video →](15-video.md)

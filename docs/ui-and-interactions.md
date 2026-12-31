@@ -32,6 +32,25 @@ The **KISS** part — things gthumb has that ggaze deliberately drops:
 - The viewer background defaults to dark. Preferences also offers black,
   grey and a checkerboard that makes transparency visible.
 
+## Video controls
+
+When a local clip is open, `h` and `l` still move between files. Playback
+stops on leaving the clip. Use the buttons below the video or search
+`video` in the help window. The timeline supports dragging. `F5` still
+runs the folder slideshow.
+
+| Keys in a video | Action |
+|---|---|
+| `Space` | Play or pause |
+| `Shift+m`, `p` | Toggle mute, toggle autoplay for new clips |
+| `j`, `k` | Seek forward or back 5 seconds |
+| `Shift+j`, `Shift+k` | Seek forward or back 30 seconds |
+| `,`, `.` | Pause and step back or forward one frame |
+| `[`, `]`, `\` | Slow down, speed up, restore 1× |
+| `Ctrl+s` | Save a frame as a new JPEG beside the clip |
+| `Ctrl+,` | Open Preferences |
+| `y` | Copy the current clip as a file, or copy all marked files |
+
 ## Opening files & folders
 
 - **CLI arg**: `ggaze IMG_0001.jpg` opens that file (large view, its folder as
