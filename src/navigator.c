@@ -226,8 +226,16 @@ _is_live_index(Navigator *p_nav, guint u_index) {
    return (!g_hash_table_contains(p_nav->p_removed, p_file));
 }
 
+static gint
+_compare_index(gconstpointer p_a, gconstpointer p_b) {
+   guint u_a = *(const guint *)p_a;
+   guint u_b = *(const guint *)p_b;
+   return ((u_a > u_b) - (u_a < u_b));
+}
+
 /* Shown index of a p_files index, or -1 when either filter hides it.
- * With no filter every index is shown, as itself. */
+ * _rebuild_shown appends indexes in ascending order. Binary search avoids
+ * scanning every match for every hidden file a cursor step crosses. */
 static gint
 _shown_pos(Navigator *p_nav, gint i_file) {
    if (i_file < 0) {
@@ -236,10 +244,10 @@ _shown_pos(Navigator *p_nav, gint i_file) {
    if (p_nav->p_shown == NULL) {
       return (i_file);
    }
-   for (guint u_i = 0; u_i < p_nav->p_shown->len; u_i++) {
-      if (g_array_index(p_nav->p_shown, guint, u_i) == (guint)i_file) {
-         return ((gint)u_i);
-      }
+   guint u_file = (guint)i_file;
+   guint u_pos;
+   if (g_array_binary_search(p_nav->p_shown, &u_file, _compare_index, &u_pos)) {
+      return ((gint)u_pos);
    }
    return (-1);
 }

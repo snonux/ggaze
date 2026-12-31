@@ -979,8 +979,16 @@ test_marked_only_listing(void) {
    g_assert_null(navigator_get_subdir(p_nav, 0));
    g_assert_false(navigator_set_current_file(p_nav, p_a));
    assert_name(navigator_get_current(p_nav), "b.png");
+   g_assert_cmpint(navigator_get_current_index(p_nav), ==, 0);
+   navigator_set_wrap(p_nav, FALSE);
+   g_assert_false(navigator_prev(p_nav)); /* hidden prefix */
+   navigator_set_wrap(p_nav, TRUE);
    g_assert_true(navigator_prev(p_nav)); /* wrap */
    assert_name(navigator_get_current(p_nav), "c.jpg");
+   g_assert_cmpint(navigator_get_current_index(p_nav), ==, 1);
+   g_assert_true(navigator_next(p_nav)); /* wrap over the same gap */
+   assert_name(navigator_get_current(p_nav), "b.png");
+   g_assert_true(navigator_last(p_nav));
    navigator_set_name_filter(p_nav, ".jpg");
    g_assert_cmpuint(st.u_flags, ==, GGAZE_NAV_LISTING);
    g_assert_cmpuint(navigator_get_remaining(p_nav), ==, 1);
