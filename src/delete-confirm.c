@@ -14,6 +14,7 @@
 #include <gtk/gtk.h>
 
 #include "dialog-util.h"
+#include "hints.h"
 #include "pathutil.h"
 
 /* Button indices of the confirm dialog, in the order delete_confirm_ask hands
@@ -174,8 +175,10 @@ _new_dialog(GList *p_files, gboolean b_current_kept) {
                 ? "The image on screen is not marked and will be kept. "
                   "This cannot be undone."
                 : "This cannot be undone.");
-   gtk_alert_dialog_set_buttons(
-      p_dlg, (const char *[]){"_Cancel (Alt+c)", "_Delete (Alt+d)", NULL});
+   static const char *const c_btns[]  = {"_Cancel (Alt+c)", "_Delete (Alt+d)",
+                                         NULL};
+   static const char *const c_quiet[] = {"_Cancel", "_Delete", NULL};
+   gtk_alert_dialog_set_buttons(p_dlg, hints_enabled() ? c_btns : c_quiet);
    return (p_dlg);
 }
 

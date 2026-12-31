@@ -10,6 +10,7 @@
 #include <gtk/gtk.h>
 
 #include "enhancer-gegl.h"
+#include "hints.h"
 #include "loader/loader.h"
 #include "navigator.h"
 
@@ -93,7 +94,8 @@ _complete(BatchExport *p_batch) {
                           p_batch->u_failed, u_total - p_batch->u_done,
                           p_batch->c_error ? "\n" : "",
                           p_batch->c_error ? p_batch->c_error : ""));
-   gtk_button_set_label(p_batch->p_cancel, "Close (Esc)");
+   gtk_button_set_label(p_batch->p_cancel,
+                        hints_enabled() ? "Close (Esc)" : "Close");
    gtk_widget_set_sensitive(GTK_WIDGET(p_batch->p_cancel), TRUE);
    gtk_widget_grab_focus(GTK_WIDGET(p_batch->p_cancel));
 }
@@ -148,7 +150,9 @@ _start(GtkButton *p_button, gpointer p_data) {
       gtk_widget_set_visible(GTK_WIDGET(p_batch->p_apply), FALSE);
    }
    gtk_widget_set_visible(GTK_WIDGET(p_batch->p_bar), TRUE);
-   gtk_button_set_label(p_batch->p_cancel, "Stop after this file (Esc)");
+   gtk_button_set_label(p_batch->p_cancel, hints_enabled()
+                                              ? "Stop after this file (Esc)"
+                                              : "Stop after this file");
    _next(p_batch);
 }
 
@@ -207,9 +211,10 @@ _build(BatchExport *p_batch, guint u_skipped, const char *c_edits) {
                  c_edits ? "Apply " : "", c_edits ? c_edits : "",
                  c_edits ? "\n" : ""));
    gtk_box_append(GTK_BOX(p_box), GTK_WIDGET(p_batch->p_label));
+   gboolean b_hints = hints_enabled();
    if (c_edits == NULL && p_batch->u_mask != 0) {
-      p_batch->p_apply = GTK_CHECK_BUTTON(
-         gtk_check_button_new_with_mnemonic("Apply active _presets (Alt+p)"));
+      p_batch->p_apply = GTK_CHECK_BUTTON(gtk_check_button_new_with_mnemonic(
+         b_hints ? "Apply active _presets (Alt+p)" : "Apply active _presets"));
       gtk_box_append(GTK_BOX(p_box), GTK_WIDGET(p_batch->p_apply));
    }
    p_batch->p_bar = GTK_PROGRESS_BAR(gtk_progress_bar_new());
@@ -218,8 +223,10 @@ _build(BatchExport *p_batch, guint u_skipped, const char *c_edits) {
    GtkWidget *p_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
    gtk_widget_set_halign(p_row, GTK_ALIGN_END);
    gtk_box_append(GTK_BOX(p_box), p_row);
-   p_batch->p_cancel = GTK_BUTTON(gtk_button_new_with_label("Cancel (Esc)"));
-   p_batch->p_start  = gtk_button_new_with_label("Export (Enter)");
+   p_batch->p_cancel = GTK_BUTTON(
+      gtk_button_new_with_label(b_hints ? "Cancel (Esc)" : "Cancel"));
+   p_batch->p_start =
+      gtk_button_new_with_label(b_hints ? "Export (Enter)" : "Export");
    gtk_widget_add_css_class(p_batch->p_start, "suggested-action");
    gtk_box_append(GTK_BOX(p_row), GTK_WIDGET(p_batch->p_cancel));
    gtk_box_append(GTK_BOX(p_row), p_batch->p_start);

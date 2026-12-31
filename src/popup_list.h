@@ -43,7 +43,8 @@ typedef void (*PopupListActivateFn)(gpointer p_user_data, guint u_idx);
 /* Build a list popover parented to p_parent (the window's stack): a GtkPopover
  * (position TOP, pointing-to a 1x1 rect) holding c_title and one GtkButton
  * row per item of p_items (not empty; capped at 36, the 1-9,0,a-z hotkey
- * range), labelled "<hotkey>  <name>" via p_name_fn. Its capture-phase key
+ * range), labelled "<hotkey>  <name>" via p_name_fn. F3 toggles the hotkey
+ * prefixes without changing how the list works. Its capture-phase key
  * controller answers Esc (close), the row hotkeys, Enter / Space (the
  * focused row), Up/Down, j/k, Ctrl+n/p and Tab/Shift+Tab (walk the rows,
  * wrapping and scrolling the focused row into view) and the

@@ -24,6 +24,7 @@
 #include "enhancer.h"      /* GGAZE_ENHANCE_MAX_USER_PRESETS (GEGL-agnostic) */
 #include "enhancer-gegl.h" /* enhancer_graph_check; empty without GEGL */
 #include "ggaze-config.h"
+#include "hints.h"
 #include "preset-strength.h"
 
 /* --- enum <-> combo mapping ---------------------------------------------- */
@@ -131,6 +132,7 @@ static void
 _set_title(AdwActionRow *p_row, const char *c_title, const char *c_keys) {
    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(p_row), c_title);
    GtkWidget *p_hint = gtk_label_new(c_keys);
+   hints_bind(p_hint);
    gtk_widget_add_css_class(p_hint, "dim-label");
    gtk_widget_add_css_class(p_hint, "caption");
    gtk_label_set_width_chars(GTK_LABEL(p_hint), 6);
@@ -195,6 +197,7 @@ typedef struct {
    GPtrArray  *p_rows;  /* added row widgets (borrowed; owned by the group) */
    const char *c_title;
    const char *c_description; /* what the list is for, under the title */
+   const char *c_quiet;       /* same guidance without keyboard shortcuts */
    const char *c_value_label; /* what the value is: the label over its
                                * entry ("Command", "Folder") */
    const char *c_placeholder; /* value entry placeholder: an example */
@@ -321,6 +324,7 @@ _key_button(GtkShortcutController *p_keys, const char *c_icon, guint u_key,
    gtk_box_append(GTK_BOX(p_box), gtk_image_new_from_icon_name(c_icon));
    char      *c_key  = g_strdup_printf("Alt+%c", (char)u_key);
    GtkWidget *p_hint = gtk_label_new(c_key);
+   hints_bind(p_hint);
    g_free(c_key);
    gtk_widget_add_css_class(p_hint, "caption");
    gtk_widget_add_css_class(p_hint, "dim-label");
@@ -571,7 +575,8 @@ _labelled_entry(GtkWidget *p_box, const char *c_label,
                 const char *c_placeholder) {
    char *c_text =
       g_strdup_printf("%s  (Alt+%c)", c_label, g_ascii_tolower(c_label[1]));
-   GtkWidget *p_label = gtk_label_new_with_mnemonic(c_text);
+   GtkWidget *p_label =
+      gtk_label_new_with_mnemonic(hints_enabled() ? c_text : c_label);
    g_free(c_text);
    GtkWidget *p_entry = gtk_entry_new();
    gtk_widget_set_halign(p_label, GTK_ALIGN_START);
@@ -628,13 +633,19 @@ _list_edit_dialog(ListSpec *p_spec, gint i_index) {
    GtkWidget *p_box = _edit_form(p_spec, p_ctx, p_initial);
    g_ptr_array_unref(p_cur);
 
-   AdwDialog *p_dlg = adw_alert_dialog_new(
-      p_initial != NULL ? "Edit entry" : "Add entry", p_spec->c_description);
+   gboolean   b_hints = hints_enabled();
+   AdwDialog *p_dlg =
+      adw_alert_dialog_new(p_initial != NULL ? "Edit entry" : "Add entry",
+                           b_hints ? p_spec->c_description : p_spec->c_quiet);
    p_ctx->p_dlg = p_dlg;
    adw_alert_dialog_set_extra_child(ADW_ALERT_DIALOG(p_dlg), p_box);
-   adw_alert_dialog_add_responses(
-      ADW_ALERT_DIALOG(p_dlg), "cancel", "Cancel  (Esc)", "ok",
-      p_initial != NULL ? "Save  (Enter)" : "Add  (Enter)", NULL);
+   const char *c_ok = p_initial != NULL ? "Save" : "Add";
+   if (b_hints) {
+      c_ok = p_initial != NULL ? "Save  (Enter)" : "Add  (Enter)";
+   }
+   adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(p_dlg), "cancel",
+                                  b_hints ? "Cancel  (Esc)" : "Cancel", "ok",
+                                  c_ok, NULL);
    adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(p_dlg), "ok",
                                             ADW_RESPONSE_SUGGESTED);
    adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(p_dlg), "ok");
@@ -661,8 +672,8 @@ _build_list_group(ListSpec *p_spec, GtkShortcutController *p_keys,
    p_spec->p_group = adw_preferences_group_new();
    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(p_spec->p_group),
                                    p_spec->c_title);
-   adw_preferences_group_set_description(ADW_PREFERENCES_GROUP(p_spec->p_group),
-                                         p_spec->c_description);
+   hints_bind_text(p_spec->p_group, "description", p_spec->c_description,
+                   p_spec->c_quiet);
    /* "Add" button in the group header suffix. */
    GtkWidget *p_add =
       _key_button(p_keys, "list-add-symbolic", u_key, "Add entry");
@@ -680,14 +691,14 @@ static AdwPreferencesPage *
 _build_general_page(GSettings *p_gs) {
    AdwPreferencesPage *p_page =
       ADW_PREFERENCES_PAGE(adw_preferences_page_new());
-   adw_preferences_page_set_title(p_page, "General  (Ctrl+1)");
+   hints_bind_text(GTK_WIDGET(p_page), "title", "General  (Ctrl+1)", "General");
    adw_preferences_page_set_icon_name(p_page, "preferences-system-symbolic");
 
    AdwPreferencesGroup *p_grp =
       ADW_PREFERENCES_GROUP(adw_preferences_group_new());
    adw_preferences_group_set_title(p_grp, "View");
-   adw_preferences_group_set_description(
-      p_grp, "Tab to focus a setting · Esc to close");
+   hints_bind_text(GTK_WIDGET(p_grp), "description",
+                   "Tab to focus a setting · Esc to close", "");
    adw_preferences_group_add(p_grp,
                              _make_combo_row("Sort order", "sort", p_gs));
    adw_preferences_group_add(
@@ -707,8 +718,13 @@ _build_general_page(GSettings *p_gs) {
       p_grp, _make_spin_row("Thumbnail size (px)", SETTINGS_THUMBNAIL_SIZE_MIN,
                             SETTINGS_THUMBNAIL_SIZE_MAX, 32, "thumbnail-size",
                             p_gs, TRUE));
+   GtkWidget *p_compact =
+      _make_switch_row("Compact grid", "compact-grid", p_gs);
+   hints_bind_text(p_compact, "title", "Compact grid (Shift+t)",
+                   "Compact grid");
+   adw_preferences_group_add(p_grp, p_compact);
    adw_preferences_group_add(
-      p_grp, _make_switch_row("Compact grid (Shift+t)", "compact-grid", p_gs));
+      p_grp, _make_switch_row("Keyboard hints", "show-hints", p_gs));
    adw_preferences_group_add(
       p_grp, _make_switch_row("Hide trashed items", "hide-trashed", p_gs));
    adw_preferences_group_add(
@@ -740,6 +756,11 @@ _preset_list_spec(Settings *p_s) {
                                        "{s:DEFAULT:MIN..MAX:STEP} in its "
                                        "place (h/l or its slider tune "
                                        "it)",
+                      .c_quiet = "Presets follow the eight built-ins in the "
+                                 "edit panel. Use GEGL operations with "
+                                 "prop=value settings. For one tunable slider, "
+                                 "replace a number with {s:DEFAULT:MIN..MAX} "
+                                 "or {s:DEFAULT:MIN..MAX:STEP}.",
                       .c_value_label = "_GEGL graph",
                       .c_placeholder = "e.g. gegl:saturation "
                                        "scale={s:1.3:0..2:0.1} "
@@ -762,6 +783,7 @@ _init_lists(PrefsLists *p_l, Settings *p_s) {
       .c_description  = "In the viewer, use m to choose a folder or Alt+1–9 "
                         "to move directly. Use ./Keep for a Keep "
                         "subfolder beside the photos.",
+      .c_quiet        = "Use ./Keep for a Keep subfolder beside the photos.",
       .c_value_label  = "_Folder",
       .c_placeholder  = "./Keep or /home/me/Photos/Keep",
       .b_require_path = TRUE,
@@ -772,6 +794,7 @@ _init_lists(PrefsLists *p_l, Settings *p_s) {
                  .c_title       = "External programs",
                  .c_description = "Programs the e key offers; "
                                   "%f is the image path",
+                 .c_quiet       = "%f is the image path.",
                  .c_value_label = "_Command",
                  .c_placeholder = "e.g. gimp %f",
                  .get           = settings_get_editors,
@@ -783,6 +806,8 @@ _init_lists(PrefsLists *p_l, Settings *p_s) {
                                   "/bin/sh; %f is the image, "
                                   "%d its folder (each one argument, "
                                   "quoted or not)",
+                 .c_quiet       = "Run via /bin/sh. %f is the image and %d its "
+                                  "folder (each one argument, quoted or not).",
                  .c_value_label = "_Shell command",
                  .c_placeholder = "e.g. exiftool -P %f > %d/meta.txt",
                  .get           = settings_get_scripts,
@@ -796,12 +821,13 @@ static AdwPreferencesPage *
 _build_lists_page(Settings *p_s, PrefsLists *p_l) {
    AdwPreferencesPage *p_page =
       ADW_PREFERENCES_PAGE(adw_preferences_page_new());
-   adw_preferences_page_set_title(p_page, "Commands  (Ctrl+2)");
+   hints_bind_text(GTK_WIDGET(p_page), "title", "Commands  (Ctrl+2)",
+                   "Commands");
    adw_preferences_page_set_icon_name(p_page, "system-run-symbolic");
    GtkShortcutController *p_keys = _local_keys(GTK_WIDGET(p_page));
-   adw_preferences_page_set_description(
-      p_page,
-      "Tab to focus an entry · Use its keys on that row · Esc to close");
+   hints_bind_text(
+      GTK_WIDGET(p_page), "description",
+      "Tab to focus an entry · Use its keys on that row · Esc to close", "");
    _init_lists(p_l, p_s);
    for (guint u = 0; u < p_l->u_n; u++) {
       adw_preferences_page_add(p_page,
@@ -809,6 +835,15 @@ _build_lists_page(Settings *p_s, PrefsLists *p_l) {
                                   &p_l->t_specs[u], p_keys, GDK_KEY_1 + u)));
    }
    return (ADW_PREFERENCES_PAGE(p_page));
+}
+
+static gboolean
+_toggle_hints_cb(GtkWidget *p_widget, GVariant *p_args, gpointer p_data) {
+   (void)p_widget;
+   (void)p_args;
+   (void)p_data;
+   hints_toggle();
+   return (TRUE);
 }
 
 static gboolean
@@ -840,6 +875,10 @@ prefs_build_dialog(Settings *p_settings) {
    g_object_set_data_full(G_OBJECT(p_win), "ggaze-prefs-lists", p_l,
                           _prefs_lists_free);
    GtkShortcutController *p_keys = _local_keys(GTK_WIDGET(p_win));
+   gtk_shortcut_controller_add_shortcut(
+      p_keys,
+      gtk_shortcut_new(gtk_keyval_trigger_new(GDK_KEY_F3, 0),
+                       gtk_callback_action_new(_toggle_hints_cb, NULL, NULL)));
    _add_page(p_win, p_keys, _build_general_page(p_gs), GDK_KEY_1);
    _add_page(p_win, p_keys, _build_lists_page(p_settings, p_l), GDK_KEY_2);
    return (p_win);

@@ -478,6 +478,43 @@ press_local_key(GtkWidget *p_widget, guint u_key, GdkModifierType e_mods) {
 }
 
 static void
+test_prefs_keyboard_hints(void) {
+   Settings             *p_cfg       = settings_new();
+   GSettings            *p_gs        = settings_get_gsettings(p_cfg);
+   GgazeWindow          *p_win       = new_window();
+   AdwPreferencesDialog *p_dlg       = prefs_build_dialog(p_cfg);
+   gboolean              b_finalized = FALSE;
+   g_object_weak_ref(G_OBJECT(p_dlg), note_finalized, &b_finalized);
+   adw_dialog_present(ADW_DIALOG(p_dlg), GTK_WIDGET(p_win));
+   ggtest_drain_main(200);
+   GtkWidget *p_row = find_row(GTK_WIDGET(p_dlg), "Keyboard hints");
+   g_assert_nonnull(p_row);
+   GtkWidget *p_hint = ggtest_find_label_prefix(p_row, "Space");
+   g_assert_nonnull(p_hint);
+   g_assert_true(gtk_widget_get_visible(p_hint));
+   g_assert_true(adw_switch_row_get_active(ADW_SWITCH_ROW(p_row)));
+   adw_switch_row_set_active(ADW_SWITCH_ROW(p_row), FALSE);
+   ggtest_drain_main(50);
+   g_assert_false(g_settings_get_boolean(p_gs, "show-hints"));
+   g_assert_false(gtk_widget_get_visible(p_hint));
+   g_assert_nonnull(find_row(GTK_WIDGET(p_dlg), "Compact grid"));
+   press_local_key(GTK_WIDGET(p_dlg), GDK_KEY_2, GDK_CONTROL_MASK);
+   AdwPreferencesPage *p_page = adw_preferences_dialog_get_visible_page(p_dlg);
+   g_assert_cmpstr(adw_preferences_page_get_title(p_page), ==, "Commands");
+   press_local_key(GTK_WIDGET(p_dlg), GDK_KEY_F3, 0);
+   ggtest_drain_main(50);
+   g_assert_true(gtk_widget_get_visible(p_hint));
+   g_assert_true(adw_switch_row_get_active(ADW_SWITCH_ROW(p_row)));
+   g_assert_cmpstr(adw_preferences_page_get_title(p_page), ==,
+                   "Commands  (Ctrl+2)");
+   adw_dialog_close(ADW_DIALOG(p_dlg));
+   g_assert_true(wait_for_finalized(&b_finalized));
+   destroy_window_and_wait(p_win);
+   g_settings_reset(p_gs, "show-hints");
+   settings_delete(p_cfg);
+}
+
+static void
 test_prefs_move_entry(void) {
    Settings  *p_cfg = settings_new();
    GSettings *p_gs  = settings_get_gsettings(p_cfg);
@@ -744,6 +781,29 @@ test_prefs_preset_graph_is_checked(void) {
    g_object_weak_ref(G_OBJECT(t_form.p_dlg), note_finalized, &b_finalized);
    adw_dialog_close(ADW_DIALOG(t_form.p_dlg)); /* Cancel: nothing stored */
    g_assert_true(wait_for_finalized(&b_finalized));
+   /* Hiding reminders must preserve mnemonic navigation and validation. */
+   press_local_key(GTK_WIDGET(p_dlg), GDK_KEY_F3, 0);
+   ggtest_drain_main(50);
+   press_local_key(GTK_WIDGET(p_page), GDK_KEY_4, GDK_ALT_MASK);
+   ggtest_drain_main(200);
+   AdwAlertDialog *p_quiet = find_entry_dialog();
+   g_assert_nonnull(p_quiet);
+   g_assert_cmpstr(adw_alert_dialog_get_response_label(p_quiet, "ok"), ==,
+                   "Add");
+   GtkWidget *p_name = find_of_type(GTK_WIDGET(p_quiet), GTK_TYPE_ENTRY);
+   g_assert_nonnull(p_name);
+   GtkLabel *p_label = GTK_LABEL(gtk_widget_get_prev_sibling(p_name));
+   g_assert_cmpstr(gtk_label_get_text(p_label), ==, "Name");
+   g_assert_cmpuint(gdk_keyval_to_lower(gtk_label_get_mnemonic_keyval(p_label)),
+                    ==, GDK_KEY_n);
+   g_assert_true(gtk_label_get_mnemonic_widget(p_label) == p_name);
+   g_assert_nonnull(
+      ggtest_find_label_prefix(GTK_WIDGET(p_quiet), "A name is required."));
+   b_finalized = FALSE;
+   g_object_weak_ref(G_OBJECT(p_quiet), note_finalized, &b_finalized);
+   adw_dialog_close(ADW_DIALOG(p_quiet));
+   g_assert_true(wait_for_finalized(&b_finalized));
+   g_settings_reset(settings_get_gsettings(p_cfg), "show-hints");
    GPtrArray *p_now = settings_get_enhance_presets(p_cfg);
    g_assert_cmpuint(p_now->len, ==, 1);
    g_ptr_array_unref(p_now);
@@ -775,6 +835,7 @@ main(int i_argc, char **c_argv) {
 #endif
 
    g_test_add_func("/settings/prefs_move_entry", test_prefs_move_entry);
+   g_test_add_func("/settings/prefs_keyboard_hints", test_prefs_keyboard_hints);
    g_test_add_func("/settings/window_thumbnail_size",
                    test_window_uses_thumbnail_size);
    g_test_add_func("/settings/preferences_action_present",

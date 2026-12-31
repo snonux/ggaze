@@ -12,6 +12,7 @@
 #include <glib.h>
 #include <gtk/gtk.h>
 
+#include "hints.h"
 #include "settings-pair.h"
 
 struct PopupList {
@@ -173,6 +174,10 @@ _on_key_pressed(GtkEventControllerKey *p_c, guint u_keyval, guint u_kc,
    }
    GdkModifierType e_mods = e_state & gtk_accelerator_get_default_mod_mask();
    guint           u_key  = gdk_keyval_to_lower(u_keyval);
+   if (u_key == GDK_KEY_F3 && e_mods == 0) {
+      hints_toggle();
+      return (GDK_EVENT_STOP);
+   }
    if (e_mods == GDK_CONTROL_MASK &&
        (u_key == GDK_KEY_n || u_key == GDK_KEY_p)) {
       _move_focus(p_list, u_key == GDK_KEY_n ? 1 : -1);
@@ -211,8 +216,11 @@ _build_rows(PopupList *p_list, GtkWidget *p_box, const char *c_title,
    gtk_widget_set_halign(p_lbl, GTK_ALIGN_START);
    gtk_box_append(GTK_BOX(p_box), p_lbl);
    for (guint u = 0; u < p_list->u_count; u++) {
-      char      *c_lbl = popup_list_row_label(u, p_name_fn(p_items, u));
-      GtkWidget *p_btn = gtk_button_new_with_label(c_lbl);
+      const char *c_name = p_name_fn(p_items, u);
+      char       *c_lbl  = popup_list_row_label(u, c_name);
+      GtkWidget  *p_btn  = gtk_button_new_with_label(c_lbl);
+      hints_bind_text(p_btn, "label", c_lbl,
+                      c_name != NULL ? c_name : "(unnamed)");
       gtk_widget_set_halign(p_btn, GTK_ALIGN_START);
       g_object_set_data(G_OBJECT(p_btn), "idx", GUINT_TO_POINTER(u));
       g_signal_connect(p_btn, "clicked", G_CALLBACK(_on_row_clicked), p_list);
