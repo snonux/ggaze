@@ -6261,8 +6261,10 @@ test_rewrite_under_a_preset_rerenders(void) {
                             * rescan, with a fresh entry: no re-render */
    g_assert_cmpuint(enhance_ctrl_get_render_count(ctrl(fx.p_win)), ==, 1);
    g_assert_true(ggtest_viewer_texture(fx.p_win) == p_r1);
+   g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win));
    rewrite_as_200x150(fx.c_path);
    wait_for_texture_size(fx.p_win, 200, 150); /* a new render, new size */
+   g_assert_true(ggaze_window_enhance_is_dirty(fx.p_win));
    g_assert_true(ggtest_viewer_texture(fx.p_win) != p_r1);
    g_assert_cmpuint(enhance_ctrl_get_render_count(ctrl(fx.p_win)), ==, 2);
    g_assert_nonnull(g_strstr_len(window_title(fx.p_win), -1, "Auto-fix"));
@@ -6279,6 +6281,61 @@ test_rewrite_under_a_preset_rerenders(void) {
    g_object_unref(p_r2);
    g_object_unref(p_r1);
    tool_fx_close(&fx);
+}
+
+static gboolean
+first_load_held(gpointer p_data) {
+   HoldFirst *p_hold = p_data;
+   return (g_atomic_int_get(&p_hold->i_calls) > 0);
+}
+
+/* A pending export of the old source cannot mark the replacement saved. */
+static void
+test_rewrite_during_save(void) {
+   ToolFx fx;
+   tool_fx_open(&fx, FALSE);
+   fire_and_wait(fx.p_win, "win.enhance-1");
+   HoldFirst t_hold = {0, 0};
+   enhancer_test_set_load_hook(hold_first_load, &t_hold);
+   fire(fx.p_win, "win.enhance-save");
+   g_assert_true(
+      ggtest_wait_until(first_load_held, &t_hold, 5 * G_USEC_PER_SEC));
+   rewrite_as_200x150(fx.c_path);
+   wait_for_texture_size(fx.p_win, 200, 150);
+   g_atomic_int_set(&t_hold.i_release, 1);
+   wait_for_status_prefix(fx.p_win, "Saved tool-enhanced.png");
+   enhancer_test_set_load_hook(NULL, NULL);
+   g_assert_true(ggaze_window_enhance_is_dirty(fx.p_win));
+   fire(fx.p_win, "win.enhance-save");
+   wait_for_status_prefix(fx.p_win, "Saved tool-enhanced-1.png");
+   g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win));
+   tool_fx_close(&fx);
+}
+
+/* Original and preset cards must follow a rewrite even without an edit. */
+static void
+test_rewrite_refreshes_cards(void) {
+   char        *c_dir  = NULL;
+   char        *c_path = NULL;
+   GgazeWindow *p_win =
+      open_presented(TRUE, "ggaze-card-rewrite-XXXXXX", &c_dir, &c_path);
+   fire(p_win, "win.enhance");
+   GPtrArray *p_pics = g_ptr_array_new();
+   collect_pictures(find_panel(p_win), p_pics);
+   wait_for_pictures_painted(p_pics);
+   GtkPicture   *p_orig     = g_ptr_array_index(p_pics, 0);
+   GtkPicture   *p_card     = g_ptr_array_index(p_pics, 1);
+   GdkPaintable *p_old_orig = g_object_ref(gtk_picture_get_paintable(p_orig));
+   GdkPaintable *p_old_card = g_object_ref(gtk_picture_get_paintable(p_card));
+   rewrite_as_200x150(c_path);
+   wait_for_texture_size(p_win, 200, 150);
+   wait_for_pictures_painted(p_pics);
+   g_assert_true(gtk_picture_get_paintable(p_orig) != p_old_orig);
+   g_assert_true(gtk_picture_get_paintable(p_card) != p_old_card);
+   g_object_unref(p_old_orig);
+   g_object_unref(p_old_card);
+   g_ptr_array_unref(p_pics);
+   close_presented(p_win, c_dir, c_path);
 }
 
 /* The crop tool is OPEN when the file is rewritten in place with another
@@ -6997,6 +7054,10 @@ add_tool_review5_tests(void) {
                    test_reload_refreshes_the_original_identity);
    g_test_add_func("/enhance_flow/rewrite_under_a_preset_rerenders",
                    test_rewrite_under_a_preset_rerenders);
+   g_test_add_func("/enhance_flow/rewrite_during_save",
+                   test_rewrite_during_save);
+   g_test_add_func("/enhance_flow/rewrite_refreshes_cards",
+                   test_rewrite_refreshes_cards);
    g_test_add_func("/enhance_flow/crop_tool_relays_out_on_rewritten_base",
                    test_crop_tool_relays_out_on_the_rewritten_base);
 }

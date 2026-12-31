@@ -22,6 +22,7 @@
 #include "pathutil.h"
 #include "preset-strength.h"
 #include "preview-scale.h"
+#include "texturecache.h"
 #include "transform.h"
 
 /* The snapshot keeps one strength per mask bit, and the mask is a
@@ -145,8 +146,9 @@ struct EnhanceCtrl {
    guint32  u_saved_mask;    /* ... with this mask ... */
    gdouble  d_saved_strength[GGAZE_ENHANCE_MAX_PRESETS]; /* ... these
                                                           * strengths ... */
-   Transform t_saved_xf;   /* ... and this transform */
-   char     *c_saved_name; /* basename of that export, for the panel */
+   Transform    t_saved_xf;     /* ... and this transform */
+   char        *c_saved_name;   /* basename of that export, for the panel */
+   TextureStamp t_saved_source; /* file version the export started from */
 
    /* Last successful save with presets, across images in this window. */
    guint   u_repeat_seq;
@@ -629,11 +631,7 @@ _carry_edit(EnhanceCtrl *p_ctrl, const _PresetMove *p_mv) {
    _update_header(p_ctrl);
 }
 
-/* A new list arrives on EVERY Preferences change (the window reloads the
- * engine lists whatever key moved). The same list changes nothing -- the
- * common case, and what keeps a tuned strength (8i2 review: resetting the
- * strengths here threw a tuned value away behind the card, the title and
- * the render, and `s` then exported the reset one). A changed list is one
+/* The same list changes nothing, keeping tuned strengths. A changed list is one
  * Preferences edit of the user presets (ai2): the edit refers to presets
  * by row, so it is carried to the rows they have now rather than left on
  * the old row numbers -- a reorder must not turn on whichever preset slid
@@ -938,6 +936,7 @@ typedef struct {
    GFile            *p_src;     /* owned: the image this is an export OF */
    GFile            *p_out;     /* owned */
    GPtrArray        *p_presets; /* ref to the original rows for Repeat */
+   TextureStamp      t_source;
    guint32           u_mask;
    gdouble           d_strength[GGAZE_ENHANCE_MAX_PRESETS];
    Transform         t_xf;
@@ -961,16 +960,18 @@ _save_is_the_saved_state(const EnhanceCtrl *p_ctrl, const _SaveReq *p_req) {
    return (p_ctrl->p_enhance_file != NULL &&
            g_file_equal(p_ctrl->p_enhance_file, p_req->p_src) &&
            p_req->u_list_gen == p_ctrl->u_list_gen &&
-           p_req->u_seq > p_ctrl->u_saved_seq);
+           p_req->u_seq > p_ctrl->u_saved_seq &&
+           texturecache_stamp_matches(p_req->p_src, &p_req->t_source));
 }
 
 /* Record what the export p_req wrote as the saved state. */
 static void
 _record_saved(EnhanceCtrl *p_ctrl, const _SaveReq *p_req) {
-   p_ctrl->b_have_saved = TRUE;
-   p_ctrl->u_saved_seq  = p_req->u_seq;
-   p_ctrl->u_saved_mask = p_req->u_mask;
-   p_ctrl->t_saved_xf   = p_req->t_xf;
+   p_ctrl->b_have_saved   = TRUE;
+   p_ctrl->u_saved_seq    = p_req->u_seq;
+   p_ctrl->u_saved_mask   = p_req->u_mask;
+   p_ctrl->t_saved_xf     = p_req->t_xf;
+   p_ctrl->t_saved_source = p_req->t_source;
    memcpy(p_ctrl->d_saved_strength, p_req->d_strength,
           sizeof(p_ctrl->d_saved_strength));
    g_free(p_ctrl->c_saved_name);
@@ -1139,6 +1140,7 @@ _save_req_new(EnhanceCtrl *p_ctrl, GFile *p_out, EnhanceSaveDoneFn fn_done,
    p_req->t_xf     = p_ctrl->t_xf;
    p_req->p_presets =
       g_ptr_array_ref((GPtrArray *)enhance_ctrl_get_presets(p_ctrl));
+   texturecache_stamp_read(p_req->p_src, &p_req->t_source);
    memcpy(p_req->d_strength, p_ctrl->d_strength, sizeof(p_req->d_strength));
    p_req->u_list_gen  = p_ctrl->u_list_gen;
    p_req->u_seq       = ++p_ctrl->u_save_seq;
@@ -1197,7 +1199,8 @@ _same_state_in_flight(const EnhanceCtrl *p_ctrl) {
           p_req->u_mask == p_ctrl->u_enhance_mask &&
           _strengths_equal(p_req->d_strength, p_ctrl->d_strength,
                            p_req->u_mask) &&
-          transform_equal(&p_req->t_xf, &p_ctrl->t_xf)) {
+          transform_equal(&p_req->t_xf, &p_ctrl->t_xf) &&
+          texturecache_stamp_matches(p_req->p_src, &p_req->t_source)) {
          return (p_req);
       }
    }
@@ -2626,10 +2629,8 @@ _build_panel(EnhanceCtrl *p_ctrl) {
    return (p_panel);
 }
 
-/* Point the open panel at the (new) current file: drop the previous file's
- * thumbnails so stale ones are never shown against a different image, name
- * the new save target, and start a fresh batch. Called after nav_changed
- * cleared the mask. */
+/* Point the open panel at the new or rewritten current file. Clear the
+ * previous thumbnails, name the new save target and start a fresh batch. */
 static void
 _retarget_panel(EnhanceCtrl *p_ctrl) {
    if (p_ctrl->p_original_pic != NULL) {
@@ -2975,6 +2976,21 @@ _recheck_original(EnhanceCtrl *p_ctrl, GFile *p_cur) {
  * fresh entry and never gets here. */
 static void
 _rerender_rewritten(EnhanceCtrl *p_ctrl) {
+   /* A cache miss can be an eviction alone. Only invalidate the saved
+    * copy if the source it was exported from has actually changed. */
+   if (p_ctrl->b_have_saved &&
+       !texturecache_stamp_matches(p_ctrl->p_enhance_file,
+                                   &p_ctrl->t_saved_source)) {
+      p_ctrl->b_have_saved = FALSE;
+      g_clear_pointer(&p_ctrl->c_saved_name, g_free);
+      _refresh_saved(p_ctrl);
+      if (!_render_has_work(p_ctrl)) {
+         _sync_panel(p_ctrl);
+      }
+   }
+   if (p_ctrl->p_panel != NULL && p_ctrl->b_thumbnails) {
+      _retarget_panel(p_ctrl);
+   }
    if (_render_has_work(p_ctrl)) {
       _render(p_ctrl);
    }

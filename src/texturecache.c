@@ -84,8 +84,8 @@ static const char *const c_stamp_attributes = G_FILE_ATTRIBUTE_TIME_MODIFIED
  * attribute the backend does not provide reads as 0 -- consistently at put
  * and get, so it never tells two states apart and never makes them differ
  * either. */
-static void
-_stamp_read(GFile *p_file, TextureStamp *p_stamp) {
+void
+texturecache_stamp_read(GFile *p_file, TextureStamp *p_stamp) {
    GFileInfo *p_info = g_file_query_info(p_file, c_stamp_attributes,
                                          G_FILE_QUERY_INFO_NONE, NULL, NULL);
    memset(p_stamp, 0, sizeof(*p_stamp));
@@ -112,6 +112,13 @@ _stamp_equal(const TextureStamp *p_a, const TextureStamp *p_b) {
            p_a->u_inode == p_b->u_inode);
 }
 
+gboolean
+texturecache_stamp_matches(GFile *p_file, const TextureStamp *p_stamp) {
+   TextureStamp t_now;
+   texturecache_stamp_read(p_file, &t_now);
+   return (_stamp_equal(&t_now, p_stamp));
+}
+
 /* TRUE iff the entry still describes the file on disk; p_now receives the
  * stamp read for the check (invalid when none was read). A TRUSTED entry
  * is fresh without a query. Any other is stale when the file now differs
@@ -125,7 +132,7 @@ _entry_is_fresh(const CacheEntry *p_e, TextureStamp *p_now) {
    if (p_e->b_trusted) {
       return (TRUE);
    }
-   _stamp_read(p_e->p_file, p_now);
+   texturecache_stamp_read(p_e->p_file, p_now);
    return (_stamp_equal(p_now, &p_e->t_stamp));
 }
 
@@ -179,7 +186,7 @@ texturecache_lookup(TextureCache *p_cache, GFile *p_file,
    g_return_val_if_fail(p_cache != NULL, NULL);
    CacheEntry *p_e = (CacheEntry *)g_hash_table_lookup(p_cache->p_map, p_file);
    if (p_e == NULL) {
-      _stamp_read(p_file, p_stamp); /* the pre-decode stamp for the put */
+      texturecache_stamp_read(p_file, p_stamp);
       return (NULL);
    }
    if (!_entry_is_fresh(p_e, p_stamp)) {
@@ -214,7 +221,7 @@ texturecache_put(TextureCache *p_cache, GFile *p_file, GdkTexture *p_tex) {
     * be queried now is one that cannot be queried at all (a synthetic
     * GFile): store it TRUSTED rather than UNKNOWN, or it could never hit. */
    TextureStamp t_now;
-   _stamp_read(p_file, &t_now);
+   texturecache_stamp_read(p_file, &t_now);
    texturecache_put_stamped(p_cache, p_file, p_tex,
                             t_now.b_valid ? &t_now : NULL);
 }

@@ -26,8 +26,7 @@ typedef struct TextureCache TextureCache;
  * byte count and inode, all from one query. b_valid is FALSE when the file
  * could not be queried (a synthetic GFile in a unit test, a file briefly
  * absent mid-rename); an entry put with such a stamp is never fresh, as
- * nothing recorded could tell a later rewrite. Callers only carry it from
- * a lookup to a put. */
+ * nothing recorded could tell a later rewrite. */
 typedef struct {
    gboolean b_valid;
    guint64  u_mtime; /* whole seconds */
@@ -35,6 +34,11 @@ typedef struct {
    goffset  i_size;
    guint64  u_inode; /* 0 where the backend has none */
 } TextureStamp;
+
+/* The same source identity check for pending and completed saves. A
+ * missing or unqueryable file never matches, even with an invalid stamp. */
+void     texturecache_stamp_read(GFile *p_file, TextureStamp *p_stamp);
+gboolean texturecache_stamp_matches(GFile *p_file, const TextureStamp *p_stamp);
 
 TextureCache *texturecache_new(guint u_cap);
 void          texturecache_delete(TextureCache *p_cache);
