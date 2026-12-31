@@ -85,6 +85,44 @@ _rewound(gpointer p_data) {
    return (gtk_range_get_value(GTK_RANGE(p_data)) < 0.01);
 }
 
+typedef struct {
+   GtkWidget    *p_root;
+   GtkLabel     *p_elapsed;
+   GdkPaintable *p_first;
+} Scrub;
+
+/* A slider moves even with no seek handler. Check the clock and a
+ * replacement frame while the three-second clip is still paused. */
+static gboolean
+_scrubbed(gpointer p_data) {
+   Scrub        *p_scrub = p_data;
+   GdkPaintable *p_frame = _frame(p_scrub->p_root);
+   return (p_frame != NULL && p_frame != p_scrub->p_first &&
+           g_str_equal(gtk_label_get_text(p_scrub->p_elapsed), "0:01"));
+}
+
+static void
+test_scrub(void) {
+   VideoView *p_view = video_view_new(NULL);
+   GtkWidget *p_root = video_view_widget(p_view);
+   GtkWidget *p_seek = _find(p_root, GTK_TYPE_SCALE, NULL);
+   GFile     *p_clip = _clip();
+   video_view_open(p_view, p_clip);
+   g_assert_true(ggtest_wait_until(_ready, p_root, 5 * G_USEC_PER_SEC));
+   Scrub t_scrub = {p_root, GTK_LABEL(gtk_widget_get_prev_sibling(p_seek)),
+                    g_object_ref(_frame(p_root))};
+   g_assert_cmpstr(gtk_label_get_text(t_scrub.p_elapsed), ==, "0:00");
+   gtk_range_set_value(GTK_RANGE(p_seek), 0.5);
+   g_assert_true(ggtest_wait_until(_scrubbed, &t_scrub, 5 * G_USEC_PER_SEC));
+   g_assert_cmpfloat_with_epsilon(gtk_range_get_value(GTK_RANGE(p_seek)), 0.5,
+                                  0.02);
+   video_view_action(p_view, "video-back");
+   g_assert_true(ggtest_wait_until(_rewound, p_seek, 5 * G_USEC_PER_SEC));
+   g_object_unref(t_scrub.p_first);
+   video_view_delete(p_view);
+   g_object_unref(p_clip);
+}
+
 static void
 test_playback(void) {
    GSettings *p_settings = g_settings_new(GGAZE_SETTINGS_SCHEMA_ID);
@@ -106,7 +144,9 @@ test_playback(void) {
                    "audio-volume-high-symbolic");
    video_view_action(p_view, "video-mute");
    video_view_action(p_view, "video-faster");
-   g_assert_cmpstr(gtk_button_get_label(GTK_BUTTON(p_rate)), ==, "1.25×");
+   char *c_rate = g_strdup_printf("%.2f×", 1.25);
+   g_assert_cmpstr(gtk_button_get_label(GTK_BUTTON(p_rate)), ==, c_rate);
+   g_free(c_rate);
    video_view_action(p_view, "video-slower");
    g_assert_cmpstr(gtk_button_get_label(GTK_BUTTON(p_rate)), ==, "1×");
    video_view_action(p_view, "video-next-frame");
@@ -116,9 +156,6 @@ test_playback(void) {
    video_view_action(p_view, "video-play");
    g_assert_true(ggtest_wait_until(_moved, p_seek, 5 * G_USEC_PER_SEC));
    video_view_action(p_view, "video-play");
-   gtk_range_set_value(GTK_RANGE(p_seek), 0.5);
-   video_view_action(p_view, "video-back");
-   g_assert_true(ggtest_wait_until(_rewound, p_seek, 5 * G_USEC_PER_SEC));
    video_view_action(p_view, "video-autoplay");
    g_assert_true(g_settings_get_boolean(p_settings, "video-autoplay"));
    video_view_open(p_view, p_clip);
@@ -258,6 +295,7 @@ main(int i_argc, char **c_argv) {
    }
    g_test_add_func("/video_view/controls", test_controls);
    g_test_add_func("/video_view/playback", test_playback);
+   g_test_add_func("/video_view/scrub", test_scrub);
    g_test_add_func("/video_view/save", test_save);
    g_test_add_func("/video_view/error", test_error);
    return (g_test_run());
