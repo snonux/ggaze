@@ -101,6 +101,20 @@ The **KISS** part — things gthumb has that ggaze deliberately drops:
 
 ### Batch JPEG export
 
+With GEGL, mark JPEGs with `v` or `Ctrl+a`, open one and enable a preset
+with `a` then `1`–`8`. Press `Ctrl+Shift+s` (**Batch enhance JPEGs…** in
+`F10`). Check the photo count, skipped count and presets, then press
+`Enter`. The batch uses the active strengths, omits crop and rotation
+including straightening, and writes full-size `-enhanced` copies. With no
+marks it uses the current JPEG. Both `.jpg` and `.jpeg` qualify, regardless
+of case. Existing files are kept. `Esc` cancels or stops after the current
+file. The edit in the panel stays as it was, including any unsaved changes.
+
+To reuse the last presets you saved with `s` or the Save prompt in this
+window, press `Shift+a` on another image. This replaces its active presets
+and keeps its own crop, rotation and straightening. Press `u` in the panel
+to undo the change, or `s` to save a copy.
+
 Builds with LibRaw and GEGL offer **Export RAW to JPEG…** in `F10`.
 
 1. Reveal the RAW files first. Mark individual images with `v`, a range
@@ -218,6 +232,10 @@ the table in `shortcuts.c` binds is not written here.
 | `v`            | toggle mark on the highlighted / current image |
 | `Shift+v`      | range-mark from last mark to current (says so when there is no mark to start from) |
 | `Ctrl+a`       | mark all images in the current listing, respecting the filename filter |
+| `Ctrl+m` | toggle marked images only in the grid and large view |
+| `Alt+1`, `Alt+2`, `Alt+3`, `Alt+4`, `Alt+5`, `Alt+6`, `Alt+7`, `Alt+8`, `Alt+9` | move marks or the current photo directly to that numbered destination |
+| `Shift+a` | apply the last saved presets and strengths (GEGL) |
+| `Ctrl+Shift+s` | batch enhance JPEGs with the active presets (GEGL) |
 | `y` / `Ctrl+c` | copy image (or the marked images) to clipboard |
 | `g` / `Home`   | first image |
 | `Shift+g` / `End` | last image |
@@ -266,7 +284,8 @@ the table in `shortcuts.c` binds is not written here.
 
 `Esc` closes the active prompt or loupe, stops a slideshow, cancels
 crop or straighten, closes the edit panel while keeping the edit, leaves
-fullscreen, clears an applied filter or marks, returns to the grid, then
+fullscreen, clears the name filter, then marked-only mode, then marks,
+returns to the grid, then
 goes up one folder per press. It stops at the folder you opened.
 `Backspace` keeps marks. Use `q` or close the window to quit.
 
@@ -532,6 +551,16 @@ image updates the histogram as soon as the new texture is available.
 
 - **Marks** are a lightweight multi-select, shared by grid and large views.
   Toggle with `v`, range with `V`, all with `Ctrl+a`, clear with `Esc`.
+- **Review** with `Ctrl+m`. Folders disappear and both views show only
+  marked photos matching the current name filter. Unmark one with `v` to
+  remove it from the review. Press `Ctrl+m` again to leave the review,
+  even after removing the last mark. Marks hidden by the name filter
+  still count for move, trash and export.
+- **Direct moves** use `Alt+1` through `Alt+9` in destination order.
+  Press `,`, `Ctrl+2`, then `Alt+1` in Preferences to add a destination.
+  Use `./Keep` or `./Picks/Print` to create subfolders beside the source
+  images, or an absolute path for one fixed folder. Relative paths require
+  the leading `./` and reject empty components, `.`, `..` and symlinks.
 - **`m` → move popup**: a small popover listing the configured destinations.
   Each entry shows an auto-assigned hotkey in order — `1`, `2`, `3` … (then `0`,
   then `a`-`z`). Example:

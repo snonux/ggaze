@@ -253,7 +253,7 @@ src/gridview.{c,h}    GgazeGrid (thumbnail overview; intent signals, no window a
 src/search-list.{c,h} shared fuzzy filtering and rows for keyboard help and F10
 src/shortcuts.{c,h}   the ONE key table: bindings, ? help, header tooltips, menu labels, mode-scoped keys (panel/crop/straighten) + hint lines
 src/popup_list.{c,h}  shared hotkey list popover (e / ! / m)
-src/raw-export.{c,h} optional batch DNG/RAF to JPEG dialog, preset snapshot and serial queue
+src/batch-export.{c,h} optional batch JPEG enhancement and DNG/RAF export dialog, preset snapshot and serial queue
 src/save-gate.{c,h}   Save/Discard/Cancel prompt gate (async Save)
 src/delete-confirm.{c,h} permanent-delete confirm: several marked images, or one that is not the image on screen
 src/dialog-util.{c,h} alert-dialog toplevel lookup shared by the dialog modules

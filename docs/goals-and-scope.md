@@ -24,7 +24,9 @@
 7. **Triage by moving.** Mark any number of pictures and send them to a
    configured destination folder with `m` → a quick popup whose entries each
    carry an auto-assigned hotkey. Destinations are user-configurable (an
-   ordered list of name → path pairs).
+   ordered list of name → path pairs). Use `Alt+1` through `Alt+9` to move
+   directly. Use `./Keep` for a subfolder in each shoot and `Ctrl+m` to
+   review just the marked photos.
 8. **Modern formats.** PNG, JPEG, GIF, WebP, plus JPEG XL / AVIF / HEIF.
    Optional LibRaw support adds DNG and RAF. With GEGL enabled,
    `Ctrl+e` exports the marked RAW photos as full-size JPEGs.
@@ -81,8 +83,8 @@
   Dedicated sensor controls and per-camera tuning are out of scope.
 - **Library / catalog / albums / tags.** That is beets-for-photos, not this.
 - **Cloud / network sources.** Local files only.
-- **General batch processing.** ggaze can export a selection of RAW files
-  as JPEGs with optional shared presets. Use the `!` runner or an external
+- **General batch processing.** ggaze can enhance selected JPEGs with
+  shared presets and export RAW files to JPEG. Use the `!` runner or an external
   tool for bulk resizing and other conversions.
 - **GEGL as a hard dependency.** It stays an optional feature; a minimal build
   is a plain fast viewer.

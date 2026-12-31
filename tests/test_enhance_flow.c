@@ -2171,6 +2171,32 @@ test_filter_dirty_preview(void) {
 }
 
 static void
+test_marked_only_dirty_preview(void) {
+   static const char *const c_two[] = {"plain.jpg", "rot6.jpg", NULL};
+   DirtyFixture             fx      = {0};
+   fixture_open_clean(&fx, "ggaze-marked-XXXXXX", c_two);
+   mark_file_and_return(&fx, "rot6.jpg");
+   fixture_make_dirty(&fx);
+   fire(fx.p_win, "win.marked-only");
+   answer_prompt(&fx, "Cancel");
+   assert_showing(fx.p_win, "plain.jpg");
+   g_assert_true(ggaze_window_enhance_is_dirty(fx.p_win));
+   fire(fx.p_win, "win.mark");
+   fire(fx.p_win, "win.marked-only");
+   assert_showing(fx.p_win, "Marked only");
+   fire(fx.p_win, "win.mark");
+   answer_prompt(&fx, "Cancel");
+   assert_marked_count(fx.p_win, 2);
+   g_assert_true(ggaze_window_enhance_is_dirty(fx.p_win));
+   fire(fx.p_win, "win.mark");
+   answer_prompt(&fx, "Discard");
+   assert_marked_count(fx.p_win, 1);
+   assert_showing(fx.p_win, "rot6.jpg");
+   g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win));
+   fixture_teardown(&fx);
+}
+
+static void
 test_filter_no_match_save(void) {
    DirtyFixture fx = {0};
    fixture_open(&fx, "ggaze-enhance-filter-save-XXXXXX");
@@ -2360,6 +2386,23 @@ test_move_while_dirty_cancel_then_discard(void) {
 
    DirtyFixture fx = {0}; /* the window reads destinations at construction */
    fixture_open(&fx, "ggaze-enhance-move-XXXXXX");
+
+   fire(fx.p_win, "win.move-1");
+   answer_prompt(&fx, "Cancel");
+   g_assert_true(ggaze_window_enhance_is_dirty(fx.p_win));
+   g_assert_false(file_exists_in(c_dest, "plain.jpg"));
+   assert_ref_settled(&fx);
+
+   /* Reordering destinations behind a prompt must not redirect a move. */
+   fire(fx.p_win, "win.move-1");
+   set_one_destination("new first row", "./Other");
+   answer_prompt(&fx, "Discard");
+   g_assert_true(file_exists_in(fx.c_dir, "plain.jpg"));
+   g_assert_false(file_exists_in(fx.c_dir, "Other/plain.jpg"));
+   set_one_destination("dest one", c_dest);
+   g_clear_object(&fx.p_orig);
+   g_clear_object(&fx.p_mod);
+   fixture_make_dirty(&fx);
 
    click_move_row(&fx);
    answer_prompt(&fx, "Cancel");
@@ -6784,6 +6827,8 @@ add_feature_tests(void) {
                    test_grid_select_gates_dirty_enhance);
    g_test_add_func("/enhance_flow/filter_dirty_preview",
                    test_filter_dirty_preview);
+   g_test_add_func("/enhance_flow/marked_only_dirty_preview",
+                   test_marked_only_dirty_preview);
    g_test_add_func("/enhance_flow/filter_no_match_save",
                    test_filter_no_match_save);
    g_test_add_func("/enhance_flow/close_request_gates_dirty_enhance",

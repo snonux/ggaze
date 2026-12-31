@@ -595,6 +595,13 @@ test_key_gaps_closed(void) {
       GdkModifierType e_mods;
       const char     *c_action;
    } GLOBAL[] = {
+      {GDK_KEY_m, GDK_CONTROL_MASK, "win.marked-only"},
+      {GDK_KEY_1, GDK_ALT_MASK, "win.move-1"},
+      {GDK_KEY_9, GDK_ALT_MASK, "win.move-9"},
+#if GGAZE_HAVE_GEGL
+      {GDK_KEY_A, GDK_SHIFT_MASK, "win.repeat-enhance"},
+      {GDK_KEY_S, GDK_CONTROL_MASK | GDK_SHIFT_MASK, "win.jpeg-export"},
+#endif
       {GDK_KEY_y, 0, "win.copy"},
       {GDK_KEY_b, GDK_CONTROL_MASK, "win.page-up"},
       {GDK_KEY_f, GDK_CONTROL_MASK, "win.page-down"},

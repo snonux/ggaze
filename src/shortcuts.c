@@ -57,6 +57,10 @@ typedef struct {
 #define _PANEL_HINT(hint, rank)                                                \
    .u_hints = _PANEL, .c_hint = (hint), .u_rank = (rank)
 
+#define _MOVE_ROW(n)                                                           \
+   {GDK_KEY_##n, GDK_ALT_MASK, "win.move-" #n,                                 \
+    "Move marked/current directly to destination " #n, "Files"}
+
 /* One preset digit: scoped to the open panel (the cards are its GUI), so a
  * digit with the panel closed does nothing edit-related. */
 #define _PRESET_ROW(key, n)                                                    \
@@ -203,6 +207,9 @@ static const ShortcutEntry SHORTCUTS[] = {
     .c_label = "Mark range"},
    {GDK_KEY_a, GDK_CONTROL_MASK, "win.mark-all", "Mark all",
     "Selection (marks)"},
+   {GDK_KEY_m, GDK_CONTROL_MASK, "win.marked-only",
+    "Toggle showing only marked images", "Selection (marks)",
+    .c_label = "Show marked only"},
    /* Files */
    {GDK_KEY_o, 0, "win.open", "Open image", "Files"},
    {GDK_KEY_o, GDK_CONTROL_MASK, "win.open", "Open image", "Files"},
@@ -216,6 +223,15 @@ static const ShortcutEntry SHORTCUTS[] = {
    {GDK_KEY_exclam, 0, "win.run-script", "Run a configured shell script",
     "Files"},
    {GDK_KEY_m, 0, "win.move", "Move marked/current to a destination", "Files"},
+   _MOVE_ROW(1),
+   _MOVE_ROW(2),
+   _MOVE_ROW(3),
+   _MOVE_ROW(4),
+   _MOVE_ROW(5),
+   _MOVE_ROW(6),
+   _MOVE_ROW(7),
+   _MOVE_ROW(8),
+   _MOVE_ROW(9),
    {GDK_KEY_d, 0, "win.trash", "Trash", "Files"},
    {GDK_KEY_Delete, 0, "win.trash", "Trash", "Files"},
    {GDK_KEY_D, GDK_SHIFT_MASK, "win.delete", "Delete permanently", "Files"},
@@ -269,6 +285,14 @@ static const ShortcutEntry SHORTCUTS[] = {
     "Open / close the edit panel (presets, crop, straighten, rotate, save)",
     "Edit panel", _PANEL_HINT(SHORTCUTS_HINT_CLOSE, 90),
     .c_label = "Edit panel"},
+#if GGAZE_HAVE_GEGL
+   {GDK_KEY_A, GDK_SHIFT_MASK, "win.repeat-enhance",
+    "Repeat the last saved presets and strengths on this photo", "Edit panel",
+    .c_label = "Repeat last saved presets"},
+   {GDK_KEY_S, GDK_CONTROL_MASK | GDK_SHIFT_MASK, "win.jpeg-export",
+    "Batch enhance marked JPEGs with active presets at full size", "Edit panel",
+    .c_label = "Batch enhance JPEGs…"},
+#endif
    _PRESET_ROW(GDK_KEY_1, 1),
    _PRESET_ROW(GDK_KEY_2, 2),
    _PRESET_ROW(GDK_KEY_3, 3),

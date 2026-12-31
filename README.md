@@ -56,6 +56,10 @@ a result and `Enter` to run it. `Esc` closes the menu or help.
 | `Space` | hold to see the original at the same zoom and pan, release to see your edit |
 | `Alt+s`, `Alt+d`, `Alt+c` | save, discard or cancel in the unsaved edits dialog |
 | `v`, `Shift+v`, `Ctrl+a` | mark, range-mark, mark all |
+| `Ctrl+m` | review only marked photos, press again to return |
+| `Alt+1`–`Alt+9` | move marks or the current photo directly to a configured destination |
+| `Shift+a` | repeat the last saved presets and strengths on this photo (GEGL) |
+| `Ctrl+Shift+s` | batch enhance JPEGs with the active presets (GEGL) |
 | `Ctrl+e` | export marked DNG and RAF photos to JPEG (LibRaw and GEGL) |
 | `d` / `Delete` | trash the marked images (else the current one) to `.Trash`; `u` undoes it |
 | `Shift+d` | delete permanently (asks first, unless it is just the image on screen) |
@@ -73,6 +77,30 @@ toggles fit ↔ 100%, middle-click toggles fullscreen.
 See the [interaction guide](docs/ui-and-interactions.md) for all shortcuts
 and gestures. The key section in `man ggaze` comes from the program's own
 shortcut table.
+
+## Sort and enhance a shoot
+
+Press `,` for Preferences, `Ctrl+2` for Commands and `Alt+1` to add a move
+destination. Name it **Keep** and enter `./Keep` for the folder. As the
+first destination it gets `Alt+1` in the viewer. ggaze creates a Keep
+subfolder in each shoot as needed. Use an absolute path for a fixed folder.
+
+Mark keepers with `v`, then press `Ctrl+m` to review them. Press `v` again
+to drop a photo from the review. Press `m` to see the destinations or
+`Alt+1` to move the whole marked set straight to Keep. With no marks,
+the shortcut moves just the current photo. Outside the edit panel, `u`
+undoes the last move in this folder.
+
+For a batch edit, mark the JPEGs first. Open one and press `a`, then `2`
+for Brightness. Adjust with `h` and `l`, then press `Ctrl+Shift+s` and
+`Enter` to save full-size copies beside the originals. The dialog lists
+the presets and the number of eligible photos. `Esc` stops after the
+current file. A filename filter can hide marked photos, which still count
+for batch edits and moves.
+
+To edit one photo at a time, save a copy with `s`, browse to another
+photo and press `Shift+a` to reuse those presets. Both methods leave crop,
+rotation and straightening specific to each photo.
 
 ## Working with camera RAW files
 

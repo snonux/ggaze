@@ -260,7 +260,7 @@ test_menu_offers_refresh(void) {
    static const char *const ALSO[] = {
       "win.zoom-in", "win.zoom-out", "win.zoom-reset", "win.mark",
       "win.first",   "win.last",     "win.mark-range", "win.parent-folder",
-      "win.about",   "win.filter",   "win.loupe",
+      "win.about",   "win.filter",   "win.loupe",      "win.marked-only",
    };
    for (gsize u = 0; u < G_N_ELEMENTS(ALSO); u++) {
       g_assert_true(menu_has_action(p_menu, ALSO[u]));
@@ -271,9 +271,10 @@ test_menu_offers_refresh(void) {
     * without GEGL listed all nine, and each answered only that it could
     * not do it. */
    static const char *const EDIT[] = {
-      "win.enhance",     "win.crop",      "win.straighten",
-      "win.rotate-ccw",  "win.rotate-cw", "win.enhance-save",
-      "win.edit-revert", "win.edit-undo", "win.edit-redo",
+      "win.enhance",     "win.crop",           "win.straighten",
+      "win.rotate-ccw",  "win.rotate-cw",      "win.enhance-save",
+      "win.edit-revert", "win.edit-undo",      "win.edit-redo",
+      "win.jpeg-export", "win.repeat-enhance",
    };
    for (gsize u = 0; u < G_N_ELEMENTS(EDIT); u++) {
       g_assert_cmpint(menu_has_action(p_menu, EDIT[u]), ==,
@@ -996,6 +997,113 @@ open_named_pair(char **pc_dir) {
    return (p_win);
 }
 
+static void
+test_marked_only(void) {
+   char        *c_dir    = NULL;
+   GgazeWindow *p_win    = open_named_pair(&c_dir);
+   GtkWindow   *p_window = GTK_WINDOW(p_win);
+   GtkStack    *p_stack  = ggaze_window_get_stack(p_win);
+   ggtest_fire(p_win, "win.mark");
+   ggtest_fire(p_win, "win.next");
+   ggtest_fire(p_win, "win.marked-only");
+   g_assert_nonnull(strstr(gtk_window_get_title(p_window), "a.jpg"));
+   g_assert_nonnull(strstr(gtk_window_get_title(p_window), "1/1"));
+   g_assert_nonnull(strstr(gtk_window_get_title(p_window), "Marked only"));
+   ggtest_fire(p_win, "win.back");
+   g_assert_nonnull(strstr(gtk_window_get_title(p_window), "1 marked"));
+   g_assert_nonnull(strstr(gtk_window_get_title(p_window), "1/2"));
+   ggtest_fire(p_win, "win.marked-only");
+   ggtest_fire(p_win, "win.mark");
+   g_assert_cmpstr(gtk_stack_get_visible_child_name(p_stack), ==, "empty");
+   ggtest_fire(p_win, "win.marked-only");
+   g_assert_cmpstr(gtk_stack_get_visible_child_name(p_stack), ==, "grid");
+   gtk_window_destroy(p_window);
+   ggtest_drain_main(50);
+   ggtest_cleanup_temp_dir(c_dir);
+}
+
+#if GGAZE_HAVE_GEGL
+/* Compare with the full-resolution single-file encoder at the selected
+ * strength. A plain re-encode or a transferred rotation must fail. */
+static void
+assert_batch_brightness(GFile *p_src, GFile *p_out, GFile *p_dir) {
+   GFile    *p_ref = g_file_get_child(p_dir, "reference.jpg");
+   Enhancer *p_e   = enhancer_new();
+   gdouble   d_strength[GGAZE_ENHANCE_MAX_PRESETS];
+   enhancer_default_strengths(enhancer_get_presets(p_e), d_strength);
+   d_strength[1] = 0.6;
+   GPtrArray *p_presets =
+      enhancer_presets_resolve(enhancer_get_presets(p_e), d_strength);
+   GeglBuffer *p_input = enhancer_load(p_src, NULL);
+   g_assert_nonnull(p_input);
+   g_assert_true(enhancer_export_chain(p_input, p_presets, GGAZE_ENHANCE_BIT(1),
+                                       NULL, p_ref, NULL));
+   GBytes *p_expected = g_file_load_bytes(p_ref, NULL, NULL, NULL);
+   GBytes *p_got      = g_file_load_bytes(p_out, NULL, NULL, NULL);
+   g_assert_true(g_bytes_equal(p_expected, p_got));
+   g_bytes_unref(p_expected);
+   g_bytes_unref(p_got);
+   g_object_unref(p_input);
+   g_ptr_array_unref(p_presets);
+   enhancer_delete(p_e);
+   g_object_unref(p_ref);
+}
+
+static void
+test_jpeg_batch(void) {
+   char *c_dir = g_dir_make_tmp("ggaze-jpeg-XXXXXX", NULL);
+   copy_fixture(c_dir, "plain.jpg");
+   copy_fixture(c_dir, "rot6.jpg");
+   copy_fixture(c_dir, "small.png");
+   GFile       *p_dir    = g_file_new_for_path(c_dir);
+   GFile       *p_src    = g_file_get_child(p_dir, "plain.jpg");
+   GFile       *p_old    = g_file_get_child(p_dir, "plain-enhanced.jpg");
+   GFile       *p_new    = g_file_get_child(p_dir, "plain-enhanced-1.jpg");
+   GFile       *p_other  = g_file_get_child(p_dir, "rot6-enhanced.jpg");
+   GFile       *p_skip   = g_file_get_child(p_dir, "small-enhanced.png");
+   GgazeWindow *p_win    = new_window();
+   GtkWindow   *p_parent = GTK_WINDOW(p_win);
+   ggaze_window_open(p_win, p_src);
+   wait_for_load(p_win);
+   ggtest_fire(p_win, "win.mark-all");
+   ggtest_fire(p_win, "win.jpeg-export");
+   g_assert_null(ggtest_find_dialog(p_parent, "Export (Enter)"));
+   ggtest_fire(p_win, "win.enhance");
+   ggtest_fire(p_win, "win.enhance-2");
+   ggtest_fire(p_win, "win.edit-strength-up");
+   ggtest_fire(p_win, "win.rotate-cw");
+   ggtest_drain_main(200);
+   g_assert_true(ggaze_window_enhance_is_dirty(p_win));
+   g_assert_true(
+      g_file_set_contents(g_file_peek_path(p_old), "keep", -1, NULL));
+   ggtest_fire(p_win, "win.jpeg-export");
+   g_assert_true(ggtest_click_dialog_button(p_parent, "Cancel (Esc)"));
+   g_assert_false(g_file_query_exists(p_new, NULL));
+   ggtest_fire(p_win, "win.jpeg-export");
+   g_assert_true(ggtest_click_dialog_button(p_parent, "Export (Enter)"));
+   g_assert_true(ggtest_click_dialog_button(p_parent, "Close (Esc)"));
+   g_assert_true(g_file_query_exists(p_new, NULL));
+   g_assert_true(g_file_query_exists(p_other, NULL));
+   g_assert_false(g_file_query_exists(p_skip, NULL));
+   assert_batch_brightness(p_src, p_new, p_dir);
+   char *c_contents = NULL;
+   g_assert_true(
+      g_file_load_contents(p_old, NULL, &c_contents, NULL, NULL, NULL));
+   g_assert_cmpstr(c_contents, ==, "keep");
+   g_free(c_contents);
+   g_assert_true(ggaze_window_enhance_is_dirty(p_win));
+   gtk_window_destroy(p_parent);
+   ggtest_drain_main(250);
+   g_object_unref(p_skip);
+   g_object_unref(p_other);
+   g_object_unref(p_new);
+   g_object_unref(p_old);
+   g_object_unref(p_src);
+   g_object_unref(p_dir);
+   ggtest_cleanup_temp_dir(c_dir);
+}
+#endif
+
 static GtkWidget *
 filter_title_widget(GgazeWindow *p_win) {
    GtkWidget *p_bar = gtk_window_get_titlebar(GTK_WINDOW(p_win));
@@ -1195,6 +1303,10 @@ main(int i_argc, char **c_argv) {
                    test_enhance_a_is_safe_with_and_without_gegl);
    g_test_add_func("/window/menu_focus", test_menu_focus);
    g_test_add_func("/window/name_filter_prompt", test_name_filter_prompt);
+   g_test_add_func("/window/marked_only", test_marked_only);
+#if GGAZE_HAVE_GEGL
+   g_test_add_func("/window/jpeg_batch", test_jpeg_batch);
+#endif
    g_test_add_func("/window/name_filter_empty", test_name_filter_empty);
    return (g_test_run());
 }

@@ -704,6 +704,37 @@ test_move_empty_no_destinations(void) {
    reset_destinations();
 }
 
+static void
+test_direct_move(void) {
+   GFile      *p_plain   = NULL;
+   char       *c_dir     = setup_dir_with_three(&p_plain);
+   const char *c_names[] = {"Later", "Keep"};
+   const char *c_paths[] = {"./Later", "./Keep"};
+   set_destinations(c_names, c_paths, 2);
+   GgazeWindow *p_win = new_window();
+   ggaze_window_open(p_win, p_plain);
+   ggtest_fire(p_win, "win.mark");
+   ggtest_fire(p_win, "win.next");
+   ggtest_fire(p_win, "win.mark");
+   ggtest_fire(p_win, "win.move-9");
+   g_assert_true(path_exists(c_dir, "plain.jpg"));
+   ggtest_fire(p_win, "win.move-2");
+   g_assert_null(find_move_popover(p_win));
+   ggtest_drain_main(300);
+   g_assert_true(path_exists(c_dir, "Keep/plain.jpg"));
+   g_assert_true(path_exists(c_dir, "Keep/rot6.jpg"));
+   g_assert_true(path_exists(c_dir, "small.png"));
+   ggtest_fire(p_win, "win.undo");
+   ggtest_drain_main(300);
+   g_assert_true(path_exists(c_dir, "plain.jpg"));
+   g_assert_true(path_exists(c_dir, "rot6.jpg"));
+   g_object_unref(p_plain);
+   gtk_window_destroy(GTK_WINDOW(p_win));
+   ggtest_drain_main(100);
+   ggtest_cleanup_temp_dir(c_dir);
+   reset_destinations();
+}
+
 int
 main(int i_argc, char **c_argv) {
    g_test_init(&i_argc, &c_argv, NULL);
@@ -718,6 +749,7 @@ main(int i_argc, char **c_argv) {
       return (77);
    }
    g_test_add_func("/move/current_no_marks", test_move_current_no_marks);
+   g_test_add_func("/move/direct_move", test_direct_move);
    g_test_add_func("/move/multiple_marks", test_move_multiple_marks);
    g_test_add_func("/move/collision_suffix", test_move_collision_suffix);
    g_test_add_func("/move/then_undo", test_move_then_undo);

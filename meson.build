@@ -122,9 +122,6 @@ ggaze_extra_deps = []
 if raw_dep.found()
    ggaze_src += files('src/loader/backends/raw.c')
    ggaze_extra_deps += raw_dep
-   if gegl_dep.found()
-      ggaze_src += files('src/raw-export.c')
-   endif
 endif
 if jxl_dep.found()
    ggaze_src += files('src/loader/backends/jxl.c')
@@ -148,7 +145,7 @@ if gegl_dep.found()
    # none of it. streamread.c stays above: icc.c walks with it in every
    # build.
    ggaze_src += files('src/enhancer.c', 'src/enhancer-preview.c',
-      'src/enhance-ui.c', 'src/enhance-ctrl.c',
+      'src/enhance-ui.c', 'src/enhance-ctrl.c', 'src/batch-export.c',
       'src/tool-ctrl.c', 'src/edit-mode.c', 'src/loader/intact.c')
    ggaze_extra_deps += gegl_dep
    # lcms2 is babl's own dependency (babl-devel requires it), so a GEGL

@@ -452,6 +452,9 @@ skip the partial frame.
   launch (fullscreen is not restored)
 - `destinations`    — `a(ss)`: ordered array of `(name, path)` pairs for the
   `m` move popup. List order determines auto-assigned hotkeys (`1`, `2`, …).
+  The first nine also have direct `Alt+1` through `Alt+9` bindings.
+  An absolute path names a fixed directory. A path beginning with `./`
+  resolves under each source image's parent directory.
   Edited via the Preferences dialog (`,`) or `gsettings`.
 - `editors`          — `a(ss)`: ordered array of `(name, command)` pairs for
   the `e` open-in-external popup. Commands use a file placeholder

@@ -1299,7 +1299,7 @@ ggaze_grid_apply_selection(GgazeGrid *p_grid, GFile *p_target, GFile *p_from) {
    if (p_grid->p_nav == NULL) {
       return (FALSE);
    }
-   if (p_from == NULL) {
+   if (p_from == NULL || navigator_get_marked_only(p_grid->p_nav)) {
       return (navigator_set_current_file(p_grid->p_nav, p_target));
    }
 
@@ -1393,7 +1393,7 @@ _place_cell(GgazeGrid *p_grid, GHashTable *p_cells, GFile *p_file, guint u_pos,
 static GPtrArray *
 _wanted_files(GgazeGrid *p_grid, guint *p_folders) {
    GPtrArray *p_wanted = g_ptr_array_new();
-   if (p_grid->p_parent != NULL) {
+   if (p_grid->p_parent != NULL && !navigator_get_marked_only(p_grid->p_nav)) {
       g_ptr_array_add(p_wanted, p_grid->p_parent);
    }
    guint u_dirs = navigator_get_subdir_count(p_grid->p_nav);
@@ -1565,8 +1565,9 @@ _on_nav_changed(Navigator *p_nav, guint u_flags, gpointer p_data) {
    if (p_grid->p_nav == NULL) {
       return;
    }
-   if ((u_flags & GGAZE_NAV_MARKS) != 0 &&
-       navigator_get_mark_count(p_nav) == 0) {
+   if (navigator_get_marked_only(p_nav) ||
+       ((u_flags & GGAZE_NAV_MARKS) != 0 &&
+        navigator_get_mark_count(p_nav) == 0)) {
       /* Esc clears marks without moving. Forget the run before the next
        * Shift move can restore it or a plain move can undo a fresh mark. */
       g_clear_object(&p_grid->p_ext_anchor);
@@ -1874,7 +1875,7 @@ ggaze_grid_set_parent_folder(GgazeGrid *p_grid, GFile *p_parent) {
 guint
 ggaze_grid_get_folder_count(GgazeGrid *p_grid) {
    g_return_val_if_fail(GGAZE_IS_GRID(p_grid), 0);
-   if (p_grid->p_nav == NULL) {
+   if (p_grid->p_nav == NULL || navigator_get_marked_only(p_grid->p_nav)) {
       return (0);
    }
    return (navigator_get_subdir_count(p_grid->p_nav) +

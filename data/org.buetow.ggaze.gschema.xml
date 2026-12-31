@@ -96,7 +96,7 @@
       <key name="destinations" type="a(ss)">
          <default>[]</default>
          <summary>Move destinations</summary>
-         <description>Ordered (name, path) pairs for the `m` move popup; order = hotkey order.</description>
+         <description>Ordered (name, path) pairs for the m popup and Alt+1 through Alt+9. Paths can be absolute or relative to each photo's folder, such as ./Keep.</description>
       </key>
 
       <key name="editors" type="a(ss)">

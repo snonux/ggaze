@@ -175,7 +175,9 @@ together.
   performs `g_file_move` for a set of `GFile*` into a chosen destination, with
   collision suffixing. Records the last move (paths + dest) so `u` can move
   them back. Exposes `mover_get_dests` (ordered, for the popup + hotkey
-  assignment). Destinations, programs and scripts use `SettingsPair`.
+  assignment). A relative destination such as `./Keep` starts at the
+  source file's parent. Each component must be a real directory or be
+  created successfully. Destinations, programs and scripts use `SettingsPair`.
 - **opener** — `opener_get_progs` supplies the configured programs.
   `opener_launch` constructs an argument vector for `GSubprocess`,
   expanding `%f` to the current file's path.
@@ -269,7 +271,9 @@ key 'D' → confirm multiple files or a single mark away from current
 key 'm' → window shows move popup (GtkPopover)
         → mover_get_dests(mover) → configured destinations
         → popup assigns hotkeys 1..9,0,a.. by list order
-key '2' → mover_move(mover, marked_paths, dests[1], &err)
+key '2' or direct Alt+2 → capture the files and destination
+        → check for unsaved edits and confirm the destination is unchanged
+        → mover_move(mover, marked_paths, dests[1], &err)
         → g_file_move each (rename/copy+delete), collision-suffix
         → navigator_mark_removed(each) → dims the entries (mirrors trash;
           stays listed) and clears their marks → emits 'changed'
@@ -358,11 +362,12 @@ four-entry texture cache. It skips DNG and RAF neighbours so background
 sensor development cannot delay the next visible photo. Grid thumbnails
 still use the camera preview when available.
 
-### Batch RAW export
+### Batch JPEG enhancement and RAW export
 
-`Ctrl+e` captures the marked files or current image once. The modal
-`raw-export` dialog keeps local DNG and RAF paths and a snapshot of the
-resolved preset graphs. The user can opt into those presets. Each worker
+`Ctrl+Shift+s` and `Ctrl+e` capture the marked files or current image once.
+The modal `batch-export` dialog keeps eligible paths and a snapshot of
+the resolved preset graphs. JPEG enhancement requires active presets.
+For DNG and RAF export, the user can opt into those presets. Each worker
 gets one image, an identity transform and its own reserved JPEG name.
 An empty preset mask writes the developed buffer directly. Completions
 update the progress bar and start the next file on the main thread.

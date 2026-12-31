@@ -63,6 +63,9 @@ the starting folder. `q` or closing the window quits.
 - `m` → popup of **configured** destinations, each with an auto-assigned
   hotkey (`1`, `2`, …). Press the hotkey to move the marked set there.
 - Destinations = ordered `a(ss)` list of name → path pairs in GSettings.
+- `Alt+1` through `Alt+9` move directly to the corresponding rows.
+  A path such as `./Keep` resolves beside each source photo.
+- `Ctrl+m` toggles a marked-only view within the filename filter.
 - Outside the edit panel, `u` walks back up to 64 trash batches and the
   most recent move in the current folder session.
 
@@ -81,6 +84,9 @@ the starting folder. `q` or closing the window quits.
 
 ## Quick enhance (GEGL, optional)
 
+- `Shift+a` repeats the last saved presets and strengths in the window.
+  `Ctrl+Shift+s` applies active presets to marked JPEGs as full-size copies.
+  Both leave crop, rotation and straightening specific to each photo.
 - `a` → the **edit panel** beside the image, the one home of every edit:
   presets (auto-assigned hotkeys `1`-`8`, live only while it is open,
   preview thumbnails), crop / straighten / rotate buttons, save and revert;
@@ -178,6 +184,8 @@ Decisions made during planning. Newest first.
 
 | # | Date       | Decision                                                                 | Rationale                         |
 |---|------------|--------------------------------------------------------------------------|-----------------------------------|
+| 67 | 2026-12-31 | `Shift+a` repeats the last saved presets. `Ctrl+Shift+s` applies active presets to JPEG copies. | Share colour and detail adjustments while preserving each photo's framing. |
+| 66 | 2026-12-31 | Review marks with `Ctrl+m`. Move directly with `Alt+1` through `Alt+9`. Allow `./Keep` relative to the source. | Reuse a destination list across shoots. |
 | 65 | 2026-12-27 | `Ctrl+e` exports marked DNG and RAF files serially. Optionally apply current presets at their selected strengths. Keep crop and orientation edits local to the current photo. | Process a whole shoot with bounded working memory and preserve individual framing. |
 | 64 | 2026-12-27 | Optional LibRaw 0.21+ develops DNG and RAF into sRGB. Use embedded previews for thumbnails when available. Opening either format explicitly reveals RAW pairs in the current folder session. | Browse camera folders quickly, inspect individual RAW files and save GEGL edits as separate JPEGs. |
 | 63 | 2026-12-27 | Show shortcuts on controls. Keep `Esc` as Back and `q` as Quit. Prioritize visible thumbnails. Use `z` for the loupe and hold `Space` to compare at the current zoom. | Keep keyboard controls discoverable and the selected detail in view when judging edits. |

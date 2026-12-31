@@ -132,6 +132,21 @@ delete_now(Fx *p_fx, GList *p_files) {
 
 /* --- tests --------------------------------------------------------------- */
 
+/* The mark set can grow while a trash operation is in flight. Once the
+ * filter has selected the next marked photo, do not advance a second time. */
+static void
+test_trash_marked_only(void) {
+   Fx fx = {0};
+   fx_setup(&fx);
+   GFile *p_a = nav_file(&fx, 0);
+   GFile *p_b = nav_file(&fx, 1);
+   navigator_mark_all(fx.p_nav);
+   navigator_set_marked_only(fx.p_nav, TRUE);
+   trash_now(&fx, p_a);
+   g_assert_true(g_file_equal(navigator_get_current(fx.p_nav), p_b));
+   fx_teardown(&fx);
+}
+
 /* The window's `d` / `D`: the disk work runs on a worker and is applied
  * from the main loop -- here by the flush -- file by file: dimmed, stepped
  * off, and reported once the set is through. A
@@ -1188,6 +1203,7 @@ main(int i_argc, char **c_argv) {
    g_test_add_func("/fileops/capture_targets", test_capture_targets);
    g_test_add_func("/fileops/trash_advances_and_reports",
                    test_trash_advances_and_reports);
+   g_test_add_func("/fileops/trash_marked_only", test_trash_marked_only);
    g_test_add_func("/fileops/delete_reports", test_delete_reports);
    g_test_add_func("/fileops/async_trash_and_delete",
                    test_async_trash_and_delete);

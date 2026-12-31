@@ -1,16 +1,17 @@
 /*:*
- * ggaze — export selected RAW photos one at a time
+ * ggaze — export selected JPEG or RAW photos one at a time
  *
  * Copyright (c) 2026 ggaze contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
  *:*/
 
-#include "raw-export.h"
+#include "batch-export.h"
 
 #include <gtk/gtk.h>
 
 #include "enhancer-gegl.h"
 #include "loader/loader.h"
+#include "navigator.h"
 
 /* Owned by the dialog. Each export holds the dialog and application
  * until its callback runs. No worker accesses a widget or the navigator. */
@@ -30,13 +31,13 @@ typedef struct {
    char           *c_error;
    gboolean        b_busy;
    gboolean        b_stop;
-} RawExport;
+} BatchExport;
 
-static void _next(RawExport *p_batch);
+static void _next(BatchExport *p_batch);
 
 static void
-_raw_export_delete(gpointer p_data) {
-   RawExport *p_batch = p_data;
+_batch_export_delete(gpointer p_data) {
+   BatchExport *p_batch = p_data;
    g_ptr_array_unref(p_batch->p_files);
    g_ptr_array_unref(p_batch->p_presets);
    g_free(p_batch->c_error);
@@ -45,13 +46,13 @@ _raw_export_delete(gpointer p_data) {
 }
 
 static void
-_set_label(RawExport *p_batch, char *c_text) {
+_set_label(BatchExport *p_batch, char *c_text) {
    gtk_label_set_text(p_batch->p_label, c_text);
    g_free(c_text);
 }
 
 static void
-_failed(RawExport *p_batch, GFile *p_src, const char *c_reason) {
+_failed(BatchExport *p_batch, GFile *p_src, const char *c_reason) {
    p_batch->u_failed++;
    if (p_batch->c_error == NULL) {
       char *c_name     = g_filename_display_basename(g_file_peek_path(p_src));
@@ -62,8 +63,8 @@ _failed(RawExport *p_batch, GFile *p_src, const char *c_reason) {
 
 static void
 _finished(GObject *p_src, GAsyncResult *p_res, gpointer p_data) {
-   RawExport *p_batch = p_data;
-   GError    *p_err   = NULL;
+   BatchExport *p_batch = p_data;
+   GError      *p_err   = NULL;
    if (!enhancer_export_chain_finish(p_res, &p_err)) {
       _failed(p_batch, G_FILE(p_src), p_err->message);
       g_clear_error(&p_err);
@@ -81,7 +82,7 @@ _finished(GObject *p_src, GAsyncResult *p_res, gpointer p_data) {
 }
 
 static void
-_complete(RawExport *p_batch) {
+_complete(BatchExport *p_batch) {
    guint u_total   = p_batch->p_files->len;
    p_batch->b_busy = FALSE;
    gtk_progress_bar_set_fraction(p_batch->p_bar,
@@ -98,7 +99,7 @@ _complete(RawExport *p_batch) {
 }
 
 static void
-_next(RawExport *p_batch) {
+_next(BatchExport *p_batch) {
    guint u_total = p_batch->p_files->len;
    while (!p_batch->b_stop && p_batch->u_done < u_total) {
       GFile *p_src = g_ptr_array_index(p_batch->p_files, p_batch->u_done);
@@ -132,17 +133,20 @@ _next(RawExport *p_batch) {
 static void
 _start(GtkButton *p_button, gpointer p_data) {
    (void)p_button;
-   RawExport *p_batch = p_data;
+   BatchExport *p_batch = p_data;
    if (p_batch->b_busy || p_batch->u_done != 0) {
       return;
    }
    p_batch->b_busy = TRUE;
-   if (!gtk_check_button_get_active(p_batch->p_apply)) {
+   if (p_batch->p_apply != NULL &&
+       !gtk_check_button_get_active(p_batch->p_apply)) {
       p_batch->u_mask = 0;
    }
    gtk_window_set_default_widget(p_batch->p_dialog, NULL);
    gtk_widget_set_visible(p_batch->p_start, FALSE);
-   gtk_widget_set_visible(GTK_WIDGET(p_batch->p_apply), FALSE);
+   if (p_batch->p_apply != NULL) {
+      gtk_widget_set_visible(GTK_WIDGET(p_batch->p_apply), FALSE);
+   }
    gtk_widget_set_visible(GTK_WIDGET(p_batch->p_bar), TRUE);
    gtk_button_set_label(p_batch->p_cancel, "Stop after this file (Esc)");
    _next(p_batch);
@@ -151,7 +155,7 @@ _start(GtkButton *p_button, gpointer p_data) {
 static gboolean
 _close(GtkWindow *p_dialog, gpointer p_data) {
    (void)p_dialog;
-   RawExport *p_batch = p_data;
+   BatchExport *p_batch = p_data;
    if (!p_batch->b_busy) {
       return (GDK_EVENT_PROPAGATE);
    }
@@ -167,7 +171,7 @@ _key(GtkEventControllerKey *p_keys, guint u_key, guint u_code,
    (void)p_keys;
    (void)u_code;
    (void)e_mods;
-   RawExport *p_batch = p_data;
+   BatchExport *p_batch = p_data;
    if (u_key != GDK_KEY_Escape) {
       return (GDK_EVENT_PROPAGATE);
    }
@@ -176,9 +180,10 @@ _key(GtkEventControllerKey *p_keys, guint u_key, guint u_code,
 }
 
 static void
-_build(RawExport *p_batch, guint u_skipped) {
+_build(BatchExport *p_batch, guint u_skipped, const char *c_edits) {
    GtkWindow *p_dialog = p_batch->p_dialog;
-   gtk_window_set_title(p_dialog, "Export RAW to JPEG");
+   gtk_window_set_title(p_dialog,
+                        c_edits ? "Batch enhance JPEGs" : "Export RAW to JPEG");
    gtk_window_set_modal(p_dialog, TRUE);
    gtk_window_set_destroy_with_parent(p_dialog, TRUE);
    GtkWidget *p_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 16);
@@ -193,16 +198,20 @@ _build(RawExport *p_batch, guint u_skipped) {
    gtk_label_set_max_width_chars(p_batch->p_label, 48);
    _set_label(p_batch,
               g_strdup_printf(
-                 "RAW photos to export — %u · Skipped — %u\n"
-                 "Save full-size -enhanced.jpg copies beside the originals. "
+                 "%s photos to export — %u · Skipped — %u\n"
+                 "%s%s%s"
+                 "Save full-size copies beside the originals. "
                  "Existing files are kept. Crop, rotation and straightening "
                  "are skipped.",
-                 p_batch->p_files->len, u_skipped));
+                 c_edits ? "JPEG" : "RAW", p_batch->p_files->len, u_skipped,
+                 c_edits ? "Apply " : "", c_edits ? c_edits : "",
+                 c_edits ? "\n" : ""));
    gtk_box_append(GTK_BOX(p_box), GTK_WIDGET(p_batch->p_label));
-   p_batch->p_apply = GTK_CHECK_BUTTON(
-      gtk_check_button_new_with_mnemonic("Apply active _presets (Alt+P)"));
-   gtk_widget_set_visible(GTK_WIDGET(p_batch->p_apply), p_batch->u_mask != 0);
-   gtk_box_append(GTK_BOX(p_box), GTK_WIDGET(p_batch->p_apply));
+   if (c_edits == NULL && p_batch->u_mask != 0) {
+      p_batch->p_apply = GTK_CHECK_BUTTON(
+         gtk_check_button_new_with_mnemonic("Apply active _presets (Alt+P)"));
+      gtk_box_append(GTK_BOX(p_box), GTK_WIDGET(p_batch->p_apply));
+   }
    p_batch->p_bar = GTK_PROGRESS_BAR(gtk_progress_bar_new());
    gtk_widget_set_visible(GTK_WIDGET(p_batch->p_bar), FALSE);
    gtk_box_append(GTK_BOX(p_box), GTK_WIDGET(p_batch->p_bar));
@@ -226,34 +235,44 @@ _build(RawExport *p_batch, guint u_skipped) {
 }
 
 GtkWindow *
-raw_export_new(GtkWindow *p_parent, GList *p_files, EnhanceCtrl *p_ctrl) {
-   GPtrArray *p_raws    = g_ptr_array_new_with_free_func(g_object_unref);
+batch_export_new(GtkWindow *p_parent, GList *p_files, EnhanceCtrl *p_ctrl,
+                 gboolean b_raw) {
+   GPtrArray *p_targets = g_ptr_array_new_with_free_func(g_object_unref);
    guint      u_skipped = 0;
    for (GList *p_it = p_files; p_it != NULL; p_it = p_it->next) {
-      GFile *p_file = p_it->data;
-      if (loader_raw_name(g_file_peek_path(p_file))) {
-         g_ptr_array_add(p_raws, g_object_ref(p_file));
+      GFile      *p_file = p_it->data;
+      const char *c_path = g_file_peek_path(p_file);
+      if (c_path != NULL &&
+          (b_raw ? loader_raw_name(c_path) : navigator_is_jpeg_name(c_path))) {
+         g_ptr_array_add(p_targets, g_object_ref(p_file));
       } else {
          u_skipped++;
       }
    }
-   if (p_raws->len == 0) {
-      g_ptr_array_unref(p_raws);
+   if (p_targets->len == 0) {
+      g_ptr_array_unref(p_targets);
       return (NULL);
    }
-   RawExport *p_batch = g_new0(RawExport, 1);
-   p_batch->p_dialog  = GTK_WINDOW(gtk_window_new());
-   p_batch->p_files   = p_raws;
-   p_batch->u_mask    = enhance_ctrl_get_mask(p_ctrl);
-   p_batch->p_presets = enhancer_presets_resolve(
+   BatchExport *p_batch = g_new0(BatchExport, 1);
+   p_batch->p_dialog    = GTK_WINDOW(gtk_window_new());
+   p_batch->p_files     = p_targets;
+   p_batch->u_mask      = enhance_ctrl_get_mask(p_ctrl);
+   p_batch->p_presets   = enhancer_presets_resolve(
       enhance_ctrl_get_presets(p_ctrl), enhance_ctrl_get_strengths(p_ctrl));
    GtkApplication *p_app = gtk_window_get_application(p_parent);
    if (p_app != NULL) {
       p_batch->p_app = g_object_ref(G_APPLICATION(p_app));
    }
    gtk_window_set_transient_for(p_batch->p_dialog, p_parent);
-   g_object_set_data_full(G_OBJECT(p_batch->p_dialog), "ggaze-raw-export",
-                          p_batch, _raw_export_delete);
-   _build(p_batch, u_skipped);
+   g_object_set_data_full(G_OBJECT(p_batch->p_dialog), "ggaze-batch-export",
+                          p_batch, _batch_export_delete);
+   char *c_edits = NULL;
+   if (!b_raw) {
+      c_edits = enhancer_describe_state(enhance_ctrl_get_presets(p_ctrl),
+                                        p_batch->u_mask,
+                                        enhance_ctrl_get_strengths(p_ctrl));
+   }
+   _build(p_batch, u_skipped, c_edits);
+   g_free(c_edits);
    return (p_batch->p_dialog);
 }

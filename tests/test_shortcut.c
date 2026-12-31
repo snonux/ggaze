@@ -466,10 +466,19 @@ test_fuzzy_search(void) {
    gtk_editable_set_text(GTK_EDITABLE(p_entry), "magnify");
    g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "4× loupe"));
    gtk_editable_set_text(GTK_EDITABLE(p_entry), "batch dng jpg");
+   g_assert_null(find_visible(p_root, GTK_TYPE_LABEL, "Batch enhance JPEGs…"));
 #if GGAZE_HAVE_RAW && GGAZE_HAVE_GEGL
    g_assert_nonnull(
       find_visible(p_root, GTK_TYPE_LABEL, "Export RAW to JPEG…"));
    g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "Ctrl+e"));
+#else
+   g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "No matches"));
+#endif
+   gtk_editable_set_text(GTK_EDITABLE(p_entry), "batch jpeg");
+#if GGAZE_HAVE_GEGL
+   g_assert_nonnull(
+      find_visible(p_root, GTK_TYPE_LABEL, "Batch enhance JPEGs…"));
+   g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "Ctrl+Shift+s"));
 #else
    g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "No matches"));
 #endif
@@ -500,9 +509,9 @@ static void
 test_help_window_from_table(void) {
    GtkWindow *p_w = GTK_WINDOW(shortcuts_build_help(NULL));
    g_assert_true(gtk_window_get_modal(p_w));
-   /* Base actions (47), search (6), confirmations and About (6),
+   /* Base actions (57), search (6), confirmations and About (6),
     * Preferences (19), plus the optional groups below. */
-   guint u_rows = 47 + 6 + 6 + 19;
+   guint u_rows = 57 + 6 + 6 + 19;
 #if GGAZE_HAVE_RAW
    u_rows += 2; /* open and reveal pairs */
 #if GGAZE_HAVE_GEGL
@@ -510,7 +519,7 @@ test_help_window_from_table(void) {
 #endif
 #endif
 #if GGAZE_HAVE_GEGL
-   u_rows += 29 + 3 + 2; /* edit and tools, save prompt, preset settings */
+   u_rows += 31 + 3 + 2; /* edit and tools, save prompt, preset settings */
 #endif
    g_assert_cmpuint(count_help_rows(GTK_WIDGET(p_w)), ==, u_rows);
    g_assert_true(help_has_group(GTK_WIDGET(p_w), "Navigation"));

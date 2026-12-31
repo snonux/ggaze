@@ -35,6 +35,17 @@ The preview, including its loupe, can be lower resolution than the export.
 
 ### Batch JPEG export with presets
 
+For JPEG inputs, mark the photos, open one and enable at least one preset.
+Press `Ctrl+Shift+s` to review the active presets and strengths, then
+`Enter` to save full-resolution copies. The batch leaves geometry out
+and keeps the current photo's edit state unchanged.
+
+For individual photos, `Shift+a` reuses the most recent successful single
+save with presets in this window. A geometry-only save leaves that choice
+available. Repeat replaces the active preset stack as one undoable step
+while keeping the current transform. Preferences changes that alter the
+saved chain invalidate it. Closing the window forgets it.
+
 Mark DNG or RAF photos with `v`, `Shift+v` or `Ctrl+a` and press `Ctrl+e`.
 The batch uses the full developed image for each file and starts with
 **Apply active presets** off. When a preset is enabled, `Alt+p` switches
@@ -691,7 +702,7 @@ void            enhancer_preview_thumbnails_async(const EnhancerSource *p_src,
   `gegl:fattal-2002` (handy for linear/HDR-ish scenes).
 - **Artistic** (optional/fun) — `gegl:vignette`, `gegl:sepia`, `gegl:softglow`,
   `gegl:oilify`, `gegl:cartoon`, `gegl:photocopy`.
-- **Batch** — `Ctrl+e` exports DNG and RAF files to JPEG. For other bulk
+- **Batch** — `Ctrl+Shift+s` enhances JPEGs, and `Ctrl+e` exports DNG and RAF files to JPEG. For other bulk
   operations, the `!` runner can invoke the `gegl` CLI.
 
 ## Color management (decision #45)

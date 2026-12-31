@@ -52,9 +52,7 @@
 #include "enhance-ui.h"
 #include "enhancer.h"
 #include "enhancer-gegl.h"
-#if GGAZE_HAVE_RAW
-#include "raw-export.h"
-#endif
+#include "batch-export.h"
 #include "tool-ctrl.h"
 #include "transform.h"
 #endif
@@ -131,7 +129,7 @@ struct _GgazeWindow {
                                    * crossing into magnification, not per step */
    guint u_load_count;            /* _load_current runs with a navigator so
                                    * far (a test seam: an open is one load) */
-   GtkWindow     *p_batch;        /* weak, modal RAW export dialog */
+   GtkWindow     *p_batch;        /* weak, modal batch export dialog */
    DeleteConfirm *p_delete_confirm; /* bulk-delete confirm flow
                                      * (captured targets + outstanding
                                      * dialog + folder-identity re-check). */
@@ -616,6 +614,10 @@ _describe_empty_folder(GgazeWindow *p_win) {
    if (!navigator_is_readable(p_win->p_nav)) {
       c_title = g_strdup_printf("Cannot read %s", c_folder);
       c_desc  = _unreadable_description(p_win);
+   } else if (navigator_get_marked_only(p_win->p_nav) &&
+              navigator_get_mark_count(p_win->p_nav) == 0) {
+      c_title = g_strdup("No marked images");
+      c_desc  = g_strdup("Press Ctrl+m to show all images again");
    } else if (navigator_get_name_filter(p_win->p_nav) != NULL &&
               navigator_get_count(p_win->p_nav) == 0) {
       c_title = g_strdup_printf("Nothing matches in %s", c_folder);
@@ -1338,8 +1340,19 @@ _say_mark_toggled(GgazeWindow *p_win, GFile *p_file) {
    g_free(c_name);
 }
 
-/* Toggle does not emit navigator "changed", so the grid cell's badge is
- * updated in place (no reflow/re-decode). */
+/* In marked-only mode unmarking can navigate away. Keep the chosen file
+ * through the save dialog and the synchronous removal of its grid cell. */
+static gboolean
+_proceed_unmark(gpointer p_data) {
+   _FileCtx  *p_ctx = p_data;
+   Navigator *p_nav = p_ctx->p_win->p_nav;
+   if (p_nav != NULL && navigator_is_marked(p_nav, p_ctx->p_file)) {
+      navigator_toggle_mark(p_nav, p_ctx->p_file);
+      _say_mark_toggled(p_ctx->p_win, p_ctx->p_file);
+   }
+   return (G_SOURCE_REMOVE);
+}
+
 static void
 _action_mark(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    (void)p_a;
@@ -1352,12 +1365,56 @@ _action_mark(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    if (p_target == NULL) {
       return;
    }
+   if (navigator_get_marked_only(p_win->p_nav)) {
+      _FileCtx *p_ctx = _file_ctx_new(p_win, p_target, NULL);
+      GFile    *p_cur = navigator_get_current(p_win->p_nav);
+      if (p_cur != NULL && g_file_equal(p_cur, p_target)) {
+         save_gate_maybe_save_then(p_win->p_save_gate, _proceed_unmark, p_ctx,
+                                   _file_ctx_free);
+      } else {
+         _proceed_unmark(p_ctx);
+         _file_ctx_free(p_ctx);
+      }
+      return;
+   }
    navigator_toggle_mark(p_win->p_nav, p_target);
    if (p_win->p_grid != NULL) {
       ggaze_grid_update_mark_badge(p_win->p_grid, p_target);
    }
    _update_header(p_win);
    _say_mark_toggled(p_win, p_target);
+}
+
+static gboolean
+_show_marked_only(gpointer p_data) {
+   GgazeWindow *p_win = GGAZE_WINDOW(p_data);
+   navigator_set_marked_only(p_win->p_nav, TRUE);
+   _show_status(p_win, "Marked only — Ctrl+m to show all");
+   return (G_SOURCE_REMOVE);
+}
+
+static void
+_action_marked_only(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
+   (void)p_a;
+   (void)p_v;
+   GgazeWindow *p_win = GGAZE_WINDOW(p_data);
+   if (!_require_folder(p_win) || _modal_dialog_outstanding(p_win)) {
+      return;
+   }
+   _stop_slideshow_for_nav(p_win);
+   Navigator *p_nav = p_win->p_nav;
+   GFile     *p_cur = navigator_get_current(p_nav);
+   if (navigator_get_marked_only(p_nav)) {
+      navigator_set_marked_only(p_nav, FALSE);
+      _show_status(p_win, "Marked-only filter cleared");
+   } else if (navigator_get_mark_count(p_nav) == 0) {
+      _show_status(p_win, "Mark images with v first");
+   } else if (p_cur != NULL && !navigator_is_marked(p_nav, p_cur)) {
+      save_gate_maybe_save_then(p_win->p_save_gate, _show_marked_only, p_win,
+                                NULL);
+   } else {
+      _show_marked_only(p_win);
+   }
 }
 
 static void
@@ -1809,6 +1866,10 @@ _action_back(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    if (_filter_clear_applied(p_win)) {
       return;
    }
+   if (p_win->p_nav != NULL && navigator_get_marked_only(p_win->p_nav)) {
+      _action_marked_only(NULL, NULL, p_win);
+      return;
+   }
    if (p_win->p_nav != NULL && navigator_get_mark_count(p_win->p_nav) > 0) {
       /* Not silently: a whole selection is gone with one key. Backspace is
        * the way back that keeps it, so say that too. */
@@ -2184,28 +2245,32 @@ _action_enhance_save(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    enhance_ctrl_save_async(p_win->p_enhance_ctrl, NULL, NULL);
 }
 
-#if GGAZE_HAVE_RAW
 static void
-_action_raw_export(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
-   (void)p_a;
+_action_batch_export(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    (void)p_v;
    GgazeWindow *p_win = GGAZE_WINDOW(p_data);
    if (!_require_folder(p_win) || _modal_dialog_outstanding(p_win)) {
       return;
    }
-   GList *p_files = _capture_targets(p_win);
-   p_win->p_batch =
-      raw_export_new(GTK_WINDOW(p_win), p_files, p_win->p_enhance_ctrl);
-   g_list_free_full(p_files, g_object_unref);
-   if (p_win->p_batch == NULL) {
-      _show_status(p_win, "Select a DNG or RAF to export as JPEG");
+   gboolean b_raw = g_str_equal(g_action_get_name(G_ACTION(p_a)), "raw-export");
+   if (!b_raw && enhance_ctrl_get_mask(p_win->p_enhance_ctrl) == 0) {
+      _show_status(p_win, "Enable a preset in the edit panel (a) first");
       return;
    }
+   GList *p_files = _capture_targets(p_win);
+   p_win->p_batch = batch_export_new(GTK_WINDOW(p_win), p_files,
+                                     p_win->p_enhance_ctrl, b_raw);
+   g_list_free_full(p_files, g_object_unref);
+   if (p_win->p_batch == NULL) {
+      _show_status(p_win, b_raw ? "Select a DNG or RAF to export as JPEG"
+                                : "Select JPEG photos to enhance");
+      return;
+   }
+   _stop_slideshow_for_nav(p_win);
    g_object_add_weak_pointer(G_OBJECT(p_win->p_batch),
                              (gpointer *)&p_win->p_batch);
    gtk_window_present(p_win->p_batch);
 }
-#endif
 
 /* --- Tool controller host ops + the c / r / [ / ] actions ---------------- *
  * The crop and straighten tools (tool-ctrl.h) reach the window for the
@@ -2242,6 +2307,23 @@ _ready_for_tool(GgazeWindow *p_win) {
    }
    _ensure_panel_open(p_win);
    return (TRUE);
+}
+
+static void
+_action_repeat_enhance(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
+   (void)p_a;
+   (void)p_v;
+   GgazeWindow *p_win = GGAZE_WINDOW(p_data);
+   if (_folder_cell_selected(p_win)) {
+      _show_status(p_win, "Select a photo to repeat the last saved presets");
+      return;
+   }
+   /* Synchronising the grid highlight can itself open a Save prompt. */
+   if (_modal_dialog_outstanding(p_win) || !_ready_for_tool(p_win) ||
+       _modal_dialog_outstanding(p_win) || !_edit_history_ready(p_win)) {
+      return;
+   }
+   enhance_ctrl_repeat(p_win->p_enhance_ctrl);
 }
 
 /* win.crop (`c`): start the crop tool, or cancel it when it is active. */
@@ -3254,12 +3336,28 @@ ggaze_window_move_index(GgazeWindow *p_win, guint u_idx) {
 typedef struct {
    _FilesCtx t_base; /* window + captured target set (see _FilesCtx) */
    guint     u_idx;  /* destination index */
+   char     *c_path; /* refuse a changed assignment behind a Save prompt */
 } _MoveIdxCtx;
+
+static const char *
+_move_path(GgazeWindow *p_win, guint u_idx) {
+   const GPtrArray *p_dests = mover_get_dests(p_win->p_mover);
+   if (p_dests == NULL || u_idx >= p_dests->len) {
+      return (NULL);
+   }
+   const SettingsPair *p_pair = g_ptr_array_index(p_dests, u_idx);
+   return (p_pair->c_value);
+}
 
 static gboolean
 _proceed_move_idx(gpointer p_data) {
    _MoveIdxCtx *p_ctx = (_MoveIdxCtx *)p_data;
-   _move_captured(p_ctx->t_base.p_win, p_ctx->u_idx, p_ctx->t_base.p_files);
+   GgazeWindow *p_win = p_ctx->t_base.p_win;
+   if (g_strcmp0(p_ctx->c_path, _move_path(p_win, p_ctx->u_idx)) != 0) {
+      _show_status(p_win, "Move cancelled — destination changed");
+   } else {
+      _move_captured(p_win, p_ctx->u_idx, p_ctx->t_base.p_files);
+   }
    return (G_SOURCE_REMOVE);
 }
 
@@ -3270,6 +3368,7 @@ static void
 _move_idx_ctx_free(gpointer p_data) {
    _MoveIdxCtx *p_ctx = (_MoveIdxCtx *)p_data;
    _files_ctx_clear(&p_ctx->t_base);
+   g_free(p_ctx->c_path);
    g_free(p_ctx);
 }
 
@@ -3283,9 +3382,20 @@ _move_idx_ctx_free(gpointer p_data) {
 static void
 _move_go(GgazeWindow *p_win, guint u_idx) {
    popup_list_delete(&p_win->p_move_pop);
+   const char *c_path = _move_path(p_win, u_idx);
+   if (c_path == NULL) {
+      _show_status(p_win, "Set this destination in Preferences → Commands");
+      return;
+   }
+   GList *p_files = _capture_targets(p_win);
+   if (p_files == NULL) {
+      _show_status(p_win, "Nothing to move");
+      return;
+   }
    _MoveIdxCtx *p_ctx = g_new(_MoveIdxCtx, 1);
-   _files_ctx_init(&p_ctx->t_base, p_win, _capture_targets(p_win));
-   p_ctx->u_idx = u_idx;
+   _files_ctx_init(&p_ctx->t_base, p_win, p_files);
+   p_ctx->u_idx  = u_idx;
+   p_ctx->c_path = g_strdup(c_path);
    save_gate_maybe_save_then(p_win->p_save_gate, _proceed_move_idx, p_ctx,
                              _move_idx_ctx_free);
 }
@@ -3297,6 +3407,18 @@ _move_go(GgazeWindow *p_win, guint u_idx) {
 static void
 _move_activate(gpointer p_data, guint u_idx) {
    _move_go(GGAZE_WINDOW(p_data), u_idx);
+}
+
+static void
+_action_direct_move(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
+   (void)p_v;
+   GgazeWindow *p_win = GGAZE_WINDOW(p_data);
+   if (!_require_folder(p_win) || _modal_dialog_outstanding(p_win)) {
+      return;
+   }
+   guint u_idx =
+      GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(p_a), "move-index"));
+   _move_go(p_win, u_idx);
 }
 
 /* Build and pop up the move popover listing the configured destinations
@@ -3641,6 +3763,7 @@ static const GActionEntry ACTIONS[] = {
    {.name = "toggle-view", .activate = _action_toggle_view},
    {.name = "mark", .activate = _action_mark},
    {.name = "mark-all", .activate = _action_mark_all},
+   {.name = "marked-only", .activate = _action_marked_only},
    {.name = "mark-range", .activate = _action_mark_range},
    {.name = "copy", .activate = _action_copy},
    {.name = "shortcuts", .activate = _action_shortcuts},
@@ -3669,8 +3792,12 @@ static const GActionEntry ACTIONS[] = {
    {.name = "about", .activate = _action_about},
    {.name = "preferences", .activate = _action_preferences},
    {.name = "enhance", .activate = _action_enhance},
+#if GGAZE_HAVE_GEGL
+   {.name = "jpeg-export", .activate = _action_batch_export},
+   {.name = "repeat-enhance", .activate = _action_repeat_enhance},
+#endif
 #if GGAZE_HAVE_RAW && GGAZE_HAVE_GEGL
-   {.name = "raw-export", .activate = _action_raw_export},
+   {.name = "raw-export", .activate = _action_batch_export},
 #endif
    {.name = "enhance-save", .activate = _action_enhance_save},
    {.name = "edit-revert", .activate = _action_edit_revert},
@@ -4280,6 +4407,11 @@ _title_for_nav(Navigator *p_nav) {
  * passes ownership of c_title and gets it back. */
 static char *
 _title_with_filter(char *c_title, Navigator *p_nav) {
+   if (c_title != NULL && navigator_get_marked_only(p_nav)) {
+      char *c_new = g_strconcat(c_title, "  ·  Marked only", NULL);
+      g_free(c_title);
+      c_title = c_new;
+   }
    const char *c_query = navigator_get_name_filter(p_nav);
    if (c_title == NULL || c_query == NULL || c_query[0] == '\0') {
       return (c_title);
@@ -5023,6 +5155,8 @@ static const MenuEntry _MENU_EDIT[] = {
    {"win.run-script", "Run script..."},
 #if GGAZE_HAVE_GEGL /* a build without it offers no edit entries at all */
    {"win.enhance", "Edit panel"},
+   {"win.jpeg-export", "Batch enhance JPEGs…"},
+   {"win.repeat-enhance", "Repeat last saved presets"},
    {"win.crop", "Crop"},
    {"win.straighten", "Straighten"},
    {"win.rotate-ccw", "Rotate left"},
@@ -5042,9 +5176,13 @@ static const MenuEntry _MENU_TRASH[] = {
 /* Marks and the two ends of the folder: key-only until qo4, against the
  * spec's "every action is reachable two ways". */
 static const MenuEntry _MENU_SELECT[] = {
-   {"win.first", "First image"},  {"win.last", "Last image"},
-   {"win.mark", "Mark / unmark"}, {"win.mark-range", "Mark range"},
-   {"win.mark-all", "Mark all"},  {NULL, NULL},
+   {"win.first", "First image"},
+   {"win.last", "Last image"},
+   {"win.mark", "Mark / unmark"},
+   {"win.mark-range", "Mark range"},
+   {"win.mark-all", "Mark all"},
+   {"win.marked-only", "Show marked only"},
+   {NULL, NULL},
 };
 static const MenuEntry _MENU_VIEW[] = {
    {"win.toggle-view", "Toggle grid / large"},
@@ -5287,6 +5425,20 @@ _add_enhance_actions(GgazeWindow *p_win) {
 }
 
 static void
+_add_move_actions(GgazeWindow *p_win) {
+   for (guint u = 0; u < 9; u++) {
+      char          *c_name = g_strdup_printf("move-%u", u + 1);
+      GSimpleAction *p_act  = g_simple_action_new(c_name, NULL);
+      g_object_set_data(G_OBJECT(p_act), "move-index", GUINT_TO_POINTER(u));
+      g_signal_connect(p_act, "activate", G_CALLBACK(_action_direct_move),
+                       p_win);
+      g_action_map_add_action(G_ACTION_MAP(p_win), G_ACTION(p_act));
+      g_object_unref(p_act);
+      g_free(c_name);
+   }
+}
+
+static void
 ggaze_window_init(GgazeWindow *p_win) {
    _ensure_css();
    _init_engines_and_settings(p_win);
@@ -5301,6 +5453,7 @@ ggaze_window_init(GgazeWindow *p_win) {
    g_action_map_add_action_entries(G_ACTION_MAP(p_win), ACTIONS,
                                    G_N_ELEMENTS(ACTIONS), p_win);
    _add_enhance_actions(p_win);
+   _add_move_actions(p_win);
    shortcuts_install(GTK_WIDGET(p_win));
    p_win->p_shortcuts = _borrow_shortcut_controller(GTK_WIDGET(p_win));
 
