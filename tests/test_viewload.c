@@ -249,7 +249,7 @@ test_png_shows_no_partial(void) {
    GFile     *p_dir = g_file_new_for_path(c_dir);
    Navigator *p_nav = navigator_new(p_dir, GGAZE_SORT_NAME, FALSE, TRUE);
    FakeHost   st_h  = {0};
-   ViewLoad  *p_vl  = viewload_new(&FAKE_OPS, &st_h, 4);
+   ViewLoad  *p_vl  = viewload_new(&FAKE_OPS, &st_h, 1);
    viewload_set_navigator(p_vl, p_nav);
 
    g_assert_true(navigator_next(p_nav)); /* b.png */
@@ -261,6 +261,9 @@ test_png_shows_no_partial(void) {
                  viewload_get_cached(p_vl, navigator_get_current(p_nav)));
    pump(100); /* the neighbour prefetch: no partials from it either */
    g_assert_cmpuint(st_h.u_partials, ==, 0);
+   /* With only one slot the neighbours must not evict the visible file. */
+   g_assert_true(st_h.p_shown ==
+                 viewload_get_cached(p_vl, navigator_get_current(p_nav)));
 
    viewload_delete(p_vl);
    fake_host_clear(&st_h);
