@@ -74,11 +74,9 @@ The full-feature lanes install `LibRaw-devel`, `libjxl-devel`, `libavif-devel` a
 own libheif has no HEVC decoder, and without one `test_loader_heif` fails on
 `tests/fixtures/tiny.heic` (it has no skip for that).
 
-Every lane passes `-t` to `meson test` (3 plain, 4 instrumented) for one slow
-subtest of `loader_pixbuf` on fedora:40's gdk-pixbuf 2.42. **Known red:**
-under ASan that subtest does not finish within 15 minutes, so `asan` and
-`asan-gegl` time out in `loader_pixbuf` until it is fixed; the comment on
-`TEST_TIMEOUT_MULT` in `.woodpecker/ci.yml` has the measurements.
+CI gives slower runners headroom with `meson test -t` (3 plain, 4
+instrumented). The GIF walk-limit test enforces its own time bounds.
+The loader rejects excess junk before invoking the GIF decoder.
 
 ### The coverage gate
 

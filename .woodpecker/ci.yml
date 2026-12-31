@@ -68,22 +68,9 @@
 # default three of them fail on geometry (settings_ui, grid_cancel,
 # enhance_flow), not on anything they test.
 #
-# TEST_TIMEOUT_MULT multiplies every suite's meson timeout (`meson test
-# -t`). It is 3 even in the plain lanes because of one subtest:
-# loader_pixbuf's /loader/pixbuf/gif_too_large_to_walk_is_refused_unread
-# hands gdk-pixbuf a 64 MiB file of junk behind a GIF header, and
-# fedora:40's gdk-pixbuf 2.42 GIF loader spends most of a minute over it
-# in memmove (gif_read() -> g_array_remove_range()): the suite takes 38 to
-# 44 s in a plain build and 55 s with coverage (measured in a fedora:40
-# container), against the 30 s it has by default. The instrumented lanes
-# get 4, their binaries being slower throughout.
-#
-# KNOWN RED: no multiplier gets that subtest through the two asan lanes.
-# ASan's memmove is a plain byte loop, and under it the subtest alone had
-# not finished after 15 minutes; both lanes time out in loader_pixbuf (at
-# 120 s) and stop there, before their integration track -- which passes
-# when run regardless. The cure is in the subtest or in what the loader
-# feeds gdk-pixbuf, not here -- see task zo4.
+# TEST_TIMEOUT_MULT gives slower runners headroom for the GTK suites.
+# loader_pixbuf enforces its own time bounds on the GIF walk limit.
+# The walker rejects excessive junk before handing it to gdk-pixbuf.
 
 matrix:
   include:

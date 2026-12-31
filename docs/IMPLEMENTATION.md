@@ -863,11 +863,9 @@ audit findings resolved; lifecycle integration green.
   unloaded again, four of GEGL's bring libgomp, and an unload that takes
   libgomp along orphans the 96 bytes its constructor allocated, reported as
   `calloc <- <unknown module>` — so `asan-gegl` links libgomp into its
-  executables, which keeps it loaded and its memory reachable. At the time
-  of writing both lanes still time out in `loader_pixbuf`: one subtest feeds
-  gdk-pixbuf 2.42's GIF loader 64 MiB of junk, which takes about 40 s in a
-  plain build and had not finished after 15 minutes under ASan
-  (`.woodpecker/ci.yml`, `TEST_TIMEOUT_MULT`).
+  executables, which keeps it loaded and its memory reachable. The GIF
+  walk rejects more than 4 KiB of junk between blocks before decoding.
+  The 64 MiB boundary test checks the refusal and the elapsed time.
 - **Memory-leak profiling (mandatory, per feature):** C has no GC, so **after
   every major feature milestone completes** (M1, M2, M3, M7, M8, M9, M10)
   run a dedicated leak-profiling pass before starting the next feature:
