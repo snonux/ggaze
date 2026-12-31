@@ -41,6 +41,16 @@
   </recommends>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.4.1" date="2026-12-31">
+      <description>
+        <p>Right-click a photo or the grid to open the menu, even in
+        fullscreen. Click the question mark or press F1 to look up mouse
+        gestures and keyboard shortcuts. Ctrl+Shift+A clears all marks,
+        including hidden ones.</p>
+        <p>Hold Original in the editor to compare with your edit. Crop
+        and straighten now have buttons that show their shortcut keys.</p>
+      </description>
+    </release>
     <release version="0.4.0" date="2026-12-31">
       <description>
         <p>Press Ctrl+M to review just the photos you marked. Set up
