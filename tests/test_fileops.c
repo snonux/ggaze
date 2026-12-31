@@ -150,6 +150,7 @@ test_trash_marked_only(void) {
 typedef struct {
    guint u_listing;
    guint u_cursor;
+   guint u_removed;
 } ChangeCount;
 
 static void
@@ -162,6 +163,46 @@ count_changes_cb(Navigator *p_nav, guint u_flags, gpointer p_data) {
    if ((u_flags & GGAZE_NAV_CURSOR) != 0) {
       p_count->u_cursor++;
    }
+   if ((u_flags & GGAZE_NAV_REMOVED) != 0) {
+      p_count->u_removed++;
+   }
+}
+
+static void
+check_trash_all_batch(gboolean b_filter) {
+   Fx fx = {0};
+   fx_setup(&fx);
+   if (b_filter) {
+      touch(fx.c_dir, "hidden.png");
+      navigator_rescan(fx.p_nav);
+      navigator_set_name_filter(fx.p_nav, ".jpg");
+   }
+   navigator_mark_all(fx.p_nav);
+   ChangeCount t_count = {0};
+   g_signal_connect(fx.p_nav, "changed", G_CALLBACK(count_changes_cb),
+                    &t_count);
+   GList *p_files = fileops_capture_targets(fx.p_fo);
+   fileops_trash_async(fx.p_fo, p_files);
+   g_list_free_full(p_files, g_object_unref);
+   fileops_flush(fx.p_fo);
+   g_assert_cmpuint(t_count.u_removed, ==, 1);
+   g_assert_cmpuint(t_count.u_cursor, ==, 1);
+   g_assert_null(navigator_get_current(fx.p_nav));
+   g_assert_cmpuint(navigator_get_count(fx.p_nav), ==, 3);
+   g_assert_cmpuint(navigator_get_remaining(fx.p_nav), ==, 0);
+   if (b_filter) {
+      g_assert_true(exists(fx.c_dir, "hidden.png"));
+      fileops_undo(fx.p_fo);
+      navigator_set_name_filter(fx.p_nav, NULL);
+      g_assert_cmpuint(navigator_get_remaining(fx.p_nav), ==, 4);
+   }
+   fx_teardown(&fx);
+}
+
+static void
+test_trash_all_batch(void) {
+   check_trash_all_batch(FALSE);
+   check_trash_all_batch(TRUE);
 }
 
 /* A flush waits until all results are ready, so this is one drain.
@@ -1287,6 +1328,7 @@ main(int i_argc, char **c_argv) {
    g_test_add_func("/fileops/trash_marked_only", test_trash_marked_only);
    g_test_add_func("/fileops/trash_marked_only_batch",
                    test_trash_marked_only_batch);
+   g_test_add_func("/fileops/trash_all_batch", test_trash_all_batch);
    g_test_add_func("/fileops/marked_only_two_jobs", test_marked_only_two_jobs);
    g_test_add_func("/fileops/delete_reports", test_delete_reports);
    g_test_add_func("/fileops/async_trash_and_delete",

@@ -235,12 +235,12 @@ _report_delete(FileOps *p_fo, GList *p_files, guint u_failed,
  * files) runs on ONE worker thread, in key-press order, so the UI never
  * waits for it. Everything else stays on the main thread: the worker hands
  * each finished file back through p_done, and a short poll that only runs
- * while jobs are pending applies the results. Normally a cell is dimmed in
- * place. A marked-only view removes cells, so it gets one listing update
- * per job per poll. Each job reports once after its last file. A file is
- * dimmed within milliseconds of leaving the disk, usually before the rescan.
- * Usually is not always -- a debounced rescan for some EARLIER change can
- * fire in the gap between the worker's rename and the poll -- so every
+ * while jobs are pending applies the results. Publish all completed removals
+ * together so the grid updates once per job per poll, including when a
+ * filter hides the removed rows. Each job reports once after its last file. A
+ * file is dimmed within milliseconds of leaving the disk, usually before the
+ * rescan. Usually is not always -- a debounced rescan for some EARLIER change
+ * can fire in the gap between the worker's rename and the poll -- so every
  * queued file is announced to the navigator as "removal pending" until its
  * result is applied: a rescan in that gap then keeps the cell as a removed
  * placeholder where it was, instead of dropping it and leaving the apply
@@ -420,10 +420,24 @@ _leave_placeholder(FileOps *p_fo, Job *p_job, GFile *p_file) {
 /* Successful files borrowed from one job. Publish them before the job
  * reports and frees them, or when the worker queue runs dry mid-job. */
 static void
-_publish_removals(FileOps *p_fo, GList **pp_removed) {
-   if (*pp_removed != NULL) {
-      navigator_mark_removed_list(p_fo->p_nav, *pp_removed);
-      g_clear_pointer(pp_removed, g_list_free);
+_publish_removals(FileOps *p_fo, Job *p_job, GList **pp_removed) {
+   GList *p_removed = g_steal_pointer(pp_removed);
+   if (p_removed == NULL) {
+      return;
+   }
+   if (p_removed->next == NULL) {
+      navigator_mark_removed(p_job->p_nav, p_removed->data);
+   } else {
+      navigator_mark_removed_list(p_job->p_nav, p_removed);
+   }
+   g_list_free(p_removed);
+   /* A filter can already have moved the cursor. Otherwise leave the
+    * dimmed placeholder once, after all completed files are marked. */
+   GFile *p_cur = navigator_get_current(p_job->p_nav);
+   if (p_cur != NULL && p_fo->p_nav == p_job->p_nav &&
+       g_hash_table_contains(p_job->p_set, p_cur) &&
+       navigator_is_removed(p_job->p_nav, p_cur)) {
+      _leave_removed_current(p_fo, p_job);
    }
 }
 
@@ -449,15 +463,7 @@ _job_apply(FileOps *p_fo, JobDone *p_d, GList **pp_removed) {
          _leave_placeholder(p_fo, p_job, p_d->p_file);
       }
    } else if (b_here) {
-      if (navigator_get_marked_only(p_fo->p_nav)) {
-         /* The filter moves the cursor itself. Applying results one at
-          * a time would rebuild the grid and load another doomed image
-          * on every removal. */
-         *pp_removed = g_list_prepend(*pp_removed, p_d->p_file);
-      } else {
-         navigator_mark_removed(p_fo->p_nav, p_d->p_file); /* dim */
-         _leave_placeholder(p_fo, p_job, p_d->p_file);
-      }
+      *pp_removed = g_list_prepend(*pp_removed, p_d->p_file);
       /* Once per job: its files are ONE batch on the Trash's undo stack,
        * and the coordinator counts batches. Recorded per file, a marked
        * set of three counted as three steps newer than an earlier move. */
@@ -467,7 +473,7 @@ _job_apply(FileOps *p_fo, JobDone *p_d, GList **pp_removed) {
       }
    }
    if (p_d->b_last) {
-      _publish_removals(p_fo, pp_removed);
+      _publish_removals(p_fo, p_job, pp_removed);
       if (b_here) {
          _job_report(p_fo, p_job);
       }
@@ -482,12 +488,16 @@ _job_apply(FileOps *p_fo, JobDone *p_d, GList **pp_removed) {
 static void
 _drain(FileOps *p_fo) {
    GList   *p_removed = NULL;
+   Job     *p_partial = NULL;
    JobDone *p_d;
    while (p_fo->p_done != NULL &&
           (p_d = (JobDone *)g_async_queue_try_pop(p_fo->p_done)) != NULL) {
+      p_partial = p_d->b_last ? NULL : p_d->p_job;
       _job_apply(p_fo, p_d, &p_removed);
    }
-   _publish_removals(p_fo, &p_removed);
+   if (p_partial != NULL) {
+      _publish_removals(p_fo, p_partial, &p_removed);
+   }
 }
 
 static gboolean
