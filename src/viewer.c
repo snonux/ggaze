@@ -96,6 +96,8 @@ struct _GgazeViewer {
    gboolean    b_comparing;
    ViewState   t_before_compare;
    gboolean    b_loupe;
+   int         i_loupe_zoom;
+   int         i_loupe_size;
    double d_loupe_x; /* fraction of the displayed image, independent of zoom */
    double d_loupe_y;
    gboolean            b_fit;   /* TRUE = fit-to-window; FALSE = use d_zoom */
@@ -120,12 +122,13 @@ struct _GgazeViewer {
     * to p_texture (borrowed: it lives as long as p_texture, which this
     * widget holds), or NULL for a still. */
    const GgazeAnimation *p_anim;
-   GgazeAnimPlayback     st_play; /* frame drawn (0 is p_texture), plays
-                                   * done, when the next one is due */
-   guint    u_tick_id;            /* the tick callback, near a due time */
-   guint    u_wake_id;            /* the timeout that re-adds it */
-   guint    u_ticks;              /* tick callbacks run (test seam) */
-   gboolean b_hold;               /* a tool holds the first frame */
+   GgazeAnimPlayback     st_play;       /* frame drawn (0 is p_texture), plays
+                                         * done, when the next one is due */
+   guint                     u_tick_id; /* the tick callback, near a due time */
+   guint                     u_wake_id; /* the timeout that re-adds it */
+   guint                     u_ticks;   /* tick callbacks run (test seam) */
+   gboolean                  b_hold;    /* a tool holds the first frame */
+   GtkEventControllerScroll *p_scroll;  /* borrowed from the widget */
    /* Pointer drag bookkeeping for the touch gestures (zb2): a pinch ends
     * the one-finger drag it grew out of (see _drag_abandon). */
    GtkGesture *p_drag_gesture; /* borrowed: the widget owns it */
@@ -163,10 +166,11 @@ struct _GgazeViewer {
 
 G_DEFINE_TYPE(GgazeViewer, ggaze_viewer, GTK_TYPE_WIDGET)
 
-static guint u_navigate_sig     = 0;
-static guint u_toggle_info_sig  = 0;
-static guint u_zoom_changed_sig = 0;
-static guint u_toggle_fs_sig    = 0;
+static guint u_navigate_sig           = 0;
+static guint u_toggle_info_sig        = 0;
+static guint u_zoom_changed_sig       = 0;
+static guint u_loupe_zoom_changed_sig = 0;
+static guint u_toggle_fs_sig          = 0;
 
 /* The zoom state may have changed (viewer.h, "zoom-changed"). */
 static void
@@ -568,6 +572,14 @@ ggaze_viewer_set_loupe(GgazeViewer *p_v, gboolean b_enabled) {
       return;
    }
    p_v->b_loupe = b_enabled;
+   /* Accumulate smooth scrolling into whole lens steps. Shift+wheel can
+    * be delivered horizontally. Restore the regular wheel when closing. */
+   GtkEventControllerScrollFlags e_flags = GTK_EVENT_CONTROLLER_SCROLL_VERTICAL;
+   if (b_enabled) {
+      e_flags = GTK_EVENT_CONTROLLER_SCROLL_BOTH_AXES |
+                GTK_EVENT_CONTROLLER_SCROLL_DISCRETE;
+   }
+   gtk_event_controller_scroll_set_flags(p_v->p_scroll, e_flags);
    if (b_enabled) {
       p_v->d_loupe_x = 0.5;
       p_v->d_loupe_y = 0.5;
@@ -603,7 +615,61 @@ ggaze_viewer_move_loupe(GgazeViewer *p_v, double d_dx, double d_dy) {
    }
 }
 
-/* Draw the same frame again through a circular clip. Keep the entire
+int
+ggaze_viewer_get_loupe_zoom(GgazeViewer *p_v) {
+   g_return_val_if_fail(GGAZE_IS_VIEWER(p_v), 0);
+   return (p_v->i_loupe_zoom);
+}
+
+int
+ggaze_viewer_get_loupe_size(GgazeViewer *p_v) {
+   g_return_val_if_fail(GGAZE_IS_VIEWER(p_v), 0);
+   return (p_v->i_loupe_size);
+}
+
+void
+ggaze_viewer_adjust_loupe(GgazeViewer *p_v, int i_zoom_steps,
+                          int i_size_steps) {
+   g_return_if_fail(GGAZE_IS_VIEWER(p_v));
+   int i_zoom = CLAMP(p_v->i_loupe_zoom + (gint64)i_zoom_steps, 2, 16);
+   int i_size = CLAMP(p_v->i_loupe_size + (gint64)i_size_steps * 16, 96, 640);
+   gboolean b_zoom = i_zoom != p_v->i_loupe_zoom;
+   if (!b_zoom && i_size == p_v->i_loupe_size) {
+      return;
+   }
+   p_v->i_loupe_zoom = i_zoom;
+   p_v->i_loupe_size = i_size;
+   gtk_widget_queue_draw(GTK_WIDGET(p_v));
+   if (b_zoom) {
+      g_signal_emit(p_v, u_loupe_zoom_changed_sig, 0);
+   }
+}
+
+static void
+_draw_loupe_zoom(GgazeViewer *p_v, GtkSnapshot *p_snap,
+                 const graphene_rect_t *p_box) {
+   char c_zoom[16];
+   g_snprintf(c_zoom, sizeof c_zoom, "%d×", p_v->i_loupe_zoom);
+   PangoLayout *p_layout =
+      gtk_widget_create_pango_layout(GTK_WIDGET(p_v), c_zoom);
+   int i_w, i_h;
+   pango_layout_get_pixel_size(p_layout, &i_w, &i_h);
+   if (p_box->size.width >= i_w + 24 && p_box->size.height >= i_h + 20) {
+      GdkRGBA t_bg = {0, 0, 0, 0.8f};
+      GdkRGBA t_fg = {1, 1, 1, 1};
+      float   f_x  = p_box->origin.x + 8;
+      float   f_y  = p_box->origin.y + p_box->size.height - i_h - 12;
+      gtk_snapshot_append_color(
+         p_snap, &t_bg, &GRAPHENE_RECT_INIT(f_x, f_y, i_w + 8, i_h + 4));
+      gtk_snapshot_save(p_snap);
+      gtk_snapshot_translate(p_snap, &GRAPHENE_POINT_INIT(f_x + 4, f_y + 2));
+      gtk_snapshot_append_layout(p_snap, p_layout, &t_fg);
+      gtk_snapshot_restore(p_snap);
+   }
+   g_object_unref(p_layout);
+}
+
+/* Draw the same frame again through a square clip. Keep the entire
  * lens inside the canvas, even when sampling a corner of the photo. */
 static void
 _draw_loupe(GgazeViewer *p_v, GtkSnapshot *p_snap,
@@ -612,23 +678,24 @@ _draw_loupe(GgazeViewer *p_v, GtkSnapshot *p_snap,
    if (!ggaze_viewer_loupe_position(p_v, &d_x, &d_y)) {
       return;
    }
-   float           f_r = MIN(116.f, MIN(i_w, i_h) * 0.42f);
+   float           f_r = MIN(p_v->i_loupe_size, MIN(i_w, i_h)) * 0.5f;
    float           f_x = CLAMP(d_x, f_r, i_w - f_r);
    float           f_y = CLAMP(d_y, f_r, i_h - f_r);
    graphene_rect_t t_box =
       GRAPHENE_RECT_INIT(f_x - f_r, f_y - f_r, 2 * f_r, 2 * f_r);
    GskRoundedRect t_clip;
-   gsk_rounded_rect_init_from_rect(&t_clip, &t_box, f_r);
-   float           f_zoom = GGAZE_LOUPE_FACTOR;
+   gsk_rounded_rect_init_from_rect(&t_clip, &t_box, 0);
+   float           f_zoom = p_v->i_loupe_zoom;
    graphene_rect_t t_zoom = GRAPHENE_RECT_INIT(
       f_x + (p_image->origin.x - d_x) * f_zoom,
       f_y + (p_image->origin.y - d_y) * f_zoom, p_image->size.width * f_zoom,
       p_image->size.height * f_zoom);
    GdkRGBA t_bg = _background_rgba(p_v->e_bg);
-   gtk_snapshot_push_rounded_clip(p_snap, &t_clip);
+   gtk_snapshot_push_clip(p_snap, &t_box);
    gtk_snapshot_append_color(p_snap, &t_bg, &t_box);
    gtk_snapshot_append_texture(p_snap, _drawn_texture(p_v), &t_zoom);
    gtk_snapshot_pop(p_snap);
+   _draw_loupe_zoom(p_v, p_snap, &t_box);
    const float f_width[] = {2, 2, 2, 2};
    for (int i = 0; i < 2; i++) {
       GdkRGBA t_c        = {i, i, i, 0.9f};
@@ -823,6 +890,9 @@ ggaze_viewer_class_init(GgazeViewerClass *p_klass) {
    u_zoom_changed_sig =
       g_signal_new("zoom-changed", G_OBJECT_CLASS_TYPE(p_oc), G_SIGNAL_RUN_LAST,
                    0, NULL, NULL, NULL, G_TYPE_NONE, 0);
+   u_loupe_zoom_changed_sig =
+      g_signal_new("loupe-zoom-changed", G_OBJECT_CLASS_TYPE(p_oc),
+                   G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL, G_TYPE_NONE, 0);
 }
 
 /* --- controllers ---------------------------------------------------------- */
@@ -1018,9 +1088,22 @@ static gboolean
 _scroll_cb(GtkEventControllerScroll *p_scroll, gdouble d_dx, gdouble d_dy,
            gpointer p_data) {
    GgazeViewer *p_v = GGAZE_VIEWER(p_data);
-   (void)d_dx;
    if (p_v->p_texture == NULL) {
       return (FALSE);
+   }
+   if (p_v->b_loupe) {
+      GdkModifierType e_mods = gtk_event_controller_get_current_event_state(
+         GTK_EVENT_CONTROLLER(p_scroll));
+      gboolean b_size = (e_mods & (GDK_CONTROL_MASK | GDK_SHIFT_MASK)) != 0;
+      if (d_dy == 0 && (e_mods & GDK_SHIFT_MASK)) {
+         d_dy = d_dx;
+      }
+      if (d_dy == 0) {
+         return (FALSE);
+      }
+      int i_step = d_dy < 0 ? 1 : -1;
+      ggaze_viewer_adjust_loupe(p_v, b_size ? 0 : i_step, b_size ? i_step : 0);
+      return (TRUE);
    }
    gdouble d_cx, d_cy;
    _event_zoom_centre(p_v, GTK_EVENT_CONTROLLER(p_scroll), &d_cx, &d_cy);
@@ -1185,7 +1268,11 @@ ggaze_viewer_init(GgazeViewer *p_v) {
    p_v->e_bg      = GGAZE_BG_DARK;
    p_v->e_scroll  = GGAZE_SCROLL_ZOOM;
 
+   p_v->i_loupe_zoom = GGAZE_LOUPE_FACTOR;
+   p_v->i_loupe_size = 232;
+
    gtk_widget_set_focusable(GTK_WIDGET(p_v), TRUE);
+   gtk_widget_set_overflow(GTK_WIDGET(p_v), GTK_OVERFLOW_HIDDEN);
 
    GtkEventController *p_motion = gtk_event_controller_motion_new();
    g_signal_connect(p_motion, "motion", G_CALLBACK(_compare_motion), p_v);
@@ -1200,6 +1287,7 @@ ggaze_viewer_init(GgazeViewer *p_v) {
 
    GtkEventController *p_scroll =
       gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_VERTICAL);
+   p_v->p_scroll = GTK_EVENT_CONTROLLER_SCROLL(p_scroll);
    gtk_widget_add_controller(GTK_WIDGET(p_v), p_scroll);
    g_signal_connect(p_scroll, "scroll", G_CALLBACK(_scroll_cb), p_v);
    _init_touch_gestures(p_v);

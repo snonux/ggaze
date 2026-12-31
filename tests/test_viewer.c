@@ -390,6 +390,10 @@ test_split_geometry(void) {
 static void
 test_preview_keeps_zoom(void) {
    GgazeViewer *p_v = GGAZE_VIEWER(g_object_ref_sink(ggaze_viewer_new()));
+   /* The zoomed texture extends beyond the canvas. Keep it out of the
+    * adjacent edit panel. */
+   g_assert_cmpint(gtk_widget_get_overflow(GTK_WIDGET(p_v)), ==,
+                   GTK_OVERFLOW_HIDDEN);
    gtk_widget_allocate(GTK_WIDGET(p_v), 240, 160, -1, NULL);
    GdkTexture *p_orig = solid(0xff0000ff, 480, 320);
    GdkTexture *p_edit = solid(0x0000ffff, 480, 320);
@@ -563,22 +567,97 @@ test_zoom_in_never_shrinks_a_tiny_image(void) {
    g_free(c_path);
 }
 
-/* The viewer's GtkGestureDrag (its handlers are static; the test drives
- * them by emitting the gesture's own signals, which is what GTK does). */
-static GtkGesture *
-drag_gesture_of(GgazeViewer *p_v) {
+/* Borrow the viewer's controller and drive its real signal handlers. */
+static GtkEventController *
+controller_of(GgazeViewer *p_v, GType e_type) {
    GListModel *p_ctrls = gtk_widget_observe_controllers(GTK_WIDGET(p_v));
-   GtkGesture *p_drag  = NULL;
+   GtkEventController *p_match = NULL;
    for (guint i = 0; i < g_list_model_get_n_items(p_ctrls); i++) {
       GtkEventController *p_c = g_list_model_get_item(p_ctrls, i);
-      if (GTK_IS_GESTURE_DRAG(p_c) && p_drag == NULL) {
-         p_drag = GTK_GESTURE(p_c); /* borrowed: the widget owns it */
+      if (G_TYPE_CHECK_INSTANCE_TYPE(p_c, e_type) && p_match == NULL) {
+         p_match = p_c;
       }
       g_object_unref(p_c);
    }
    g_object_unref(p_ctrls);
-   g_assert_nonnull(p_drag);
-   return (p_drag);
+   g_assert_nonnull(p_match);
+   return (p_match);
+}
+
+static GtkGesture *
+drag_gesture_of(GgazeViewer *p_v) {
+   return (GTK_GESTURE(controller_of(p_v, GTK_TYPE_GESTURE_DRAG)));
+}
+
+static void
+test_loupe_square(void) {
+   GgazeViewer *p_v = GGAZE_VIEWER(g_object_ref_sink(ggaze_viewer_new()));
+   gtk_widget_allocate(GTK_WIDGET(p_v), 240, 160, -1, NULL);
+   GdkTexture *p_tex = solid(0xff0000ff, 480, 320);
+   ggaze_viewer_set_texture(p_v, p_tex);
+   ggaze_viewer_set_background(p_v, GGAZE_BG_BLACK);
+   /* Sampling the left edge puts the lens background on its left half.
+    * The top-left corner is inside the square but outside a circle. */
+   g_assert_cmphex(pixel(p_v, 10, 10), ==, 0xffff0000);
+   ggaze_viewer_set_loupe(p_v, TRUE);
+   ggaze_viewer_move_loupe(p_v, -120, 0);
+   g_assert_cmphex(pixel(p_v, 10, 10), ==, 0xff000000);
+   /* Canvas clamps the lens to 160px. At 4x the image now starts
+    * at x=80-15*4=20. At 2x it starts at x=50. */
+   ggaze_viewer_move_loupe(p_v, 15, 0);
+   g_assert_cmphex(pixel(p_v, 46, 80), ==, 0xffff0000);
+   ggaze_viewer_adjust_loupe(p_v, -2, 0);
+   g_assert_cmphex(pixel(p_v, 46, 80), ==, 0xff000000);
+   ggaze_viewer_adjust_loupe(p_v, 0, -10);
+   g_assert_cmphex(pixel(p_v, 10, 10), ==, 0xffff0000);
+   g_object_unref(p_tex);
+   g_object_unref(p_v);
+}
+
+static void
+test_loupe_controls(void) {
+   GgazeViewer *p_v = GGAZE_VIEWER(g_object_ref_sink(ggaze_viewer_new()));
+   gtk_widget_allocate(GTK_WIDGET(p_v), 240, 160, -1, NULL);
+   GdkTexture *p_tex = solid(0xff0000ff, 480, 320);
+   ggaze_viewer_set_texture(p_v, p_tex);
+   ggaze_viewer_set_loupe(p_v, TRUE);
+   guint u_changes = 0;
+   g_signal_connect(p_v, "loupe-zoom-changed", G_CALLBACK(count_emission),
+                    &u_changes);
+   g_assert_cmpint(ggaze_viewer_get_loupe_zoom(p_v), ==, 4);
+   g_assert_cmpint(ggaze_viewer_get_loupe_size(p_v), ==, 232);
+   GtkEventController *p_wheel =
+      controller_of(p_v, GTK_TYPE_EVENT_CONTROLLER_SCROLL);
+   gboolean b_handled = FALSE;
+   for (int i = GGAZE_SCROLL_ZOOM; i <= GGAZE_SCROLL_NAVIGATE; i++) {
+      ggaze_viewer_set_scroll_behavior(p_v, i);
+      g_signal_emit_by_name(p_wheel, "scroll", 0.0, -1.0, &b_handled);
+      g_assert_true(b_handled);
+      g_assert_true(ggaze_viewer_is_fit(p_v));
+      g_assert_cmpint(ggaze_viewer_get_loupe_zoom(p_v), ==, 5 + i);
+   }
+   g_signal_emit_by_name(p_wheel, "scroll", 0.0, 1.0, &b_handled);
+   g_assert_cmpint(ggaze_viewer_get_loupe_zoom(p_v), ==, 6);
+   ggaze_viewer_adjust_loupe(p_v, 0, 1);
+   g_assert_cmpuint(u_changes, ==, 4);
+   ggaze_viewer_set_loupe(p_v, FALSE);
+   ggaze_viewer_set_scroll_behavior(p_v, GGAZE_SCROLL_ZOOM);
+   g_signal_emit_by_name(p_wheel, "scroll", 0.0, -1.0, &b_handled);
+   g_assert_false(ggaze_viewer_is_fit(p_v));
+   ggaze_viewer_set_loupe(p_v, TRUE);
+   g_assert_cmpint(ggaze_viewer_get_loupe_zoom(p_v), ==, 6);
+   g_assert_cmpint(ggaze_viewer_get_loupe_size(p_v), ==, 248);
+   ggaze_viewer_adjust_loupe(p_v, G_MAXINT, G_MAXINT);
+   ggaze_viewer_adjust_loupe(p_v, 1, 1);
+   g_assert_cmpint(ggaze_viewer_get_loupe_zoom(p_v), ==, 16);
+   g_assert_cmpint(ggaze_viewer_get_loupe_size(p_v), ==, 640);
+   ggaze_viewer_adjust_loupe(p_v, G_MININT, G_MININT);
+   ggaze_viewer_adjust_loupe(p_v, -1, -1);
+   g_assert_cmpint(ggaze_viewer_get_loupe_zoom(p_v), ==, 2);
+   g_assert_cmpint(ggaze_viewer_get_loupe_size(p_v), ==, 96);
+   g_assert_cmpuint(u_changes, ==, 6);
+   g_object_unref(p_tex);
+   g_object_unref(p_v);
 }
 
 static void
@@ -1201,6 +1280,8 @@ main(int i_argc, char **c_argv) {
    g_test_add_func("/viewer/zoom_in_then_out_round_trips",
                    test_zoom_in_then_out_round_trips);
    g_test_add_func("/viewer/loupe", test_loupe);
+   g_test_add_func("/viewer/loupe_square", test_loupe_square);
+   g_test_add_func("/viewer/loupe_controls", test_loupe_controls);
    g_test_add_func("/viewer/toggle_fit_100", test_toggle_fit_100);
    g_test_add_func("/viewer/scaled_texture_keeps_the_image_geometry",
                    test_scaled_texture_keeps_the_image_geometry);

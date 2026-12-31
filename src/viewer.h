@@ -84,6 +84,14 @@ void ggaze_viewer_set_loupe(GgazeViewer *p_viewer, gboolean b_enabled);
 gboolean ggaze_viewer_loupe_position(GgazeViewer *p_viewer, double *p_x,
                                      double *p_y);
 void ggaze_viewer_move_loupe(GgazeViewer *p_viewer, double d_dx, double d_dy);
+/* Per-viewer settings persist when the lens closes. One step changes
+ * magnification by 1x (2..16) or side length by 16 widget pixels (96..640).
+ * The size getter reports the preference before clipping to the canvas.
+ * "loupe-zoom-changed" (no arguments) signals a change in magnification. */
+void ggaze_viewer_adjust_loupe(GgazeViewer *p_viewer, int i_zoom_steps,
+                               int i_size_steps);
+int  ggaze_viewer_get_loupe_zoom(GgazeViewer *p_viewer);
+int  ggaze_viewer_get_loupe_size(GgazeViewer *p_viewer);
 
 GdkTexture *
 ggaze_viewer_get_texture(GgazeViewer *p_viewer); /* (transfer none) */
