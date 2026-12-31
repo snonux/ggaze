@@ -1,4 +1,4 @@
-.TH GGAZE 1 "2026-12-27" "ggaze @VERSION@" "User Commands"
+.TH GGAZE 1 "2026-12-31" "ggaze @VERSION@" "User Commands"
 .SH NAME
 ggaze \- fast native image viewer for culling camera shoots
 .SH SYNOPSIS

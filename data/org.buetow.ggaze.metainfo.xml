@@ -41,6 +41,17 @@
   </recommends>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.4.0" date="2026-12-31">
+      <description>
+        <p>Press Ctrl+M to review just the photos you marked. Set up
+        destinations such as ./Keep and use Alt+1 through Alt+9 to move
+        a selection into a subfolder of each shoot.</p>
+        <p>Use Shift+A to repeat the last saved enhancement or
+        Ctrl+Shift+S to enhance a batch of JPEGs. Press F1 for the steps
+        or F10 to find a destination. Large selections are faster to
+        browse and edit previews refresh when the original changes.</p>
+      </description>
+    </release>
     <release version="0.3.1" date="2026-12-27">
       <description>
         <p>Filtering by name or hiding RAW sidecars now protects unsaved

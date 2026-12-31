@@ -1,11 +1,11 @@
 Name:    ggaze
-Version: 0.3.1
+Version: 0.4.0
 Release: 1%{?dist}
 Summary: Fast native image viewer for culling camera shoots
 
 License: GPL-3.0-or-later
 URL:     https://codeberg.org/snonux/ggaze
-# The release tags are v-prefixed (v0.3.1).
+# The release tags are v-prefixed (v0.4.0).
 Source0: %{url}/archive/v%{version}.tar.gz
 
 BuildRequires: meson ninja-build gcc
@@ -50,6 +50,12 @@ on. No library, no database, no sidecars.
 %license LICENSE
 
 %changelog
+* Thu Dec 31 2026 ggaze contributors <paul@buetow.org> - 0.4.0-1
+- Review marked photos and move selections directly into relative subfolders
+- Enhance JPEGs in batches or repeat the last saved presets on another photo
+- Speed up large selections and refresh previews after external changes
+- Expand keyboard help and show configured destinations in the menu
+
 * Sun Dec 27 2026 ggaze contributors <paul@buetow.org> - 0.3.1-1
 - Protect unsaved edits when filtering or hiding RAW sidecars
 - Fix Shift selections after clearing marks, cancelling moves or selecting folders
