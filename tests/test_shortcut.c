@@ -26,6 +26,7 @@
 #include "viewer.h"
 #include "window.h"
 #include "shortcuts.h"
+#include "settings.h"
 #include "ggaze-config.h"
 #include "gtk_helpers.h"
 #include "temp_dir.h"
@@ -403,6 +404,68 @@ find_visible(GtkWidget *p_root, GType e_type, const char *c_text) {
 }
 
 static void
+test_photo_help(void) {
+   GtkWindow   *p_help = shortcuts_build_help(NULL);
+   GtkWidget   *p_root = gtk_window_get_child(p_help);
+   GtkEditable *p_query =
+      GTK_EDITABLE(find_visible(p_root, GTK_TYPE_SEARCH_ENTRY, NULL));
+   gtk_editable_set_text(p_query, "marked only");
+   g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "Ctrl+m"));
+   gtk_editable_set_text(p_query, "relative ./Keep");
+   g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "Alt+1"));
+   gtk_editable_set_text(p_query, "direct destination");
+   for (guint u = 1; u <= 9; u++) {
+      char *c_key = g_strdup_printf("Alt+%u", u);
+      g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, c_key));
+      g_free(c_key);
+   }
+   gtk_editable_set_text(p_query, "batch enhance jpeg");
+#if GGAZE_HAVE_GEGL
+   g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "Ctrl+Shift+s"));
+   g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "Enter"));
+   g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "Esc"));
+   gtk_editable_set_text(p_query, "repeat enhancement");
+   g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "Shift+a"));
+#else
+   g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "No matches"));
+#endif
+   gtk_window_destroy(p_help);
+}
+
+static void
+test_photo_menu(void) {
+   GgazeWindow *p_win  = new_window();
+   GtkWidget   *p_bar  = gtk_window_get_titlebar(GTK_WINDOW(p_win));
+   GtkWidget   *p_btn  = find_visible(p_bar, GTK_TYPE_MENU_BUTTON, NULL);
+   GtkPopover  *p_pop  = gtk_menu_button_get_popover(GTK_MENU_BUTTON(p_btn));
+   GtkWidget   *p_root = gtk_popover_get_child(p_pop);
+   GtkEditable *p_query =
+      GTK_EDITABLE(find_visible(p_root, GTK_TYPE_SEARCH_ENTRY, NULL));
+   gtk_editable_set_text(p_query, "relative destination");
+   g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "Preferences"));
+   gtk_editable_set_text(p_query, "marked only");
+   g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "Ctrl+m"));
+#if GGAZE_HAVE_GEGL
+   gtk_editable_set_text(p_query, "repeat");
+   g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "Shift+a"));
+#endif
+   Settings  *p_settings = settings_new();
+   GPtrArray *p_pairs    = settings_pair_array_new();
+   g_ptr_array_add(p_pairs, settings_pair_new("Picks", "./Keep"));
+   g_assert_cmpint(settings_set_destinations(p_settings, p_pairs), ==, 1);
+   gtk_editable_set_text(p_query, "alt+1");
+   g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "Move to Picks"));
+   gtk_editable_set_text(p_query, "./Keep");
+   g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "Alt+1"));
+   g_settings_reset(settings_get_gsettings(p_settings), "destinations");
+   gtk_editable_set_text(p_query, "alt+1");
+   g_assert_null(find_visible(p_root, GTK_TYPE_LABEL, "Move to Picks"));
+   g_ptr_array_unref(p_pairs);
+   settings_delete(p_settings);
+   gtk_window_destroy(GTK_WINDOW(p_win));
+}
+
+static void
 test_fuzzy_search(void) {
    GtkWindow *p_help  = GTK_WINDOW(shortcuts_build_help(NULL));
    GtkWidget *p_root  = gtk_window_get_child(p_help);
@@ -511,7 +574,7 @@ test_help_window_from_table(void) {
    g_assert_true(gtk_window_get_modal(p_w));
    /* Base actions (57), search (6), confirmations and About (6),
     * Preferences (19), plus the optional groups below. */
-   guint u_rows = 57 + 6 + 6 + 19;
+   guint u_rows = 57 + 6 + 6 + 19 + 3; /* move setup */
 #if GGAZE_HAVE_RAW
    u_rows += 2; /* open and reveal pairs */
 #if GGAZE_HAVE_GEGL
@@ -519,7 +582,7 @@ test_help_window_from_table(void) {
 #endif
 #endif
 #if GGAZE_HAVE_GEGL
-   u_rows += 31 + 3 + 2; /* edit and tools, save prompt, preset settings */
+   u_rows += 31 + 3 + 2 + 4; /* edits, save prompt, settings, JPEG batch */
 #endif
    g_assert_cmpuint(count_help_rows(GTK_WIDGET(p_w)), ==, u_rows);
    g_assert_true(help_has_group(GTK_WIDGET(p_w), "Navigation"));
@@ -1146,6 +1209,8 @@ main(int i_argc, char **c_argv) {
    g_test_add_func("/shortcut/full_table_registered",
                    test_shortcut_full_table_registered);
    g_test_add_func("/shortcut/fuzzy_search", test_fuzzy_search);
+   g_test_add_func("/shortcut/photo_help", test_photo_help);
+   g_test_add_func("/shortcut/photo_menu", test_photo_menu);
    g_test_add_func("/shortcut/menu_keys", test_menu_keys);
    g_test_add_func("/shortcut/help_window_from_table",
                    test_help_window_from_table);

@@ -109,6 +109,7 @@ struct _GgazeWindow {
    GtkLabel  *p_prev_key;      /* header badges follow the active key mode */
    GtkLabel  *p_next_key;
    GtkWidget *p_menu_btn;     /* header-bar main menu (F10) */
+   GtkWidget *p_menu_moves;   /* configured direct moves in F10 (borrowed) */
    GtkWidget *p_header;       /* the header bar; its title widget is the
                                * name-filter entry while that prompt is open */
    GtkWidget *p_filter_entry; /* GtkSearchEntry (owned ref); `/` focuses it */
@@ -176,7 +177,8 @@ static void          _show_status(GgazeWindow *p_win, const char *c_msg);
 static void          _sync_info_plot(GgazeWindow *p_win);
 static gboolean      _slideshow_tick(gpointer p_data);
 static void          _apply_viewer_prefs(GgazeWindow *p_win);
-static void          _load_engine_lists(GgazeWindow *p_win);
+static void          _load_engine_lists(GgazeWindow *p_win, const char *c_key);
+static void          _refresh_move_menu(GgazeWindow *p_win);
 static void          _set_grid_size(GgazeWindow *p_win, int i_size);
 static void          _update_empty_state(GgazeWindow *p_win);
 static GgazeViewMode _get_view(GgazeWindow *p_win);
@@ -2777,32 +2779,36 @@ _apply_viewer_prefs(GgazeWindow *p_win) {
 }
 
 /* Feed the configured a(ss) lists into the mover/opener/runner engines (and,
- * when GEGL is built in, the user enhance presets into the enhancer). Called
- * at init so the engines are ready before any folder is opened. */
+ * when GEGL is built in, the user enhance presets into the enhancer). A NULL
+ * key loads the initial lists. Later changes update only their owner. */
 static void
-_load_engine_lists(GgazeWindow *p_win) {
+_load_engine_lists(GgazeWindow *p_win, const char *c_key) {
    g_return_if_fail(p_win != NULL);
    if (p_win->p_settings == NULL) {
       return;
    }
-   if (p_win->p_mover != NULL) {
+   if (p_win->p_mover != NULL &&
+       (c_key == NULL || g_str_equal(c_key, "destinations"))) {
       GPtrArray *p = settings_get_destinations(p_win->p_settings);
       mover_set_dests(p_win->p_mover, p);
       g_ptr_array_unref(p);
    }
-   if (p_win->p_opener != NULL) {
+   if (p_win->p_opener != NULL &&
+       (c_key == NULL || g_str_equal(c_key, "editors"))) {
       GPtrArray *p = settings_get_editors(p_win->p_settings);
       opener_set_progs(p_win->p_opener, p); /* copies SettingsPair internally */
       g_ptr_array_unref(p);
    }
-   if (p_win->p_runner != NULL) {
+   if (p_win->p_runner != NULL &&
+       (c_key == NULL || g_str_equal(c_key, "scripts"))) {
       GPtrArray *p = settings_get_scripts(p_win->p_settings);
       runner_set_scripts(p_win->p_runner,
                          p); /* copies SettingsPair internally */
       g_ptr_array_unref(p);
    }
 #if GGAZE_HAVE_GEGL
-   if (p_win->p_enhance_ctrl != NULL) {
+   if (p_win->p_enhance_ctrl != NULL &&
+       (c_key == NULL || g_str_equal(c_key, "enhance-presets"))) {
       /* The engine merges built-ins + these user presets itself. */
       GPtrArray *p_user = settings_get_enhance_presets(p_win->p_settings);
       enhance_ctrl_set_user_presets(p_win->p_enhance_ctrl, p_user);
@@ -2812,22 +2818,29 @@ _load_engine_lists(GgazeWindow *p_win) {
 #endif
 }
 
-/* GSettings is the single source of truth: a change to any of the engine
- * list keys (destinations/editors/scripts/enhance-presets) or the viewer
- * preference keys (background/scroll-behavior) re-applies live, so
- * Preferences edits take effect immediately instead of on the next launch.
- * The four list keys reload all engine lists (cheap; lists are small), and
- * the two viewer keys re-apply background/scroll. Other keys (thumbnail-
- * size, hide-trashed, sort, ...) are already applied at their own action/
- * open sites and are not wired here to avoid churn on frequent writes like
- * the +/- zoom. */
+/* A popup row points into an ordered list. Dismiss old choices before
+ * assigning their keys to different folders, programs or scripts. */
 static void
 _on_pref_changed(GSettings *p_gs, const char *c_key, gpointer p_data) {
    (void)p_gs;
-   (void)c_key;
    GgazeWindow *p_win = GGAZE_WINDOW(p_data);
-   _load_engine_lists(p_win);
-   _apply_viewer_prefs(p_win);
+   if (g_str_equal(c_key, "background") ||
+       g_str_equal(c_key, "scroll-behavior")) {
+      _apply_viewer_prefs(p_win);
+      return;
+   }
+   if (g_str_equal(c_key, "destinations")) {
+      popup_list_delete(&p_win->p_move_pop);
+      gtk_menu_button_popdown(GTK_MENU_BUTTON(p_win->p_menu_btn));
+   } else if (g_str_equal(c_key, "editors")) {
+      popup_list_delete(&p_win->p_open_ext_pop);
+   } else if (g_str_equal(c_key, "scripts")) {
+      popup_list_delete(&p_win->p_run_script_pop);
+   }
+   _load_engine_lists(p_win, c_key);
+   if (g_str_equal(c_key, "destinations")) {
+      _refresh_move_menu(p_win);
+   }
 }
 
 /* A listing change that hides this name would navigate away from an
@@ -5058,7 +5071,7 @@ _init_engines_and_settings(GgazeWindow *p_win) {
 #endif
    /* Feed the configured a(ss) lists into the engines now that all of them
     * (incl. the GEGL enhancer) exist. */
-   _load_engine_lists(p_win);
+   _load_engine_lists(p_win, NULL);
 }
 
 /* Wrap p_win->p_stack (built already) in a GtkOverlay with the auto-hiding
@@ -5269,6 +5282,39 @@ _menu_key_cb(GtkEventControllerKey *p_ctrl, guint u_key, guint u_code,
    return (TRUE);
 }
 
+/* List assigned shortcuts by name. Keep the path searchable and available
+ * as a tooltip when multiple destinations have similar names. */
+static void
+_refresh_move_menu(GgazeWindow *p_win) {
+   GtkBox    *p_section = GTK_BOX(p_win->p_menu_moves);
+   GtkWidget *p_child;
+   while ((p_child = gtk_widget_get_first_child(p_win->p_menu_moves))) {
+      gtk_box_remove(p_section, p_child);
+   }
+   const GPtrArray *p_dests = mover_get_dests(p_win->p_mover);
+   gboolean         b_any   = p_dests != NULL && p_dests->len > 0;
+   gtk_widget_set_visible(p_win->p_menu_moves, b_any);
+   if (!b_any) {
+      return;
+   }
+   gtk_box_append(p_section, gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));
+   for (guint u = 0; u < MIN(9u, p_dests->len); u++) {
+      const SettingsPair *p_pair   = g_ptr_array_index(p_dests, u);
+      char               *c_action = g_strdup_printf("win.move-%u", u + 1);
+      char               *c_keys   = shortcuts_keys_for_action(c_action);
+      char      *c_label = g_strdup_printf("Move to %s", p_pair->c_name);
+      char      *c_help = g_strconcat(shortcuts_title_for_action(c_action), " ",
+                                      p_pair->c_value, NULL);
+      GtkWidget *p_row  = search_list_row(c_help, c_label, c_keys, c_action);
+      gtk_widget_set_tooltip_text(p_row, p_pair->c_value);
+      gtk_box_append(p_section, p_row);
+      g_free(c_help);
+      g_free(c_label);
+      g_free(c_keys);
+      g_free(c_action);
+   }
+}
+
 static GtkWidget *
 _build_main_menu(GgazeWindow *p_win) {
    GtkWidget *p_menu   = gtk_popover_new();
@@ -5293,6 +5339,11 @@ _build_main_menu(GgazeWindow *p_win) {
          g_free(c_keys);
       }
       gtk_box_append(GTK_BOX(p_groups), p_section);
+      if (_MENU_SECTIONS[u_s] == _MENU_EDIT) {
+         p_win->p_menu_moves = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+         _refresh_move_menu(p_win);
+         gtk_box_append(GTK_BOX(p_groups), p_win->p_menu_moves);
+      }
    }
    GtkWidget *p_entry = gtk_search_entry_new();
    gtk_search_entry_set_placeholder_text(GTK_SEARCH_ENTRY(p_entry),

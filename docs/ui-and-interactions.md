@@ -206,7 +206,8 @@ Open keyboard help with `?` or `F1`, or the action menu with `F10`.
 Both focus a search field immediately. Each word matches letters in order,
 ignoring case and allowing gaps, in the label or keys. Help also searches
 section names, so `crp mv rect` finds the crop tool’s rectangle movement
-keys. Try `batch raw` for selection, preset and export keys, `unsaved` for
+keys. Try `batch enhance` or `batch raw` for the steps from selection to
+export, `relative` for setting up a subfolder like `./Keep`, `unsaved` for
 the save prompt or `preferences` for list and form controls. When no menu
 label or key matches, the menu searches action descriptions too, so `magnify` finds the loupe
 and `dng jpg` finds RAW export. Emptying the query restores the whole list.
@@ -1119,18 +1120,21 @@ these shortcuts.
 | app menu           | `F10`         |
 
 App menu (via `F10`) items — each reachable by arrows + `Enter` and by
-click, each labelled with its keys, in six sections: Open image, Open
+click, each labelled with its keys. The menu includes Open image, Open
 folder, Export RAW to JPEG, Refresh folder, Back / parent folder · Copy,
-Move, Open in external program, Run script, Edit panel, Crop, Straighten,
+Move, Open in external program, Run script, Edit panel, Batch enhance JPEGs,
+Repeat last saved presets, Crop, Straighten,
 Rotate left / right, Save edited copy, Revert all edits, Undo / Redo edit
+· Direct moves to the first nine configured destinations by name
 · Trash, Delete permanently,
-Undo, Empty Trash · First / Last image, Mark / unmark, Mark range, Mark all
-· Toggle large / grid, Filter by name, Fullscreen, Slideshow, Info overlay,
+Undo, Empty Trash · First / Last image, Mark / unmark, Mark range, Mark all,
+Show marked only · Toggle large / grid, Filter by name, Fullscreen, Slideshow, Info overlay,
 Loupe, Zoom in / out,
-Fit / 100% · Preferences, Keyboard shortcuts, About ggaze, Quit. The list
-is one table in `window.c` (`_MENU_SECTIONS`); the labels and keys come
-from the shortcuts table. Sort order, background colour and the
-hide-trashed toggle are Preferences, not menu items.
+Fit / 100% · Preferences, Keyboard shortcuts, About ggaze, Quit.
+`_MENU_SECTIONS` in `window.c` lists the fixed actions. Direct moves use
+the destination names and order from Preferences. The shortcuts table
+supplies the keys for both. Adjust sort order, background colour and
+the hide-trashed toggle in Preferences.
 The move popup and all dialogs (open, preferences, shortcuts overlay) are
 likewise fully operable by keyboard and by mouse.
 

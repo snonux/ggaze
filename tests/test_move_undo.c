@@ -665,6 +665,14 @@ test_move_popup_structure(void) {
    ggtest_drain_main(200);
    g_assert_null(find_move_popover(p_win));
 
+   /* A row must never move to a new path behind its old label. */
+   ggtest_fire(p_win, "win.move");
+   ggtest_drain_main(200);
+   g_assert_nonnull(find_move_popover(p_win));
+   reset_destinations();
+   ggtest_drain_main(200);
+   g_assert_null(find_move_popover(p_win));
+
    g_object_unref(p_plain);
    gtk_window_destroy(GTK_WINDOW(p_win));
    ggtest_drain_main(300);

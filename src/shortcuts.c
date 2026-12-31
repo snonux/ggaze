@@ -59,7 +59,8 @@ typedef struct {
 
 #define _MOVE_ROW(n)                                                           \
    {GDK_KEY_##n, GDK_ALT_MASK, "win.move-" #n,                                 \
-    "Move marked/current directly to destination " #n, "Files"}
+    "Move marks or the current photo directly to destination " #n,             \
+    "Move destinations"}
 
 /* One preset digit: scoped to the open panel (the cards are its GUI), so a
  * digit with the panel closed does nothing edit-related. */
@@ -223,6 +224,15 @@ static const ShortcutEntry SHORTCUTS[] = {
    {GDK_KEY_exclam, 0, "win.run-script", "Run a configured shell script",
     "Files"},
    {GDK_KEY_m, 0, "win.move", "Move marked/current to a destination", "Files"},
+   {GDK_KEY_comma, 0, NULL, "Open Preferences to set up direct moves",
+    "Move destinations"},
+   {GDK_KEY_2, GDK_CONTROL_MASK, NULL,
+    "In Commands, list order assigns the first nine shortcuts",
+    "Move destinations"},
+   {GDK_KEY_1, GDK_ALT_MASK, NULL,
+    "In Commands, add a relative subfolder like ./Keep beside each photo "
+    "or an absolute path for a fixed folder",
+    "Move destinations"},
    _MOVE_ROW(1),
    _MOVE_ROW(2),
    _MOVE_ROW(3),
@@ -287,11 +297,24 @@ static const ShortcutEntry SHORTCUTS[] = {
     .c_label = "Edit panel"},
 #if GGAZE_HAVE_GEGL
    {GDK_KEY_A, GDK_SHIFT_MASK, "win.repeat-enhance",
-    "Repeat the last saved presets and strengths on this photo", "Edit panel",
-    .c_label = "Repeat last saved presets"},
+    "Repeat the last enhancement saved in this window. Apply presets and "
+    "strengths only, keeping this photo’s crop and rotation",
+    "Edit panel", .c_label = "Repeat last saved presets"},
+#define _JPEG_GROUP "Batch enhance JPEGs"
+   {GDK_KEY_v, 0, NULL,
+    "Mark photos to include. Hidden marks count. Without marks, use the "
+    "current photo",
+    _JPEG_GROUP},
+   {GDK_KEY_a, 0, NULL, "Open the edit panel and enable presets with 1–8",
+    _JPEG_GROUP},
    {GDK_KEY_S, GDK_CONTROL_MASK | GDK_SHIFT_MASK, "win.jpeg-export",
-    "Batch enhance marked JPEGs with active presets at full size", "Edit panel",
+    "Batch enhance marked JPEGs with active presets at full size", _JPEG_GROUP,
     .c_label = "Batch enhance JPEGs…"},
+   {GDK_KEY_Return, 0, NULL,
+    "Save copies beside the originals. Skip crop, rotation and straightening",
+    _JPEG_GROUP},
+   {GDK_KEY_Escape, 0, NULL, "Cancel, stop after this file or close the result",
+    _JPEG_GROUP},
 #endif
    _PRESET_ROW(GDK_KEY_1, 1),
    _PRESET_ROW(GDK_KEY_2, 2),
@@ -518,7 +541,7 @@ static const ShortcutEntry SHORTCUTS[] = {
     * preview (x reverts; the gate asks on navigate / quit). */
    {GDK_KEY_Escape, 0, "win.back",
     "Back one step without quitting (loupe, slideshow, tool, panel, "
-    "fullscreen, filter, marks, grid or parent folder)",
+    "fullscreen, filename filter, marked only, marks, grid or parent folder)",
     "General", _PANEL_HINT(SHORTCUTS_HINT_CLOSE, 91)},
    {GDK_KEY_BackSpace, 0, "win.parent-folder",
     "Close loupe / stop slideshow / cancel tool / close panel / leave "
@@ -528,9 +551,11 @@ static const ShortcutEntry SHORTCUTS[] = {
     "Close loupe / stop slideshow / cancel tool / close panel / leave "
     "fullscreen / back to grid (keeps marks) / parent folder (grid)",
     "General"},
-   {GDK_KEY_comma, 0, "win.preferences", "Preferences", "General"},
-   {GDK_KEY_comma, GDK_CONTROL_MASK, "win.preferences", "Preferences",
-    "General"},
+#define _PREF_TITLE                                                            \
+   "Preferences → Commands for relative move destinations (./Keep)"
+   {GDK_KEY_comma, 0, "win.preferences", _PREF_TITLE, "General",
+    .c_label = "Preferences"},
+   {GDK_KEY_comma, GDK_CONTROL_MASK, "win.preferences", _PREF_TITLE, "General"},
    {GDK_KEY_q, 0, "win.quit", "Quit", "General"},
    {GDK_KEY_F2, 0, "win.about", "About ggaze", "General"},
    {GDK_KEY_question, 0, "win.shortcuts",
