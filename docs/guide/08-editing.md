@@ -19,7 +19,17 @@ once to lift the exposure from +0.5 to +0.6. Then try `4` for
 
 Press `4` again if the sky is too strong. A second press switches a
 preset off. The order down the panel is the order ggaze applies them,
-regardless of which you picked first.
+regardless of which you picked first. Zoom in and drag to the detail
+you care about before adjusting a preset. The preview keeps your zoom
+and pan as you change the strength or switch a preset off. Press `0`
+to fit the photo again.
+
+Press **`F3`** for a quieter view. The preset names, sliders, check
+marks and action buttons stay visible. The shortcut badges and the
+strip of reminders disappear. All keys still work. Press `F3` again
+to bring the reminders back.
+
+![The same edit with key badges and the reminder strip hidden](images/quiet.webp)
 
 ## What the eight presets do
 
@@ -62,6 +72,15 @@ this on the skyline or a face to see exactly what changed.
 
 ![The original shown while Space is held, with the edit choices still checked](images/compare.webp)
 
+For a split view, keep holding `Space` and move the pointer over the
+photo. A vertical line follows you. The **left** side shows the
+original and the **right** side shows the current edit. Sweep the
+line across the mountain to judge the brightening. No click is needed.
+Release `Space` to see the full edit again. Opening the menu or
+switching windows also ends the comparison.
+
+![The vertical divider across Alpine Dusk with the darker original on the left and the brightened edit on the right](images/split.webp)
+
 The preview may be smaller than the camera file. Let a busy preview
 settle, then zoom into an important detail. Saving renders the edit
 at full resolution, subject to your crop and other transforms.
@@ -71,11 +90,18 @@ at full resolution, subject to your crop and other transforms.
 Use `u` or `Ctrl+z` with the panel open to undo an edit step.
 `Shift+u`, `Ctrl+Shift+z` or `Ctrl+y` reapplies it. Try changing a
 slider and undoing the adjustment. You can also undo a crop or a
-repeated enhancement.
+repeated enhancement. The Undo command in `F10` follows the same rule.
+Close the panel to undo a move or a trip to Trash instead.
 
-`x` reverts all the edits to this photo. `a` or `Esc` closes the panel
-and **keeps** the preview. Neither action removes a copy already saved
-to disk. History belongs to the current photo.
+Press **`x`** in large view to revert every edit, including crops and
+rotation. It works even after you close the panel with `a` or `Esc`.
+Closing the panel by itself keeps the preview. You can also click
+**Revert** in the panel or choose **Revert all edits** in `F10`.
+
+To skip the save question, press `x` and then `→`. If you change
+your mind **before moving on**, press `u` in the panel to recover the
+whole edit. If the panel is closed, press `a` first. History belongs
+to this photo. Reverting leaves any copies already saved on disk.
 
 ## Save a copy
 

@@ -166,7 +166,8 @@ until it finds a free name.
   follows the navigator cursor.
 - **Large view** — opens for a single file or a photo selected with `Enter`.
 - **Fullscreen** — `f` toggles fullscreen in both the grid and the large
-  view, hiding the header. `Esc` backs out one step at a time. `q` quits.
+  view, hiding the header. `F11` and the top-right button toggle it too.
+  Back and Escape leave fullscreen on. `q` quits.
 - **Slideshow** — `Shift+s` / `F5` opens the large view if needed and
   advances every N seconds (`slideshow-delay`, 0.1 s to
   an hour). The same key, `Esc`, any navigation key, a swipe and a
@@ -245,11 +246,11 @@ the table in `shortcuts.c` binds is not written here.
 | `h` / `Left`   | previous image |
 | `l` / `Right` | next image |
 | `PageUp` / `PageDown`, `Ctrl+b` / `Ctrl+f` | grid: cursor (and view) one full page up / down — as many rows as are visible; large view: previous / next image |
-| `Shift+h` / `Shift+j` / `Shift+k` / `Shift+l`, `Shift+Up` / `Shift+Down` (and `Shift+Left` / `Shift+Right`) | grid: extend the marks from where the run of such moves began to the new cell (moving back unmarks again); it stays when the keys are released and is dropped by the next cursor move without `Shift` (marks set with `v` elsewhere stay); large view: pan |
+| `Shift+h` / `Shift+j` / `Shift+k` / `Shift+l`, `Shift+Up` / `Shift+Down` (and `Shift+Left` / `Shift+Right`) | grid: extend the marks from where the run of such moves began to the new cell (moving back unmarks again); it stays when the keys are released until the next plain cursor move. Press `v` first to keep the whole range. Earlier marks survive even if the range shrinks over them; large view: pan |
 | `j` / `Down`   | cursor down one row (grid) / pan down (large) |
 | `k` / `Up`     | cursor up one row (grid) / pan up (large) |
 | `Shift+h` / `Shift+l`, `Shift+Left` / `Shift+Right` | pan left / right (large) |
-| `v`            | toggle mark on the highlighted / current image |
+| `v`            | keep an active Shift selection, otherwise toggle the highlighted / current mark |
 | `Shift+v`      | range-mark from last mark to current (says so when there is no mark to start from) |
 | `Ctrl+a`       | mark all images in the current listing, respecting the filename filter |
 | `Ctrl+Shift+a` | clear all marks including hidden ones, leaving marked-only review first |
@@ -262,8 +263,11 @@ the table in `shortcuts.c` binds is not written here.
 | `Shift+g` / `End` | last image |
 | `Enter`        | grid → large (open highlighted) |
 | `Esc`          | back one step, stopping at the folder you opened. Never quits |
-| `z` | toggle the 4× loupe. Click or drag over a detail to inspect it |
+| `Shift+t` | toggle compact grid with edge-to-edge photos. Hover or select for a floating uncropped preview |
+| `z` | toggle the square loupe. Click or drag to move it. Use `+`, `-` or wheel for independent zoom |
+| `Alt+[` / `Alt+]` | shrink / enlarge the loupe (also Ctrl+wheel) |
 | `Alt+h` / `Alt+j` / `Alt+k` / `Alt+l` | move the loupe left / down / up / right |
+| `F3` | Toggle keyboard hints. This preference persists. Explicit Help still lists all shortcuts. |
 | `F2` | About ggaze. Use `Alt+w` for the website, `Alt+l` for the license or `Esc` to close |
 | `t`            | toggle grid ↔ large |
 | `+` / `=`, `Ctrl++` / `Ctrl+=`, `keypad +` | zoom in (large) / grow thumbnails (grid) |
@@ -291,21 +295,25 @@ the table in `shortcuts.c` binds is not written here.
 | `c`            | crop tool (GEGL; opens the edit panel first): rectangle overlay; `Enter` applies, `Esc` cancels — see "Crop, straighten & rotate tools" |
 | `r`            | straighten tool (GEGL; opens the edit panel first): horizon drag / `h` `l` nudge ±0.5°, `a` auto-crop; `Enter` / `Esc` |
 | `]` / `[`      | rotate 90° clockwise / counter-clockwise (GEGL, one-shot; opens the edit panel first; repeat for 180°/270°) |
-| `x`            | revert every edit — presets and transform (edit panel open, large view; with it closed or in the grid a status line says where it works) |
+| `x`            | revert every edit in large view, with the panel open or closed |
 | `u` / `Ctrl+z` | undo the last `d` / `m` (restore from `.Trash` or move back); press again to walk back through the earlier `d`s, newest first — **with the edit panel open and on screen, undo the last edit step instead** (see "Undo / redo of edit steps") |
 | `Shift+u` / `Ctrl+Shift+z` | redo the edit step undone last (edit panel open, large view only; elsewhere nothing) |
 | `o` / `Ctrl+o` | open image dialog (image filter) |
 | `Shift+o` / `Ctrl+Shift+o` | open folder dialog |
-| `Backspace` / `Alt+Up` | large view, one step per press: close loupe → stop slideshow → cancel tool → close the visible edit panel (keeps edits) → leave fullscreen → grid (keeps marks and cursor); in the grid, up to the parent folder, bounded by the folder that was opened. Never clears marks or quits; navigating away from an unsaved edit still prompts Save/Discard/Cancel |
+| `Backspace` / `Alt+Up` | large view, one step per press: close loupe → stop slideshow → cancel tool → close the visible edit panel (keeps edits) → grid (keeps marks and cursor); in the grid, up to the parent folder, bounded by the folder that was opened. Never clears marks or quits; navigating away from an unsaved edit still prompts Save/Discard/Cancel |
 | `,` / `Ctrl+,` | preferences (destinations, editors, scripts, presets, sort, …) |
 | `F10`          | search the main menu by action or key (the edit entries only in a build with GEGL) |
 | `?` / `F1`     | shortcuts overlay |
 | `q` | quit |
 
 
+In fullscreen, `F1` or `?` opens help over the picture and stops a
+running slideshow. Use `Ctrl++`, `Ctrl+-` and `Ctrl+0` to change or
+reset text size in help and the `F10` menu. `Esc` closes help first.
+
 `Esc` closes the active prompt or loupe, stops a slideshow, cancels
-crop or straighten, closes the edit panel while keeping the edit, leaves
-fullscreen, clears the name filter, then marked-only mode, then marks,
+crop or straighten, closes the edit panel while keeping the edit,
+clears the name filter, then marked-only mode, then marks,
 returns to the grid, then
 goes up one folder per press. It stops at the folder you opened.
 `Backspace` keeps marks. Use `q` or close the window to quit.
@@ -389,8 +397,9 @@ pans); elsewhere it is ignored, so `Shift+Enter` applies a crop and
 - **Click-drag** — pan when zoomed in, or position the active loupe.
 - **Double-click** — toggle fit ↔ 100% (large view; not while the crop or
   straighten tool or the loupe owns the canvas).
-- **Middle-click** — toggle mark on a grid cell (grid view) / toggle
-  fullscreen (large view: the way out of fullscreen without a keyboard).
+- **Middle-click** — on the highlighted end of a Shift selection, keep
+  that whole range. On another thumbnail, toggle its mark. In large
+  view, toggle fullscreen.
 - **Touch** (large view; zb2, decision #48). None of these touches the
   mouse, the wheel or the `scroll-behavior` setting, and all work the same
   in fullscreen:
@@ -568,9 +577,9 @@ image updates the histogram as soon as the new texture is available.
   auto-reflows (GtkFlowBox) to fit the window — more columns when
   small, fewer when large. Size persists in GSettings (`thumbnail-size`) and
   is restored on next launch; `0` resets to default.
-- Marks: `v` toggles the mark of the current cell (an accent frame and
+- Marks: `v` keeps a live Shift range. Otherwise it toggles the mark of the current cell (an accent frame and
   tint); `Shift+v` range-marks from the last mark (and says so when there
-  is none); `Ctrl+a` marks all; middle-click a cell toggles its mark.
+  is none); `Ctrl+a` marks all; middle-clicking the active endpoint keeps the range. On other cells it toggles a mark.
   `d`, `Shift+d` and `m` all act on the marked set, or on the current image
   when nothing is marked.
 
@@ -791,8 +800,8 @@ image updates the histogram as soon as the new texture is available.
   discards. Closing the panel while a crop or straighten tool is up (its
   close button, the menu) cancels the tool first, as `Esc` would, so no
   tool is ever left running without the panel. **`x`** (or *Revert*)
-  drops every edit, presets and transform, with a status line; with the
-  panel closed `x` only says where it works. `c`, `r`, `[` and `]` open
+  drops every edit in large view. With the panel closed, `a` then `u`
+  recovers the edit. `c`, `r`, `[` and `]` open
   the panel first when it is closed, then act. The panel stays open across
   navigation (re-previewed and its Save target renamed for the new image)
   and is **hidden** with the grid, back with the large view — while hidden
@@ -838,7 +847,7 @@ image updates the histogram as soon as the new texture is available.
   kind of step or a new drag starts a new one), one quarter
   turn (each `[` / `]`), a crop applied with `Enter`, a straighten applied
   with `Enter` (one step, however many nudges it took), and **`x`** — so a
-  revert is undoable: `u` right after `x` puts every edit back at once.
+  revert is undoable. In the panel, `u` right after `x` puts every edit back at once.
   Opening or cancelling a tool is no step. A new step after an undo drops
   what could have been redone; the history keeps the last **64** steps,
   forgetting the oldest. It belongs to **the image**: another image (a
@@ -943,7 +952,7 @@ image updates the histogram as soon as the new texture is available.
   Cancel plus an error message: the preview is kept and nothing proceeds, so
   an unwritable destination can never cost the enhancement. `s` clears
   dirty by putting the work on disk (see above); toggling every preset back
-  off, or `x` / *Revert* with the panel open, discards it directly
+  off, or `x` / *Revert* in large view, discards it directly
   (explicit, no prompt). `Esc` and `0` never do. Starting a slideshow over an unsaved edit asks like any
   other way of leaving the image; its auto-advance is the one exception: it discards a dirty
   preview silently rather than blocking on a prompt no one is there to
@@ -1087,6 +1096,11 @@ While a tool is up the key-hint bar under the image lists its keys.
 
 ## Compare original vs modified (hold)
 
+Enhancing or undoing an edit preserves zoom and pan. Press `0` from
+manual zoom to fit the picture again. Move the pointer over the photo
+while holding `Space` for a vertical split. The original is on the left,
+the edit on the right. Release to return to the full edit.
+
 - **Hold `Space`** to momentarily show the **original** image; **release** to
   return to the **modified** (preview-graph) image — a quick before/after to
   decide whether to `s` save. Only meaningful when a preview (enhance / crop /
@@ -1119,6 +1133,9 @@ Hotkeys are not hidden — each is printed on the element it triggers:
   Focus an entry and use `Alt+e` to edit, `Alt+k` or `Alt+j` to move it
   or `Alt+r` to remove it. In the form use `Alt+n` for the name and the
   displayed shortcut for the value. `Enter` confirms and `Esc` cancels.
+- **Keyboard hints** are on by default. Change `show-hints` with `F3`,
+  the main menu or Preferences. Hiding hints leaves action names,
+  warnings, explicit help and keyboard commands available.
 - **Popup** entries (move / open-in / scripts) and the edit panel's
   preset cards lead with the hotkey: `1  irregular ninja`, `1  GIMP`,
   `1  usbimport`, `1  Auto-fix`; the panel's other buttons carry a key
@@ -1153,11 +1170,11 @@ Repeat last saved presets, Crop, Straighten,
 Rotate left / right, Save edited copy, Revert all edits, Undo / Redo edit
 · Direct moves to the first nine configured destinations by name
 · Trash, Delete permanently,
-Undo, Empty Trash · First / Last image, Mark / unmark, Mark range, Mark all,
+Undo, Empty Trash · First / Last image, Mark / unmark or keep range, Mark range, Mark all,
 Clear all marks, Show marked only · Previous / Next image, Toggle large / grid,
-Filter by name, Fullscreen, Slideshow, Info overlay,
-Loupe, Zoom in / out,
-Fit / 100% · Preferences, Help · Keyboard shortcuts and mouse, About ggaze, Quit.
+Filter by name, Compact grid, Fullscreen, Slideshow, Info overlay,
+Square loupe, Smaller loupe, Larger loupe, Zoom in / out,
+Fit / 100% · Toggle keyboard hints, Preferences, Help · Keyboard shortcuts and mouse, About ggaze, Quit.
 `_MENU_SECTIONS` in `window.c` lists the fixed actions. Direct moves use
 the destination names and order from Preferences. The shortcuts table
 supplies the keys for both. Adjust sort order, background colour and

@@ -42,15 +42,22 @@ together.
   global shortcut table (the modal edit keys, decision #49); it packs
   `edit-mode`'s key-hint bar under the large view. Has a
   `GtkDropTarget` accepting dropped files/folders (open them).
+- **hints** — binds key badges and alternate labels to `show-hints`.
+  F3 changes the preference for all windows. Explicit help retains the
+  full key list. The window passes the preference to file operations
+  for their optional undo reminders.
 - **viewer** — the *large* view. Pure display widget. Takes a `GdkTexture`
-  and owns zoom, pan, fit mode and the movable 4× loupe (`z`). Draws
+  and owns zoom, pan, fit mode and the adjustable square loupe (`z`). Draws
   via GTK4 render nodes. Every geometry is in IMAGE pixels: a texture that
   stands for a larger image (`logical-size.h`: the enhance preview renders
   a scaled-down copy, 8l2) is laid out, zoomed and reported to the tool
   overlay at the image's size and drawn stretched over it; its
   "zoom-changed" signal and texel scale let the window say when such a
-  preview is shown magnified. The enhance controller switches the
-  displayed texture while `Space` is held, preserving zoom and pan.
+  preview is shown magnified. The window tracks the file currently
+  displayed so renders and reloads for the same photo preserve zoom and
+  pan. During a `Space` comparison the viewer holds the original and the
+  latest render. Pointer motion only changes the snapshot clipping
+  boundary. The original remains the histogram and clipboard source.
   **Plays an animated GIF/WebP** (yb2): the texture it is given is that file's first frame with the other frames
   attached as textures of their own (`loader/animation.h`, decoded by the
   loader's worker), and the viewer alone steps through them — a tick
@@ -74,7 +81,11 @@ together.
 - **gridview** — the *thumbnail* view. A `GtkFlowBox` whose cells are
   reconciled in place with the navigator's listing, each cell rendered from
   the `thumbnail` cache. Thumbnail size is adjustable (`+`/`-`); cells reflow
-  to fit the window. Size comes from GSettings `thumbnail-size`. Selection
+  to fit the window. Size comes from GSettings `thumbnail-size`. In
+  `compact-grid` mode photo tiles use cover fit and hide their captions.
+  The grid draws the entire thumbnail above the hovered or selected
+  tile in its snapshot. The preview has no hit target or layout size.
+  Selection
   follows the navigator cursor. Double-click / `Enter` switches to large view
   on the selected item. A sub-folder cell previews an image from inside that
   folder: `folderpreview` (plain C) names the file — the first image in the
@@ -134,7 +145,10 @@ together.
   list, which the monitor still diffs unchanged. Sub-folders are not
   narrowed. Marks on a hidden file are kept; a range or mark-all only
   touches files the filter is showing.
-  Also owns the **mark set** (multi-select): `navigator_toggle_mark`,
+  A Shift selection tags only the marks it adds as temporary. The grid
+  calls `navigator_finish_selection` to keep these on `v` or to remove
+  them on plain movement. Existing marks survive shrinking the range.
+  The navigator also owns the **mark set** (multi-select): `navigator_toggle_mark`,
   `navigator_mark_range`, `navigator_mark_all`, `navigator_clear_marks`,
   `navigator_get_marks` (returns a `GList` of `GFile*`). Emits a `changed`
   signal on sort/filter/trash/move so grid + large stay in sync. Watches the

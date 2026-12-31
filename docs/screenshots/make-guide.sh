@@ -128,6 +128,13 @@ shot folders
 launch "${photos}"
 press Home
 shot grid
+press shift+t Right Right Right Right Right Right
+shot compact
+press shift+t
+press Home
+press shift+Right shift+Right v Right Right Right shift+Right v Right
+shot kept-range 3
+press ctrl+shift+a Home
 press slash
 xdotool type 'sea ridge'
 shot filter
@@ -191,6 +198,12 @@ launch "${photos}/01-alpine-dusk.jpg"
 shot large
 press f
 shot fullscreen
+press F1
+sleep 1
+xdotool type 'loupe'
+press ctrl+equal
+shot fullscreen-help
+press Escape
 xdotool mousemove 550 400 click 3
 shot fullscreen-menu
 press Escape
@@ -200,7 +213,8 @@ press i
 shot info
 press i z
 xdotool mousemove 767 420 click 1
-shot loupe
+press alt+bracketright alt+bracketright
+shot loupe 3
 xdotool mousemove 3 3
 press z 0
 shot zoom 3
@@ -212,8 +226,14 @@ press Escape a
 shot panel 2
 press 2 l 4
 shot presets 1
+press F3
+shot quiet 3
+press F3
+sleep 3
 xdotool keydown space
 shot compare
+xdotool mousemove 414 390
+shot split
 xdotool keyup space
 press Right
 shot unsaved

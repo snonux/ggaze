@@ -19,7 +19,11 @@ how to set them up as well as which keys move the photos.
 Type `prvimg` to find Previous image. The letters have to be in
 order, but they don't have to be next to one another. Try `unsaved`,
 `batch enhance jpeg` or `batch raw`. `Ctrl+n` and `Ctrl+p` or the
-down and up arrows scroll the list.
+down and up arrows scroll the list. In fullscreen, help sits over the
+photo until you close it. Use `Ctrl++` (or `Ctrl+=`), `Ctrl+-` and
+`Ctrl+0` in help or the action menu to enlarge, shrink and reset the
+text. In help you can also click **−**, **Reset** or **+** above the
+search box. These shortcuts leave the photo alone.
 
 If you want to run the command, use `F10`. Search by name or key.
 Use `Ctrl+n` or `Down` to focus a result. Once a row has focus,
@@ -28,9 +32,20 @@ action. `Esc` closes either search.
 
 The `m`, `e` and `!` choosers have a different layout. Click an entry
 or press its displayed key. Use `j` and `k` or the down and up arrows
-to move, then `Enter` or `Space` to choose. If a long list assigns
+to move, then `Enter` or `Space` to choose. Press `F3` if you need to see the keys. If a long list assigns
 `j` or `k` to a row, pressing that letter chooses it immediately.
-Use the arrows in that case. Search help for `chooser` for a reminder.
+Use the arrows in that case. You can also use `Ctrl+n` and `Ctrl+p`
+or `Tab` and `Shift+Tab`. The list scrolls to follow the selection and
+wraps at the ends. Search help for `chooser` for a reminder.
+
+## Hide the keyboard reminders
+
+Press **`F3`** or choose **Toggle keyboard hints** in `F10`. The setting
+also lives in [Preferences](13-settings.md#general). ggaze remembers
+your choice next time. Shortcut badges, key hints in tooltips and the
+edit reminder strip disappear. Action names, warnings and confirmations
+stay visible. You can still search the menu by key or open `F1` or `?`
+for the complete list. Press `F3` again to show hints.
 
 ## Find and inspect
 
@@ -40,11 +55,14 @@ Use the arrows in that case. Search help for `chooser` for a reminder.
 | `/`, `Enter` | Filter by filename and return focus to the pictures |
 | `h` `j` `k` `l` or arrows | Left, down, up, right in the grid. In large view go back, pan down, pan up, go forward |
 | `PgUp` or `Ctrl+b`, `PgDn` or `Ctrl+f` | A page in the grid, one photo in large view |
+| `Shift+t` | Toggle compact thumbnails. Select or hover to see the full frame |
 | `Home` or `g`, `End` or `Shift+g` | Beginning, end |
 | `Enter`, `t` | Open the highlighted item, toggle grid and large view |
 | `+` or `=`, `-`, `0` | Zoom in, out, switch fit and 100%. In the grid resize or reset thumbnails |
 | `Shift` with arrows or `h j k l` | Pan in large view, extend marks in the grid |
-| `z`, then `Alt+h j k l` | Toggle the loupe, then move it with Alt held |
+| `z`, then `Alt+h j k l` | Toggle the square loupe, then move it with Alt held |
+| `+` / `-` or wheel with the loupe open | Change magnification inside the square |
+| `Alt+[` / `Alt+]` or `Ctrl` / `Shift` + wheel | Shrink or enlarge the square |
 | `i` | Image information and histogram |
 | `f` or `F11`, `Shift+s` or `F5` | Fullscreen, slideshow |
 | `Ctrl+r` | Reread the folder and clear gaps |
@@ -57,7 +75,8 @@ explicitly. Caps Lock alone doesn't select the shifted action.
 
 | Keys | Action |
 |---|---|
-| `v`, `Shift+v`, `Ctrl+a` | Toggle one mark, mark a range, mark the listing |
+| `v` | Keep a [Shift selection](05-marks.md#keep-several-separate-runs), otherwise toggle one mark |
+| `Shift+v`, `Ctrl+a` | Mark a range from the last single mark, mark the listing |
 | `Ctrl+m` | Show marked photos only or return to the full listing |
 | `Ctrl+Shift+a` | Clear all marks, including hidden ones, and leave marked-only review |
 | `m`, `Alt+1` through `Alt+9` | Choose a destination, or move immediately |
@@ -79,11 +98,12 @@ before moving or deleting files. In confirmations `Alt+d` deletes,
 | `a`, `1` to `8` | Toggle panel, switch built-in presets on or off |
 | `j` / `k`, `Enter` | Select a preset and toggle it |
 | `h` / `l`, with `Shift` for five steps | Adjust strength |
-| Hold `Space` | Compare with the original |
+| Hold `Space` | See the whole original. Move the pointer for original on the left and edit on the right |
 | `c`, `r`, `[`, `]` | Crop, straighten, turn left, turn right |
 | `u` or `Ctrl+z` in the panel | Undo an edit |
 | `Shift+u`, `Ctrl+Shift+z` or `Ctrl+y` | Redo an edit |
-| `x`, `s` or `Ctrl+s` | Revert, save a copy |
+| `x` | Revert every edit in large view, with the panel open or closed |
+| `s` or `Ctrl+s` | Save a copy |
 | `Shift+a` | Repeat the last saved enhancement |
 | `Ctrl+Shift+s` | Batch enhance JPEGs |
 | `Ctrl+e`, then optionally `Alt+p` | Export RAW to JPEG, toggle active presets |
@@ -100,7 +120,7 @@ use `Alt+s` to save, `Alt+d` to discard or `Alt+c` to stay.
 
 ![Mouse and touch gestures alongside their keyboard equivalents](images/help-mouse.webp)
 
-- **Grid** — middle-click a picture to toggle a mark.
+- **Grid** — middle-click a picture to toggle a mark. Middle-click the highlighted end of a Shift selection to keep the whole range.
 - **Large view** — double-click to switch between fit and actual size.
   Drag to pan. Middle-click for fullscreen. Change the wheel action
   in [General](13-settings.md#general).
@@ -117,9 +137,11 @@ use `Alt+s` to save, `Alt+d` to discard or `Alt+c` to stay.
 ## Back out or quit
 
 `Esc` backs out one step at a time. It deals with the loupe, slideshow,
-tool, panel and fullscreen before clearing a filter, marked-only view
+tool and panel before clearing a filter, marked-only view
 or the marks themselves. It can take you back to the grid and up
-through folders as far as the starting folder.
+through folders as far as the starting folder. Fullscreen stays on
+through all these steps. Toggle it with `f`, `F11` or the button in
+the top right.
 
 To get back to the grid **keeping your marks**, use `t`. `Backspace`
 or `Alt+Up` also backs out of the active view and can take you to

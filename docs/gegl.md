@@ -103,8 +103,8 @@ for selection rules, output names and cancellation.
   card click does not close the panel, so combinations can be compared before
   dismissing it (`Esc` or re-press `a`; the preview stays). The digits
   are the panel's keys: with it closed they do nothing. `x` (or *Revert
-  all*) discards the whole preview outright while the panel is open; `Esc`
-  and `0` never discard (6i2 -- `0` is zoom only, and `Esc` once the panel
+  all*) discards the whole preview in large view, even with the panel
+  closed. `Esc` and `0` never discard (6i2 -- `0` is zoom only, and `Esc` once the panel
   is closed goes on to the grid, the edit still on screen). Applying the
   chain runs
   off the GTK main thread (a GTask worker; last-write-wins if superseded
@@ -115,12 +115,15 @@ for selection rules, output names and cancellation.
 - **Hold `Space`** to see the original; release to see the current edit. This
   works with or without the panel (the window binds it), and never touches
   the mask. Comparison keeps zoom and pan and restores the edited view
-  on release. Use `z` to inspect a detail through a movable 4× loupe.
+  on release. Moving the pointer reveals the latest edit to the right of
+  a vertical line. Applying or reverting an enhancement also preserves
+  zoom. Use `0` to return from a manual zoom to fit.
+  Use `z` to inspect a detail through an adjustable square loupe.
   Opening it requests a finer source within the 4096 px preview limit.
   A preview rendered from a scaled source compares against that
   source itself (the same resolution and the same decode), so only the
-  presets differ between the two. The original stays up for as long as the
-  key is held, also when a render lands meanwhile (a preset toggled under
+  presets differ between the two. With the pointer still, the original stays
+  up for as long as the key is held, also when a render lands meanwhile (a preset toggled under
   the hold): the release shows it (6o4 — on a small image, whose preview
   source is full size, the landing render used to appear under the held
   key).

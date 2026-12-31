@@ -21,6 +21,8 @@ arrows to adjust a number. The changes take effect as you go.
 | Background | Dark | Compare against black, grey or a checkerboard for transparency. |
 | Scroll behavior | Zoom | Pan when zoomed, or browse photos with the wheel. |
 | Slideshow delay | 3 seconds | Set between 0.1 and 3600 seconds. |
+| Keyboard hints | On | Press `F3` here or in the viewer to hide key reminders. Press it again to restore them. |
+| Compact grid | Off | Fill the tiles and float a complete preview above the highlighted photo. Toggle with `Shift+t`. |
 | Thumbnail size | 128 pixels | Choose 64 to 512. I used 192 here. |
 | Hide trashed items | Off | Close the gaps left by removed pictures immediately. |
 | Hide RAW sidecars | On | Turn off to see [both files in a pair](11-raw.md). |
@@ -74,6 +76,7 @@ details on how the operations fit together.
 
 Preferences and the command lists live in GSettings under
 `org.buetow.ggaze`. The window remembers its size and maximized state.
+The compact grid and keyboard hints settings also persist.
 Fullscreen is temporary. The [video player](15-video.md) remembers
 whether you muted sound and enabled Autoplay.
 Thumbnails can be shared with other desktop

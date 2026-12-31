@@ -71,17 +71,26 @@ for Previous image, `magnify` for the loupe, `batch enhance jpeg` for
 JPEGs or `batch raw` for RAW export. Help includes dialog keys. Try `unsaved` for
 Save, Discard and Cancel. **Find an action** with `F10` or right-click
 the grid or photo, even in fullscreen. Type to narrow the menu, press `Ctrl+n` or `↓` to focus
-a result and `Enter` to run it. `Esc` closes the menu or help.
+a result and `Enter` to run it. Help stays over your photo in fullscreen.
+Use `Ctrl++`, `Ctrl+-` and `Ctrl+0` for larger, smaller or default text
+in help and the action menu. `Esc` closes either one.
 
 | Key | Action |
 |-----|--------|
 | `h` / `l`, `←` / `→` | previous / next image |
 | `Enter` / `Esc` | grid → large view / one step back (`Esc` stops at the starting folder, `Backspace` keeps marks) |
 | `q` | quit (or close the window) |
-| `z` | toggle the 4× loupe. Click or drag to inspect a detail, or move with `Alt+h/j/k/l` |
-| `Space` | hold to see the original at the same zoom and pan, release to see your edit |
+| `Shift+t` | toggle [compact thumbnails](docs/guide/03-grid.md#compact-thumbnails). Select or hover for an uncropped preview |
+| `z` | toggle the square loupe. Click, drag or move with `Alt+h/j/k/l` |
+| `+` / `-` or wheel with loupe open | change only its magnification |
+| `Alt+[` / `Alt+]` or `Ctrl` + wheel | shrink or enlarge the square |
+| `Space` | hold for the original. Move the pointer to compare original on the left with edit on the right |
+| `x` | revert all edits to the visible photo, even with the panel closed |
 | `Alt+s`, `Alt+d`, `Alt+c` | save, discard or cancel in the unsaved edits dialog |
-| `v`, `Shift+v`, `Ctrl+a` | mark, range-mark, mark all |
+| `Shift` + arrows or `h j k l` | extend or shrink the grid selection. Release `Shift` and press `v` to keep it |
+| `v` | [keep the current Shift selection](docs/guide/05-marks.md#keep-several-separate-runs) or toggle one mark |
+| `Shift+v`, `Ctrl+a` | mark a range from the last single mark, mark all |
+| `F3` | [hide or show keyboard hints](docs/guide/14-keyboard.md#hide-the-keyboard-reminders). `F1` always shows the keys |
 | `Ctrl+Shift+a` | clear all marks, even hidden ones, and leave marked-only view |
 | `Ctrl+m` | review only marked photos, press again to return |
 | `Alt+1`–`Alt+9` | move marks or the current photo directly to a configured destination |
@@ -92,9 +101,10 @@ a result and `Enter` to run it. `Esc` closes the menu or help.
 | `Shift+d` | delete permanently (asks first, unless it is just the image on screen) |
 | `m` | move the marked images → destination popup (`1`, `2`, …); `u` undoes it |
 | `i` | info card: EXIF, colour space, histogram |
-| `+` / `-`, `0` | zoom in / out (thumbnail size in the grid), fit ↔ 100% |
+| `+` / `-`, `0` | zoom in / out (thumbnail size in the grid), fit ↔ 100%. Edits keep your zoom |
 | `a` | the edit panel (with GEGL): presets, crop (`c`), straighten (`r`), rotate (`[` `]`); `s` saves an edited copy, the original is never modified |
-| `f`, `Shift+s` | fullscreen, slideshow |
+| `f` / `F11` | toggle fullscreen. `Esc` and Back stay in fullscreen |
+| `Shift+s` / `F5` | start or stop the slideshow |
 | `?` | search shortcuts for the viewer, editor, menus and dialogs |
 
 On a touchscreen: pinch to zoom, swipe left / right for the next / previous

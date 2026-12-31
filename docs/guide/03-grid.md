@@ -11,7 +11,7 @@ They go left, down, up and right. Click once to select a cell. Press
 | To get there | In the grid |
 |---|---|
 | A page down or up | `Page Down` or `Page Up`, also `Ctrl+f` or `Ctrl+b` |
-| Beginning or end | `Home` or `End`, also `g` or `Shift+g` |
+| First or last photo in either grid layout | `Home` or `End`, also `g` or `Shift+g` |
 | More thumbnails across the screen | `-` |
 | A better look at each one | `+` |
 | Back to 128-pixel thumbnails | `0` |
@@ -19,6 +19,27 @@ They go left, down, up and right. Click once to select a cell. Press
 The grid fits as many columns as it can. While you scroll through a
 big shoot, the thumbnails on screen get priority. The size you choose
 carries over to your next folder.
+
+To [keep several groups of photos](05-marks.md#keep-several-separate-runs),
+hold `Shift` while moving, let go of `Shift` and press `v` after each group.
+
+## Compact thumbnails
+
+Press `Shift+t` or choose **Compact grid** in `F10`. The tiles meet at
+their edges. The grid hides photo names and crops the thumbnails to
+fill the available space. Your files stay untouched.
+
+![The compact grid with a landscape floating over the tightly packed thumbnails](images/compact.webp)
+
+Use `h j k l` or the arrows to move the highlight. The complete photo
+floats over the tiles at its original proportions. Watch the edges of
+a portrait as you move from tile to tile. The surrounding photos stay
+in place.
+
+You can also hover to take a look. **Click to select** before marking
+or moving a file. Hover alone keeps the keyboard selection where it was.
+Press `Shift+t` again for captions and uncropped thumbnails. ggaze
+remembers your choice in [Preferences](13-settings.md#general).
 
 ## Folders inside folders
 

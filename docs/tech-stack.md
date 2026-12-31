@@ -279,7 +279,7 @@ histogram, the enhance graph, the crop/straighten/rotate tools, the
 clipboard's `image/png` and hold-`Space` compare all operate on the first
 frame. An enhance preview is a different texture with nothing attached, so
 it is static; releasing `Space` hands the first-frame texture back and the
-animation restarts from frame one, the same rule under which zoom resets.
+animation restarts from frame one. Zoom resets when changing files.
 
 **Which files take the animated path** is decided without a decoder:
 `animation_probe()` walks a GIF's blocks (image descriptors, skipping

@@ -19,7 +19,7 @@ You can also middle-click a thumbnail. In large view, watch the title.
 count tells you the picture you're looking at belongs to it.
 
 On a two-button mouse, left-click a thumbnail to select it, then
-right-click for the menu and choose **Mark / unmark**. Right-click
+right-click for the menu and choose **Mark / unmark or keep range**. Right-click
 opens the menu for the existing selection. Check the highlight first.
 
 ## A run of pictures
@@ -30,13 +30,31 @@ opens the menu for the existing selection. Check the highlight first.
 | A range you can still adjust | In the grid, hold `Shift` and move with the arrows or `h j k l`. Move back to shorten it. |
 | Every photo in the current listing | Press `Ctrl+a`. You can [filter by name](03-grid.md#find-pictures-by-name) first. |
 
-The Shift-and-arrow selection stays when you let go of Shift. The next
-plain cursor move drops that stretch. Marks you made elsewhere with
-`v` stay. For a range you intend to keep while you browse further,
-use `v` at one end and `Shift+v` at the other.
+## Keep several separate runs
+
+**Release Shift and press `v` before moving on.** This keeps the whole
+stretch, including the highlighted photo. Try this in the grid.
+
+1. Start on photo 1. Hold `Shift` and press `Right` twice, then release
+   `Shift` and press `v`. Photos 1 through 3 stay marked.
+2. Move to photo 6. Press `Shift+Right`, release `Shift` and press `v`.
+   Move again. Five photos are now marked in two groups.
+3. For one more keeper, go to it and press `v` on its own. Press
+   `Ctrl+m` to see the combined selection.
+
+![Two groups of marked photos with the highlight on the next unmarked photo](images/kept-range.webp)
+
+While adjusting a range, reverse direction with `Shift` still held
+to shorten it. Earlier marks survive even where the ranges overlap.
+If you skip `v`, the next plain cursor move drops the temporary stretch.
+
+You can also middle-click the highlighted end of the range or choose
+**Mark / unmark or keep range** from the menu. A second `v` toggles
+just the photo under the highlight.
 
 ## A second pass
 
+Here I’m back to the three individual picks at the start of this chapter.
 Press `Ctrl+m` or choose **Show marked only** in `F10`. The folder
 cells disappear. Now the arrows step between the choices. Try `+` a
 few times to bring the three pictures up side by side.

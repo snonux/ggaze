@@ -64,6 +64,8 @@ large and press `Ctrl+c`. With marks, **Copy** puts files on the clipboard.
 Click the **?** in the header or press `?` or `F1`. Type a few
 letters. Try `batch enhance jpeg` for a whole
 sequence, including the keys that work inside the dialog.
+Press `Ctrl++` if you need larger text, `Ctrl+-` for smaller text
+and `Ctrl+0` to return to the default size.
 
 ![Keyboard help filtered to the batch JPEG controls](images/help-batch.webp)
 
@@ -72,7 +74,7 @@ press `F10`, type `loupe`, press
 `↓` to focus the result and `Enter` to run it. Click a result if you
 prefer. `Esc` closes either search.
 
-![The F10 action menu narrowed to the 4× loupe](images/menu.webp)
+![The F10 action menu narrowed to the square loupe](images/menu.webp)
 
 ## Finish for now
 

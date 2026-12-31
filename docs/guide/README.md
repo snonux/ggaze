@@ -9,12 +9,14 @@ comfortable with the keys for moving and deleting files.
 
 Already have ggaze? Start with [your first shoot](02-first-shoot.md).
 If you're here to speed up a familiar job, jump to
+[keeping several groups of photos](05-marks.md#keep-several-separate-runs),
 [reviewing the keepers](05-marks.md#a-second-pass),
 [moving them straight to a subfolder](06-moving.md#move-in-one-keystroke),
 [enhancing several JPEGs together](10-batch.md#batch-enhance-jpegs)
 or [saving a video frame](15-video.md#save-a-still).
 
 In ggaze, click **?** or press `F1` to look up a key or gesture.
+Press `F3` to hide or restore shortcut reminders.
 Right-click a photo or press `F10` to find and run a command. This book
 shows a build with all optional features enabled.
 
@@ -33,6 +35,7 @@ shows a build with all optional features enabled.
    - [Finish for now](02-first-shoot.md#finish-for-now)
 3. [Finding pictures](03-grid.md)
    - [Through the grid](03-grid.md#through-the-grid)
+   - [Compact thumbnails](03-grid.md#compact-thumbnails)
    - [Folders inside folders](03-grid.md#folders-inside-folders)
    - [Find pictures by name](03-grid.md#find-pictures-by-name)
    - [Sort the shoot](03-grid.md#sort-the-shoot)
@@ -47,6 +50,7 @@ shows a build with all optional features enabled.
 5. [Choosing the keepers](05-marks.md)
    - [One at a time](05-marks.md#one-at-a-time)
    - [A run of pictures](05-marks.md#a-run-of-pictures)
+   - [Keep several separate runs](05-marks.md#keep-several-separate-runs)
    - [A second pass](05-marks.md#a-second-pass)
    - [Check the count before acting](05-marks.md#check-the-count-before-acting)
 6. [Moving photos into folders](06-moving.md)
@@ -97,6 +101,7 @@ shows a build with all optional features enabled.
    - [What ggaze remembers](13-settings.md#what-ggaze-remembers)
 14. [Keyboard, mouse and touch](14-keyboard.md)
    - [Ask ggaze](14-keyboard.md#ask-ggaze)
+   - [Hide the keyboard reminders](14-keyboard.md#hide-the-keyboard-reminders)
    - [Find and inspect](14-keyboard.md#find-and-inspect)
    - [Select and sort](14-keyboard.md#select-and-sort)
    - [Edit and export](14-keyboard.md#edit-and-export)

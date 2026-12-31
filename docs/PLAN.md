@@ -10,6 +10,17 @@ milestone in one place. Update it as we go.
 
 ---
 
+## 0.6.1 — reviewing fine detail
+
+The [compact grid](guide/03-grid.md#compact-thumbnails) floats an uncropped
+preview over tightly packed thumbnails. The [square loupe](guide/04-large-view.md#the-magnifying-glass)
+has its own size and zoom. Edits preserve framing, `Space` plus pointer
+movement splits the original and edit, and `x` reverts the photo in
+large view. Help stays over the fullscreen photo. Help and the action
+menu have independent text sizes. `F3` hides shortcut reminders while
+keeping explicit Help available. Press `v` after a Shift selection to
+[keep several runs](guide/05-marks.md#keep-several-separate-runs) in the grid.
+
 ## 0.6.0 — mixed camera folders
 
 Optional video playback, cached posters with duration, frame export and

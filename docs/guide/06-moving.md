@@ -9,7 +9,7 @@ use `Alt+1` for **Keep**. A picture taken in May will go into May’s
 Keep folder and one taken in June into June’s.
 
 1. Press `,` for **Preferences** and `Ctrl+2` for **Commands**.
-2. In **Move destinations**, click **Add** or press `Alt+1`.
+2. In **Move destinations**, click **+** or press `Alt+1`.
 3. Enter `Keep` as the name and `./Keep` as the folder. `Alt+n` and
    `Alt+f` take you to those fields.
 4. Press `Enter` to add it. Close Preferences with `Esc`.
@@ -40,7 +40,8 @@ photo, check that the title shows no marks. Press `m`.
 
 The popup tells you **how many** images will move and numbers the
 destinations. Click one or press its key. Here `1` is Keep. `Esc`
-backs out before moving anything.
+backs out before moving anything. If the numbers are hidden,
+press `F3` in the popup to show them.
 
 After `1` through `9` comes `0` and then `a` through `z`. The popup
 shows the first 36 destinations. To use one further down the list,

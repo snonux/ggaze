@@ -25,6 +25,9 @@ Drag to bring an edge into view. `↑` and `↓` pan vertically. Use
 `Shift+←` and `Shift+→` to pan sideways. **Plain left and right change
 photos**, even while you're zoomed in.
 
+Edits keep your zoom and pan. Press `0` from any manual zoom to fit
+the photo again. The next press takes you to 100%.
+
 Use `+` and `-` for smaller changes. The keys zoom around the centre.
 The wheel zooms around the pointer when the desktop supplies a pointer
 position, otherwise around the centre. If a wheel turn changes photos
@@ -32,16 +35,32 @@ instead, check [Scroll behavior](13-settings.md#general).
 
 ## The magnifying glass
 
-Press `z` for a 4× loupe. Click where you want it, or drag it along
-a detail. You can move the circle with `Alt+h`, `Alt+j`, `Alt+k`
-and `Alt+l` too.
+Press `z` to open a square loupe. It starts at 4×. Click the ridge
+where it crosses the sun, then drag along the skyline. You can also
+move the square with `Alt+h`, `Alt+j`, `Alt+k` and `Alt+l`.
 
-![The loupe enlarging the edge of the sun where it meets the mountain](images/loupe.webp)
+![The square loupe enlarging the ridge where it crosses the sun](images/loupe.webp)
 
-Look at the ridge where it crosses the sun. The loupe leaves the
-surrounding picture in view. That's useful for checking the edges of
-a subject after sharpening. Hold `Space` to compare an edited picture
-with its original through the same circle.
+Try changing one thing at a time.
+
+| What you want to see | Keyboard | Mouse |
+|---|---|---|
+| A closer look at the same spot | `+` or `=` | Wheel up |
+| Less magnification | `-` | Wheel down |
+| More of the ridge at the same magnification | `Alt+]` | `Ctrl` + wheel up |
+| A smaller square | `Alt+[` | `Ctrl` + wheel down |
+
+You can also hold `Shift` instead of `Ctrl` to resize with the wheel.
+The photo behind the square stays put. While the loupe is open the
+wheel controls it even if you normally use the wheel to change photos.
+Hold `Space` without moving the pointer to inspect the original through
+the same square. Move the pointer during the comparison to switch
+temporarily to the [split view](08-editing.md#before-and-after).
+
+The number in the corner shows the magnification, from 2× to 16×.
+The square starts at 232 pixels wide. Each resize step changes the
+width by 16 pixels, with limits of 96 and 640 pixels and the space
+available in the window. Your size and zoom stay with this window.
 
 Press `z` or `Esc` to put the loupe away. Starting a crop or
 straightening the picture also closes it.
@@ -78,10 +97,22 @@ click also goes in and out of fullscreen.
 
 Right-click the picture or press `F10` to get the menu back without
 leaving fullscreen. You can also move the pointer to the top right
-of the picture to reveal the menu button. Choose **Fullscreen** again
-to return to the window. This also works from the fullscreen grid.
+of the picture to reveal the fullscreen toggle beside the menu button.
+Click the toggle, choose **Fullscreen** again or press `f` or `F11` to
+return to a window.
+
+`Esc`, `Backspace` and `Alt+Up` leave fullscreen on. You can close a
+tool, stop a slideshow, return to the grid, open a folder and play a
+clip without switching back to a window.
 
 ![The action menu open over the fullscreen picture](images/fullscreen-menu.webp)
+
+Need a reminder while the header is hidden? Press `F1` or `?`.
+Help opens over the same photo and stops a running slideshow. Try
+typing `loupe`, then use `Ctrl++` to enlarge the text. Press `Esc`
+or click **Close** to return to the photo, still in fullscreen.
+
+![Searching for loupe controls over the fullscreen photo](images/fullscreen-help.webp)
 
 To show someone just your favourites, mark them, turn on `Ctrl+m`
 and press `F5` or `Shift+s`. The slideshow opens large and changes
