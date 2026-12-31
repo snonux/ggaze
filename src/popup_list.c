@@ -157,7 +157,7 @@ _list_key(PopupList *p_list, guint u_keyval) {
  * bubbles up to the window's GLOBAL-scope shortcuts -- with the chooser
  * open, `d` used to trash the current image, `q` quit and `h`/`l` moved the
  * target the popover's title still named. A modal chooser must answer only
- * its own keys. Chords (Ctrl+..., Alt+...) still propagate; lock modifiers
+ * its own keys. Chords other than Ctrl+n/p propagate; lock modifiers
  * (Caps Lock, Num Lock) are ignored so the hotkeys keep working with Caps
  * Lock on. A row's hotkey wins over a list key of the same letter (j, k
  * and the toggle key are rows only in lists of twenty and more). */
@@ -171,12 +171,20 @@ _on_key_pressed(GtkEventControllerKey *p_c, guint u_keyval, guint u_kc,
       popup_list_delete(p_list->pp_storage);
       return (GDK_EVENT_STOP);
    }
-   if ((e_state & gtk_accelerator_get_default_mod_mask() & ~GDK_SHIFT_MASK) !=
-       0) {
+   GdkModifierType e_mods = e_state & gtk_accelerator_get_default_mod_mask();
+   guint           u_key  = gdk_keyval_to_lower(u_keyval);
+   if (e_mods == GDK_CONTROL_MASK &&
+       (u_key == GDK_KEY_n || u_key == GDK_KEY_p)) {
+      _move_focus(p_list, u_key == GDK_KEY_n ? 1 : -1);
+      return (GDK_EVENT_STOP);
+   }
+   if ((e_mods & ~GDK_SHIFT_MASK) != 0) {
       return (GDK_EVENT_PROPAGATE); /* a chord: not ours */
    }
-   guint u_key = gdk_keyval_to_lower(u_keyval);
-   gint  i_idx = _key_to_index(u_key);
+   if (u_key == GDK_KEY_Tab && e_mods == GDK_SHIFT_MASK) {
+      u_key = GDK_KEY_ISO_Left_Tab;
+   }
+   gint i_idx = _key_to_index(u_key);
    if (i_idx >= 0 && (guint)i_idx < p_list->u_count) {
       p_list->fn_activate(p_list->p_user_data, (guint)i_idx);
    } else {
@@ -212,6 +220,26 @@ _build_rows(PopupList *p_list, GtkWidget *p_box, const char *c_title,
       g_ptr_array_add(p_list->p_rows, p_btn);
       g_free(c_lbl);
    }
+}
+
+/* A full chooser can be taller than the display. Wrap tall lists in a
+ * viewport that follows focus, leaving short lists at their natural size. */
+static GtkWidget *
+_bounded_list(GtkWidget *p_box) {
+   const int i_limit = 400;
+   int       i_height;
+   gtk_widget_measure(p_box, GTK_ORIENTATION_VERTICAL, -1, NULL, &i_height,
+                      NULL, NULL);
+   if (i_height <= i_limit) {
+      return (p_box);
+   }
+   GtkWidget         *p_scroll = gtk_scrolled_window_new();
+   GtkScrolledWindow *p_sw     = GTK_SCROLLED_WINDOW(p_scroll);
+   gtk_scrolled_window_set_policy(p_sw, GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+   gtk_scrolled_window_set_max_content_height(p_sw, i_limit);
+   gtk_scrolled_window_set_propagate_natural_height(p_sw, TRUE);
+   gtk_scrolled_window_set_child(p_sw, p_box);
+   return (p_scroll);
 }
 
 /* Note (weakly) the window's focus widget before the popover takes it, for
@@ -264,9 +292,8 @@ popup_list_new(GtkWidget *p_parent, PopupList **pp_storage, const char *c_title,
    gtk_widget_set_margin_end(p_box, 8);
    gtk_widget_set_margin_top(p_box, 8);
    gtk_widget_set_margin_bottom(p_box, 8);
-   gtk_popover_set_child(GTK_POPOVER(p_list->p_pop), p_box);
-
    _build_rows(p_list, p_box, c_title, p_items, p_name_fn);
+   gtk_popover_set_child(GTK_POPOVER(p_list->p_pop), _bounded_list(p_box));
 
    gtk_widget_set_parent(p_list->p_pop, p_parent);
    _remember_focus(p_list, p_parent);

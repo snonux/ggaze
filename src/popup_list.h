@@ -6,11 +6,10 @@
  *
  * The `e` (open-external), `!` (run-script) and `m` (move) popovers are the
  * same shape: a GtkPopover (position TOP, pointing-to 1x1) with a capture-
- * phase key controller, a vertical margin box holding either an empty-state
- * message or a title + one button row per item (auto-assigned 1-9,0,a-z
- * hotkeys), where a row click or hotkey fires a per-site action and Esc /
- * outside-click tear it down. This module is that shared scaffolding so the
- * three sites shrink to a constructor call plus a small activate callback.
+ * phase key controller, a title and one button per item (auto-assigned
+ * 1-9,0,a-z hotkeys). Long lists scroll. Clicking a row or pressing its
+ * hotkey fires the action. Esc and outside clicks dismiss the chooser.
+ * Each caller supplies a title, items and an activation callback.
  * The row label helper (popup_list_row_label) is also used by the edit
  * (`a`) side panel's cards, which toggle presets rather than pick one item
  * and so keep their own build logic (enhance-ui.c).
@@ -46,7 +45,8 @@ typedef void (*PopupListActivateFn)(gpointer p_user_data, guint u_idx);
  * row per item of p_items (not empty; capped at 36, the 1-9,0,a-z hotkey
  * range), labelled "<hotkey>  <name>" via p_name_fn. Its capture-phase key
  * controller answers Esc (close), the row hotkeys, Enter / Space (the
- * focused row), the arrows, j / k and Tab (walk the rows, wrapping) and the
+ * focused row), Up/Down, j/k, Ctrl+n/p and Tab/Shift+Tab (walk the rows,
+ * wrapping and scrolling the focused row into view) and the
  * toggle key (popup_list_set_toggle_key), and swallows every other
  * unmodified key, so the window's global shortcuts cannot fire under the
  * chooser. Esc and the popover "closed" signal tear it down through

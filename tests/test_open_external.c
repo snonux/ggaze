@@ -148,10 +148,20 @@ find_open_external_popover(GgazeWindow *p_win) {
    return (NULL);
 }
 
+static GtkWidget *
+popover_rows(GtkPopover *p_pop) {
+   GtkWidget *p_child = gtk_popover_get_child(p_pop);
+   if (GTK_IS_SCROLLED_WINDOW(p_child)) {
+      p_child = gtk_scrolled_window_get_child(GTK_SCROLLED_WINDOW(p_child));
+      p_child = gtk_viewport_get_child(GTK_VIEWPORT(p_child));
+   }
+   return (p_child);
+}
+
 /* Count GtkButton children of the popover's content box. */
 static guint
 popover_button_count(GtkPopover *p_pop) {
-   GtkWidget *p_box = gtk_popover_get_child(p_pop);
+   GtkWidget *p_box = popover_rows(p_pop);
    if (p_box == NULL) {
       return (0);
    }
@@ -169,7 +179,7 @@ popover_button_count(GtkPopover *p_pop) {
 /* The i-th GtkButton in the popover's content box, or NULL. */
 static GtkWidget *
 popover_button(GtkPopover *p_pop, guint u_idx) {
-   GtkWidget *p_box = gtk_popover_get_child(p_pop);
+   GtkWidget *p_box = popover_rows(p_pop);
    g_assert_nonnull(p_box);
    GtkWidget *p_child = gtk_widget_get_first_child(p_box);
    guint      u_i     = 0;
@@ -490,10 +500,8 @@ wait_for_popover_mapped(GgazeWindow *p_win) {
  * aspects (mapping, positioning, autohide/grab behaviour, dismissal) this
  * asserts mapping; GTK's own dismissal -- "closed" -> popup_list.c's
  * _on_closed() -> popup_list_delete() -- is driven by gtk_popdown_frees_safely
- * and tall_list_closes_cleanly below (gg2); positioning is unasserted on
- * BOTH backends. And this covers the `e` builder only: `a`, `!` and `m` in
- * src/window.c build their popovers independently, so a regression confined to
- * one of them would leave that popover unmapped with nothing failing anywhere.
+ * below (gg2). The tall list test checks row visibility inside the shared
+ * chooser. Neither checks screen positioning or the `!` and `m` call sites.
  * See tests/helpers/gtk_helpers.h, "window focus", for the full residual.
  *
  * WHAT THIS SUBTEST DOES AND DOES NOT BUY YOU, measured by replacing the
@@ -665,24 +673,29 @@ assert_closed_to_viewer(GgazeWindow *p_win, GtkPopover **pp_pop) {
                    (guintptr)ggtest_viewer_of(p_win));
 }
 
-/* Deliver u_keyval to p_pop's key controller as a key press. */
-static void
-press_key(GtkPopover *p_pop, guint u_keyval) {
+/* Deliver a key press and report whether the controller consumed it. */
+static gboolean
+send_key(GtkPopover *p_pop, guint u_keyval, GdkModifierType e_mods) {
    GListModel *p_ctrls = gtk_widget_observe_controllers(GTK_WIDGET(p_pop));
    gboolean    b_sent  = FALSE;
+   gboolean    b_ret   = FALSE;
    for (guint i = 0; i < g_list_model_get_n_items(p_ctrls) && !b_sent; i++) {
       GObject *p_obj = g_list_model_get_item(p_ctrls, i);
       if (GTK_IS_EVENT_CONTROLLER_KEY(p_obj)) {
-         gboolean b_ret = FALSE;
-         g_signal_emit_by_name(p_obj, "key-pressed", u_keyval, 0,
-                               (GdkModifierType)0, &b_ret);
-         g_assert_true(b_ret); /* the popover consumed it */
+         g_signal_emit_by_name(p_obj, "key-pressed", u_keyval, 0, e_mods,
+                               &b_ret);
          b_sent = TRUE;
       }
       g_object_unref(p_obj);
    }
    g_object_unref(p_ctrls);
    g_assert_true(b_sent);
+   return (b_ret);
+}
+
+static void
+press_key(GtkPopover *p_pop, guint u_keyval) {
+   g_assert_true(send_key(p_pop, u_keyval, 0));
 }
 
 /* Every way the user closes a mapped chooser -- the toggle key, Escape, a
@@ -850,28 +863,52 @@ test_open_external_gtk_popdown_frees_safely(void) {
    mapped_fixture_close(&s_fx);
 }
 
-/* The full 36-row chooser (every hotkey in use) on a small window: taller
- * than the room above its anchor, which is where GTK hides a popover by
- * itself -- the path that first showed the gg2 use-after-free. Whether GTK
- * keeps it open depends on the display, so the subtest lets the popover
- * settle, closes it by the toggle key if it is still up, and asserts the
- * same outcome either way: no crash, no popover left, focus on the viewer. */
+/* A focus change alone is not enough: Enter can pick an offscreen row. */
+static void
+assert_visible_row(GtkPopover *p_pop, guint u_idx) {
+   GtkWidget *p_row = popover_button(p_pop, u_idx);
+   g_assert_nonnull(p_row);
+   GtkWidget *p_view = gtk_widget_get_ancestor(p_row, GTK_TYPE_VIEWPORT);
+   g_assert_nonnull(p_view);
+   g_assert_true(gtk_root_get_focus(gtk_widget_get_root(p_row)) == p_row);
+   /* Wait for GTK's scroll animation, including on slow CI machines. */
+   gint64   i_deadline = g_get_monotonic_time() + 2 * G_TIME_SPAN_SECOND;
+   gboolean b_visible;
+   do {
+      ggtest_drain_main(20);
+      graphene_rect_t s_rect;
+      g_assert_true(gtk_widget_compute_bounds(p_row, p_view, &s_rect));
+      float f_bottom = s_rect.origin.y + s_rect.size.height;
+      b_visible =
+         s_rect.origin.y >= 0 && f_bottom <= gtk_widget_get_height(p_view);
+   } while (!b_visible && g_get_monotonic_time() < i_deadline);
+   g_assert_true(b_visible);
+}
+
+/* With all 36 hotkeys in use even n and p are rows. Their Ctrl chords
+ * must walk the list without firing them, including across both ends. */
 static void
 test_open_external_tall_list_closes_cleanly(void) {
    MappedFixture s_fx;
    mapped_fixture_open(&s_fx, 36);
-   ggtest_fire(s_fx.p_win, "win.open-external");
-   GtkPopover *p_pop = find_open_external_popover(s_fx.p_win);
-   g_assert_nonnull(p_pop);
+   GtkPopover *p_pop = NULL;
+   open_mapped_popover(s_fx.p_win, &p_pop);
    g_assert_cmpint(popover_button_count(p_pop), ==, 36);
-   g_object_add_weak_pointer(G_OBJECT(p_pop), (gpointer *)&p_pop);
    ggtest_drain_main(300);
-   if (p_pop != NULL) {
-      g_test_message("GTK kept the 36-row popover open: toggling it closed");
-      ggtest_fire(s_fx.p_win, "win.open-external");
-   } else {
-      g_test_message("GTK hid the 36-row popover itself");
-   }
+   g_assert_nonnull(p_pop);
+   g_assert_cmpint(gtk_widget_get_height(GTK_WIDGET(p_pop)), <=, 600);
+   g_assert_false(
+      send_key(p_pop, GDK_KEY_n, GDK_CONTROL_MASK | GDK_SHIFT_MASK));
+   g_assert_false(send_key(p_pop, GDK_KEY_p, GDK_ALT_MASK));
+   g_assert_true(send_key(p_pop, GDK_KEY_p, GDK_CONTROL_MASK));
+   assert_visible_row(p_pop, 35);
+   g_assert_true(send_key(p_pop, GDK_KEY_n, GDK_CONTROL_MASK));
+   assert_visible_row(p_pop, 0);
+   g_assert_true(send_key(p_pop, GDK_KEY_Tab, GDK_SHIFT_MASK));
+   assert_visible_row(p_pop, 35);
+   press_key(p_pop, GDK_KEY_Tab);
+   assert_visible_row(p_pop, 0);
+   ggtest_fire(s_fx.p_win, "win.open-external");
    assert_closed_to_viewer(s_fx.p_win, &p_pop);
    mapped_fixture_close(&s_fx);
 }
