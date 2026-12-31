@@ -99,6 +99,14 @@ void shortcuts_install(GtkWidget *p_widget);
  * p_parent which may be NULL); the caller presents it. */
 GtkWindow *shortcuts_build_help(GtkWindow *p_parent);
 
+/* Fullscreen help for a GtkOverlay. The unparented widget takes focus on
+ * map and invokes win.shortcuts on Escape or Close. */
+GtkWidget *shortcuts_build_help_overlay(void);
+
+/* Resize the text in one search surface. Returns FALSE for other keys. */
+gboolean shortcuts_text_zoom_key(GtkWidget *p_root, guint u_key,
+                                 GdkModifierType e_mods);
+
 /* The same help as roff text, for the man page's KEYBINDINGS section: one
  * ".SS" per help group and one ".TP" entry per help row, the keys in the
  * UI's notation ("Shift+g / End"). The man page is generated from this at

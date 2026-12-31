@@ -409,6 +409,21 @@ test_photo_help(void) {
    GtkWidget   *p_root = gtk_window_get_child(p_help);
    GtkEditable *p_query =
       GTK_EDITABLE(find_visible(p_root, GTK_TYPE_SEARCH_ENTRY, NULL));
+   gtk_editable_set_text(p_query, "edge-to-edge uncropped");
+   g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "Shift+t"));
+   g_assert_cmpstr(shortcuts_global_action(GDK_KEY_T, GDK_SHIFT_MASK), ==,
+                   "win.compact-grid");
+   gtk_editable_set_text(p_query, "text size");
+   g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "Ctrl++"));
+   g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "Ctrl+-"));
+   g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "Ctrl+0"));
+   gtk_editable_set_text(p_query, "loupe size");
+   g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "Alt+["));
+   g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "Alt+]"));
+   g_assert_cmpstr(shortcuts_global_action(GDK_KEY_bracketleft, GDK_ALT_MASK),
+                   ==, "win.loupe-smaller");
+   g_assert_cmpstr(shortcuts_global_action(GDK_KEY_bracketright, GDK_ALT_MASK),
+                   ==, "win.loupe-larger");
    gtk_editable_set_text(p_query, "mouse");
    g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "F10"));
    g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "v"));
@@ -433,6 +448,10 @@ test_photo_help(void) {
    g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "Esc"));
    gtk_editable_set_text(p_query, "repeat enhancement");
    g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "Shift+a"));
+   gtk_editable_set_text(p_query, "original unsaved closed");
+   g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "x"));
+   gtk_editable_set_text(p_query, "pointer original left current right");
+   g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "Space"));
 #else
    g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "No matches"));
 #endif
@@ -540,7 +559,7 @@ test_fuzzy_search(void) {
    p_entry           = find_visible(p_root, GTK_TYPE_SEARCH_ENTRY, NULL);
    g_assert_nonnull(p_entry);
    gtk_editable_set_text(GTK_EDITABLE(p_entry), "magnify");
-   g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "4× loupe"));
+   g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "Square loupe"));
    gtk_editable_set_text(GTK_EDITABLE(p_entry), "batch dng jpg");
    g_assert_null(find_visible(p_root, GTK_TYPE_LABEL, "Batch enhance JPEGs…"));
 #if GGAZE_HAVE_RAW && GGAZE_HAVE_GEGL
@@ -590,6 +609,7 @@ test_help_window_from_table(void) {
     * Preferences (19), plus the optional groups below. */
    guint u_rows = 57 + 6 + 6 + 19 + 3; /* move setup */
    u_rows += 1 + 10 + 6; /* clear marks, mouse and touch, choosers */
+   u_rows += 1 + 2 + 3;  /* compact grid, square loupe and help text size */
 #if GGAZE_HAVE_RAW
    u_rows += 2; /* open and reveal pairs */
 #if GGAZE_HAVE_GEGL
@@ -833,6 +853,112 @@ offer_key(GtkWidget *p_widget, GtkPropagationPhase e_phase, guint u_key,
    }
    g_object_unref(p_ctrls);
    return (b_handled);
+}
+
+static void
+help_closed(GSimpleAction *p_action, GVariant *p_param, gpointer p_data) {
+   (void)p_action;
+   (void)p_param;
+   guint *p_calls = p_data;
+   (*p_calls)++;
+}
+
+static int
+font_size(GtkWidget *p_label) {
+   PangoContext *p_context = gtk_widget_get_pango_context(p_label);
+   return (pango_font_description_get_size(
+      pango_context_get_font_description(p_context)));
+}
+
+static void
+click_label(GtkWidget *p_root, const char *c_label) {
+   GtkWidget *p_label = find_visible(p_root, GTK_TYPE_LABEL, c_label);
+   g_assert_nonnull(p_label);
+   g_signal_emit_by_name(gtk_widget_get_ancestor(p_label, GTK_TYPE_BUTTON),
+                         "clicked");
+}
+
+static void
+check_help_zoom(GtkWidget *p_root) {
+   GtkWidget *p_label = find_visible(p_root, GTK_TYPE_LABEL, "Next image");
+   g_assert_nonnull(p_label);
+   int i_normal = font_size(p_label);
+   g_assert_false(shortcuts_text_zoom_key(p_root, GDK_KEY_plus, 0));
+   g_assert_false(shortcuts_text_zoom_key(p_root, GDK_KEY_z, GDK_CONTROL_MASK));
+   g_assert_true(offer_key(p_root, GTK_PHASE_CAPTURE, GDK_KEY_plus,
+                           GDK_CONTROL_MASK | GDK_SHIFT_MASK));
+   ggtest_drain_main(100);
+   g_assert_cmpint(font_size(p_label), >, i_normal);
+   g_assert_true(
+      offer_key(p_root, GTK_PHASE_CAPTURE, GDK_KEY_0, GDK_CONTROL_MASK));
+   ggtest_drain_main(100);
+   g_assert_cmpint(font_size(p_label), ==, i_normal);
+   g_assert_true(
+      offer_key(p_root, GTK_PHASE_CAPTURE, GDK_KEY_minus, GDK_CONTROL_MASK));
+   ggtest_drain_main(100);
+   g_assert_cmpint(font_size(p_label), <, i_normal);
+   click_label(p_root, "Reset");
+   ggtest_drain_main(100);
+   g_assert_cmpint(font_size(p_label), ==, i_normal);
+}
+
+static void
+test_help_overlay(void) {
+   GtkWindow          *p_win     = GTK_WINDOW(gtk_window_new());
+   GtkWidget          *p_root    = shortcuts_build_help_overlay();
+   guint               u_calls   = 0;
+   GSimpleActionGroup *p_actions = g_simple_action_group_new();
+   GSimpleAction      *p_action  = g_simple_action_new("shortcuts", NULL);
+   g_signal_connect(p_action, "activate", G_CALLBACK(help_closed), &u_calls);
+   g_action_map_add_action(G_ACTION_MAP(p_actions), G_ACTION(p_action));
+   gtk_widget_insert_action_group(GTK_WIDGET(p_win), "win",
+                                  G_ACTION_GROUP(p_actions));
+   g_object_unref(p_action);
+   g_object_unref(p_actions);
+   g_assert_null(gtk_widget_get_parent(p_root));
+   gtk_window_set_child(p_win, p_root);
+   gtk_window_set_default_size(p_win, 980, 780);
+   gtk_window_present(p_win);
+   ggtest_drain_main(150);
+   GtkWidget *p_query = find_visible(p_root, GTK_TYPE_SEARCH_ENTRY, NULL);
+   g_assert_nonnull(p_query);
+   g_assert_true(gtk_widget_is_ancestor(gtk_window_get_focus(p_win), p_query));
+   for (int i = 0; i < 10; i++) {
+      g_assert_true(offer_key(p_root, GTK_PHASE_CAPTURE, GDK_KEY_Tab, 0));
+      g_assert_true(
+         gtk_widget_is_ancestor(gtk_window_get_focus(p_win), p_root));
+   }
+   g_assert_true(offer_key(p_root, GTK_PHASE_CAPTURE, GDK_KEY_ISO_Left_Tab,
+                           GDK_SHIFT_MASK));
+   g_assert_true(gtk_widget_is_ancestor(gtk_window_get_focus(p_win), p_root));
+   GtkWidget *p_card = gtk_widget_get_last_child(p_root);
+   g_assert_cmpint(gtk_widget_get_width(p_card), >, 400);
+   g_assert_cmpint(gtk_widget_get_width(p_card), <,
+                   gtk_widget_get_width(p_root));
+   g_assert_cmpint(gtk_widget_get_height(p_card), <,
+                   gtk_widget_get_height(p_root));
+   check_help_zoom(p_root);
+   GtkWidget *p_scroll = find_visible(p_root, GTK_TYPE_SCROLLED_WINDOW, NULL);
+   GtkAdjustment *p_adj =
+      gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(p_scroll));
+   g_assert_true(
+      offer_key(p_root, GTK_PHASE_CAPTURE, GDK_KEY_n, GDK_CONTROL_MASK));
+   g_assert_cmpfloat(gtk_adjustment_get_value(p_adj), >, 0);
+   gtk_editable_set_text(GTK_EDITABLE(p_query), "magnify");
+   g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "z"));
+   g_assert_null(find_visible(p_root, GTK_TYPE_LABEL, "Next image"));
+   g_assert_cmpfloat(gtk_adjustment_get_value(p_adj), ==, 0);
+   g_assert_true(offer_key(p_root, GTK_PHASE_CAPTURE, GDK_KEY_Escape, 0));
+   g_assert_cmpuint(u_calls, ==, 1);
+   click_label(p_root, "Close");
+   g_assert_cmpuint(u_calls, ==, 2);
+   gtk_window_destroy(p_win);
+
+   p_win = shortcuts_build_help(NULL);
+   gtk_window_present(p_win);
+   ggtest_drain_main(150);
+   check_help_zoom(GTK_WIDGET(p_win));
+   gtk_window_destroy(p_win);
 }
 
 /* Deliver a key press along the path GTK takes, as far as a test can walk
@@ -1286,6 +1412,7 @@ main(int i_argc, char **c_argv) {
                    test_shortcut_full_table_registered);
    g_test_add_func("/shortcut/fuzzy_search", test_fuzzy_search);
    g_test_add_func("/shortcut/photo_help", test_photo_help);
+   g_test_add_func("/shortcut/help_overlay", test_help_overlay);
    g_test_add_func("/shortcut/photo_menu", test_photo_menu);
    g_test_add_func("/shortcut/menu_keys", test_menu_keys);
    g_test_add_func("/shortcut/help_window_from_table",

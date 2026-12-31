@@ -179,6 +179,9 @@ static const ShortcutEntry SHORTCUTS[] = {
    {GDK_KEY_t, 0, "win.toggle-view",
     "Toggle large view and grid (visible thumbnails load first)", "View",
     .c_label = "Toggle large / grid"},
+   {GDK_KEY_T, GDK_SHIFT_MASK, "win.compact-grid",
+    "Toggle edge-to-edge thumbnails with an uncropped preview", "View",
+    .c_label = "Compact grid"},
    {GDK_KEY_Return, 0, "win.enter-large", "Open highlighted image (grid)",
     "View"},
    {GDK_KEY_KP_Enter, 0, "win.enter-large", "Open highlighted image (grid)",
@@ -224,8 +227,14 @@ static const ShortcutEntry SHORTCUTS[] = {
    {GDK_KEY_slash, 0, "win.filter", "Filter images by name", "View",
     .c_label = "Filter by name"},
    {GDK_KEY_z, 0, "win.loupe",
-    "Toggle the 4× loupe to magnify a detail (click or drag)", "View",
-    .c_label = "4× loupe"},
+    "Toggle the square loupe to magnify a detail. Use +, − or the wheel "
+    "to zoom",
+    "View", .c_label = "Square loupe"},
+   {GDK_KEY_bracketleft, GDK_ALT_MASK, "win.loupe-smaller",
+    "Decrease loupe size (also Ctrl+wheel)", "View",
+    .c_label = "Smaller loupe"},
+   {GDK_KEY_bracketright, GDK_ALT_MASK, "win.loupe-larger",
+    "Increase loupe size (also Ctrl+wheel)", "View", .c_label = "Larger loupe"},
    {GDK_KEY_h, GDK_ALT_MASK, "win.loupe-left", "Move loupe left", "View"},
    {GDK_KEY_j, GDK_ALT_MASK, "win.loupe-down", "Move loupe down", "View"},
    {GDK_KEY_k, GDK_ALT_MASK, "win.loupe-up", "Move loupe up", "View"},
@@ -397,7 +406,9 @@ static const ShortcutEntry SHORTCUTS[] = {
     _PANEL_HINT("save copy", 30), .c_label = "Save edited copy"},
    {GDK_KEY_s, GDK_CONTROL_MASK, "win.enhance-save",
     "Save an edited copy (never the original)", "Edit panel"},
-   {GDK_KEY_x, 0, "win.edit-revert", "Revert every edit (panel open)",
+   {GDK_KEY_x, 0, "win.edit-revert",
+    "Revert all unsaved edits on this photo. Restore the original before "
+    "switching photos, even with the panel closed",
     "Edit panel", _PANEL_HINT("revert", 31), .c_label = "Revert all edits"},
    /* Undo / redo of edit steps (7i2): the open panel's own u and Ctrl+z,
     * which shadow the global file undo only while it is the key mode --
@@ -414,8 +425,9 @@ static const ShortcutEntry SHORTCUTS[] = {
    _PANEL_ROW(GDK_KEY_y, GDK_CONTROL_MASK, "win.edit-redo", _REDO_TITLE, NULL,
               33, "Redo edit"),
    {GDK_KEY_space, 0, NULL,
-    "Hold to compare with the original, even when zoomed in", "Edit panel",
-    _PANEL_HINT("hold: original", 40)},
+    "Hold to compare, even when zoomed in. Move the pointer to show the "
+    "original on the left and the current edit on the right",
+    "Edit panel", _PANEL_HINT("hold: original", 40)},
    /* Crop tool: modal -- answered by the tool (edit-mode.c routes the key
     * to tool-ctrl.c, which switches on e_op) while it is active and free
     * otherwise (`h` is win.prev the moment it ends). All four sides are
@@ -557,6 +569,12 @@ static const ShortcutEntry SHORTCUTS[] = {
    {GDK_KEY_Return, 0, NULL, "Run the focused menu action",
     "Help and menu search"},
    {GDK_KEY_Escape, 0, NULL, "Close keyboard help or the menu",
+    "Help and menu search"},
+   {GDK_KEY_plus, GDK_CONTROL_MASK, NULL, "Increase text size",
+    "Help and menu search"},
+   {GDK_KEY_minus, GDK_CONTROL_MASK, NULL, "Decrease text size",
+    "Help and menu search"},
+   {GDK_KEY_0, GDK_CONTROL_MASK, NULL, "Reset text size",
     "Help and menu search"},
 #if GGAZE_HAVE_GEGL
    {GDK_KEY_s, GDK_ALT_MASK, NULL, "Save a copy and continue", "Unsaved edits"},
@@ -1312,15 +1330,104 @@ shortcuts_dump_roff(void) {
    return (g_string_free(p_out, FALSE));
 }
 
+/* The styles are shared, but each help or menu owns its zoom level.
+ * Relative sizes respect the user's theme and desktop text scaling. */
+#define GGAZE_TEXT_MIN_STEP (-2)
+#define GGAZE_TEXT_MAX_STEP 8
+
+static void
+_ensure_help_css(GtkWidget *p_root) {
+   GdkDisplay *p_display = gtk_widget_get_display(p_root);
+   if (g_object_get_data(G_OBJECT(p_display), "ggaze-help-css") != NULL) {
+      return;
+   }
+   GtkCssProvider *p_css = gtk_css_provider_new();
+   GString        *p_style =
+      g_string_new(".ggaze-help-overlay { background: rgba(0,0,0,0.18); }"
+                   ".ggaze-help-card { border-radius: 14px; "
+                   "box-shadow: 0 6px 24px rgba(0,0,0,0.45); }");
+   for (int i = GGAZE_TEXT_MIN_STEP; i <= GGAZE_TEXT_MAX_STEP; i++) {
+      int i_percent = 100 + i * 10;
+      g_string_append_printf(p_style, ".ggaze-text-%d { font-size: %d%%; }",
+                             i_percent, i_percent);
+   }
+   gtk_css_provider_load_from_string(p_css, p_style->str);
+   g_string_free(p_style, TRUE);
+   gtk_style_context_add_provider_for_display(
+      p_display, GTK_STYLE_PROVIDER(p_css),
+      GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+   g_object_set_data_full(G_OBJECT(p_display), "ggaze-help-css", p_css,
+                          g_object_unref);
+}
+
+gboolean
+shortcuts_text_zoom_key(GtkWidget *p_root, guint u_key,
+                        GdkModifierType e_mods) {
+   if ((e_mods & (_CHORD_MASK | GDK_META_MASK)) != GDK_CONTROL_MASK) {
+      return (FALSE);
+   }
+   int i_old =
+      GPOINTER_TO_INT(g_object_get_data(G_OBJECT(p_root), "ggaze-text-step"));
+   int i_step;
+   switch (u_key) {
+   case GDK_KEY_plus:
+   case GDK_KEY_equal:
+   case GDK_KEY_KP_Add:
+      i_step = MIN(i_old + 1, GGAZE_TEXT_MAX_STEP);
+      break;
+   case GDK_KEY_minus:
+   case GDK_KEY_underscore:
+   case GDK_KEY_KP_Subtract:
+      i_step = MAX(i_old - 1, GGAZE_TEXT_MIN_STEP);
+      break;
+   case GDK_KEY_0:
+   case GDK_KEY_KP_0:
+      i_step = 0;
+      break;
+   default:
+      return (FALSE);
+   }
+   _ensure_help_css(p_root);
+   char c_class[32];
+   g_snprintf(c_class, sizeof(c_class), "ggaze-text-%d", 100 + i_old * 10);
+   gtk_widget_remove_css_class(p_root, c_class);
+   g_snprintf(c_class, sizeof(c_class), "ggaze-text-%d", 100 + i_step * 10);
+   gtk_widget_add_css_class(p_root, c_class);
+   g_object_set_data(G_OBJECT(p_root), "ggaze-text-step",
+                     GINT_TO_POINTER(i_step));
+   return (TRUE);
+}
+
 /* Escape closes help even after tabbing away from the search field.
  * Ctrl+n/p and arrows scroll without taking focus away from the query. */
 static gboolean
 _help_key_cb(GtkEventControllerKey *p_ctrl, guint u_key, guint u_code,
              GdkModifierType e_mods, gpointer p_data) {
    (void)u_code;
+   GtkWidget *p_root =
+      gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(p_ctrl));
    if (u_key == GDK_KEY_Escape) {
-      gtk_window_close(GTK_WINDOW(
-         gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(p_ctrl))));
+      if (GTK_IS_WINDOW(p_root)) {
+         gtk_window_close(GTK_WINDOW(p_root));
+      } else {
+         gtk_widget_activate_action(p_root, "win.shortcuts", NULL);
+      }
+      return (TRUE);
+   }
+   if (shortcuts_text_zoom_key(p_root, u_key, e_mods)) {
+      return (TRUE);
+   }
+   /* Tabbing out would give the photo or grid keyboard focus behind the
+    * card. Wrap at either end just as the modal help window does. */
+   if (!GTK_IS_WINDOW(p_root) &&
+       (u_key == GDK_KEY_Tab || u_key == GDK_KEY_ISO_Left_Tab)) {
+      GtkDirectionType e_dir = (e_mods & GDK_SHIFT_MASK) != 0
+                                  ? GTK_DIR_TAB_BACKWARD
+                                  : GTK_DIR_TAB_FORWARD;
+      if (!gtk_widget_child_focus(p_root, e_dir)) {
+         gtk_root_set_focus(gtk_widget_get_root(p_root), NULL);
+         gtk_widget_child_focus(p_root, e_dir);
+      }
       return (TRUE);
    }
    gboolean b_ctrl = (e_mods & GDK_CONTROL_MASK) != 0;
@@ -1335,17 +1442,57 @@ _help_key_cb(GtkEventControllerKey *p_ctrl, guint u_key, guint u_code,
    return (TRUE);
 }
 
-GtkWindow *
-shortcuts_build_help(GtkWindow *p_parent) {
-   GtkWindow *p_win = GTK_WINDOW(gtk_window_new());
-   gtk_window_set_title(p_win, "ggaze — Keyboard shortcuts and mouse controls");
-   gtk_window_set_default_size(p_win, 660, 580);
-   gtk_window_set_modal(p_win, TRUE);
-   gtk_window_set_transient_for(p_win, p_parent);
-   gtk_window_set_destroy_with_parent(p_win, TRUE);
+static void
+_zoom_clicked(GtkButton *p_button, gpointer p_root) {
+   guint u_key =
+      GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(p_button), "ggaze-zoom-key"));
+   shortcuts_text_zoom_key(p_root, u_key, GDK_CONTROL_MASK);
+}
 
+static GtkWidget *
+_help_toolbar(GtkWidget *p_root) {
+   GtkWidget *p_bar   = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+   GtkWidget *p_title = gtk_label_new("Keyboard shortcuts");
+   gtk_label_set_xalign(GTK_LABEL(p_title), 0);
+   gtk_label_set_ellipsize(GTK_LABEL(p_title), PANGO_ELLIPSIZE_END);
+   gtk_widget_set_hexpand(p_title, TRUE);
+   gtk_widget_add_css_class(p_title, "heading");
+   gtk_box_append(GTK_BOX(p_bar), p_title);
+   GtkWidget *p_zoom = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+   gtk_widget_add_css_class(p_zoom, "linked");
+   gtk_box_append(GTK_BOX(p_bar), p_zoom);
+   static const struct {
+      const char *c_text;
+      guint       u_key;
+      const char *c_tip;
+   } a_buttons[] = {{"−", GDK_KEY_minus, "Decrease text size (Ctrl+-)"},
+                    {"Reset", GDK_KEY_0, "Reset text size (Ctrl+0)"},
+                    {"+", GDK_KEY_plus, "Increase text size (Ctrl++)"}};
+   for (guint u = 0; u < G_N_ELEMENTS(a_buttons); u++) {
+      GtkWidget *p_btn = gtk_button_new_with_label(a_buttons[u].c_text);
+      gtk_widget_set_tooltip_text(p_btn, a_buttons[u].c_tip);
+      gtk_widget_set_focus_on_click(p_btn, FALSE);
+      g_object_set_data(G_OBJECT(p_btn), "ggaze-zoom-key",
+                        GUINT_TO_POINTER(a_buttons[u].u_key));
+      g_signal_connect_object(p_btn, "clicked", G_CALLBACK(_zoom_clicked),
+                              p_root, 0);
+      gtk_box_append(GTK_BOX(p_zoom), p_btn);
+   }
+   if (!GTK_IS_WINDOW(p_root)) {
+      GtkWidget *p_close = gtk_button_new_with_label("Close");
+      gtk_actionable_set_action_name(GTK_ACTIONABLE(p_close), "win.shortcuts");
+      gtk_widget_set_tooltip_text(p_close, "Close keyboard help (Esc)");
+      gtk_box_append(GTK_BOX(p_bar), p_close);
+   }
+   return (p_bar);
+}
+
+static GtkWidget *
+_help_contents(GtkWidget *p_root) {
    GtkWidget *p_sections = gtk_box_new(GTK_ORIENTATION_VERTICAL, 18);
-   GPtrArray *p_groups   = _help_groups();
+   /* Keep the overlay scrollbar clear of the rightmost key labels. */
+   gtk_widget_set_margin_end(p_sections, 14);
+   GPtrArray *p_groups = _help_groups();
    for (guint u_g = 0; u_g < p_groups->len; u_g++) {
       const char *c_group   = g_ptr_array_index(p_groups, u_g);
       GtkWidget  *p_section = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
@@ -1368,16 +1515,60 @@ shortcuts_build_help(GtkWindow *p_parent) {
    gtk_search_entry_set_placeholder_text(
       GTK_SEARCH_ENTRY(p_entry), "Search keys, mouse controls or sections");
    GtkWidget *p_list = search_list_new(p_entry, p_sections);
+   gtk_box_prepend(GTK_BOX(p_list), _help_toolbar(p_root));
    gtk_widget_set_margin_top(p_list, 12);
    gtk_widget_set_margin_bottom(p_list, 12);
    gtk_widget_set_margin_start(p_list, 18);
    gtk_widget_set_margin_end(p_list, 18);
-   gtk_window_set_child(p_win, p_list);
-   gtk_window_set_focus(p_win, p_entry);
+   g_signal_connect_swapped(p_entry, "map", G_CALLBACK(gtk_widget_grab_focus),
+                            p_entry);
    GtkEventController *p_keys = gtk_event_controller_key_new();
    gtk_event_controller_set_propagation_phase(p_keys, GTK_PHASE_CAPTURE);
    g_signal_connect(p_keys, "key-pressed", G_CALLBACK(_help_key_cb),
                     gtk_widget_get_last_child(p_list));
-   gtk_widget_add_controller(GTK_WIDGET(p_win), p_keys);
+   gtk_widget_add_controller(p_root, p_keys);
+   return (p_list);
+}
+
+GtkWindow *
+shortcuts_build_help(GtkWindow *p_parent) {
+   GtkWindow *p_win = GTK_WINDOW(gtk_window_new());
+   gtk_window_set_title(p_win, "ggaze — Keyboard shortcuts and mouse controls");
+   gtk_window_set_default_size(p_win, 660, 580);
+   gtk_window_set_modal(p_win, TRUE);
+   gtk_window_set_transient_for(p_win, p_parent);
+   gtk_window_set_destroy_with_parent(p_win, TRUE);
+   gtk_window_set_child(p_win, _help_contents(GTK_WIDGET(p_win)));
    return (p_win);
+}
+
+/* Keep the card bounded on a large screen and leave the photo visible
+ * around it. Use the actual allocation so narrow windows can shrink it. */
+static gboolean
+_help_position(GtkOverlay *p_overlay, GtkWidget *p_card, GdkRectangle *p_rect,
+               gpointer p_data) {
+   (void)p_card;
+   (void)p_data;
+   int i_width    = gtk_widget_get_width(GTK_WIDGET(p_overlay));
+   int i_height   = gtk_widget_get_height(GTK_WIDGET(p_overlay));
+   p_rect->width  = CLAMP(i_width - 48, 1, 760);
+   p_rect->height = CLAMP(i_height - 48, 1, 660);
+   p_rect->x      = (i_width - p_rect->width) / 2;
+   p_rect->y      = (i_height - p_rect->height) / 2;
+   return (TRUE);
+}
+
+GtkWidget *
+shortcuts_build_help_overlay(void) {
+   GtkWidget *p_root = gtk_overlay_new();
+   _ensure_help_css(p_root);
+   gtk_widget_add_css_class(p_root, "ggaze-help-overlay");
+   GtkWidget *p_card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+   gtk_widget_add_css_class(p_card, "background");
+   gtk_widget_add_css_class(p_card, "ggaze-help-card");
+   gtk_box_append(GTK_BOX(p_card), _help_contents(p_root));
+   gtk_overlay_add_overlay(GTK_OVERLAY(p_root), p_card);
+   g_signal_connect(p_root, "get-child-position", G_CALLBACK(_help_position),
+                    NULL);
+   return (p_root);
 }
