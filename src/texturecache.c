@@ -15,6 +15,8 @@
 
 #include <string.h>
 
+#include "loader/animation.h"
+
 /* The stamp (TextureStamp) identifies the file state a texture was decoded
  * from. The whole seconds of the mtime plus the size were the stamp once,
  * and a rewrite within the same second to the same byte count (a script's
@@ -55,6 +57,7 @@
 typedef struct {
    GFile       *p_file;    /* owned ref */
    GdkTexture  *p_tex;     /* owned ref */
+   guint64      u_bytes;   /* decoded pixels including animation frames */
    GList       *p_link;    /* node in the order queue (MRU at tail) */
    TextureStamp t_stamp;   /* file state the texture was decoded from */
    gboolean     b_trusted; /* put with no stamp: fresh without a query */
@@ -62,8 +65,11 @@ typedef struct {
 
 struct TextureCache {
    guint       u_cap;
-   GHashTable *p_map;   /* GFile* (owned) -> CacheEntry* (owned) */
-   GQueue     *p_order; /* CacheEntry* MRU at tail */
+   guint64     u_max_bytes;
+   guint64     u_bytes;
+   GFile      *p_current; /* owned, nullable */
+   GHashTable *p_map;     /* GFile* (owned) -> CacheEntry* (owned) */
+   GQueue     *p_order;   /* CacheEntry* MRU at tail */
 };
 
 static void
@@ -159,8 +165,15 @@ _entry_set_stamp(CacheEntry *p_e, const TextureStamp *p_stamp) {
 
 TextureCache *
 texturecache_new(guint u_cap) {
-   TextureCache *p_c = g_new(TextureCache, 1);
-   p_c->u_cap        = (u_cap == 0) ? 1 : u_cap;
+   /* Enough for four 24 MP RGBA photos or three maximal animations. */
+   return (texturecache_new_with_budget(u_cap, 384u * 1024u * 1024u));
+}
+
+TextureCache *
+texturecache_new_with_budget(guint u_cap, guint64 u_max_bytes) {
+   TextureCache *p_c = g_new0(TextureCache, 1);
+   p_c->u_max_bytes  = u_max_bytes;
+   p_c->u_cap        = CLAMP(u_cap, 1, 4);
    p_c->p_map =
       g_hash_table_new_full((GHashFunc)g_file_hash, (GEqualFunc)g_file_equal,
                             NULL, _entry_free); /* entry owns the key */
@@ -176,6 +189,7 @@ texturecache_delete(TextureCache *p_cache) {
    /* Clearing the hash frees entries (which are not in the queue order list as
     * separate refs — the queue holds the same pointers, so free the queue list
     * itself without touching the data). */
+   g_clear_object(&p_cache->p_current);
    g_queue_free(p_cache->p_order);
    g_hash_table_unref(p_cache->p_map);
    g_free(p_cache);
@@ -220,6 +234,7 @@ texturecache_remove(TextureCache *p_cache, GFile *p_file) {
    }
    g_queue_unlink(p_cache->p_order, p_e->p_link);
    g_list_free(p_e->p_link);
+   p_cache->u_bytes -= p_e->u_bytes;
    g_hash_table_remove(p_cache->p_map, p_file); /* frees the entry */
 }
 
@@ -235,17 +250,59 @@ texturecache_put(TextureCache *p_cache, GFile *p_file, GdkTexture *p_tex) {
                             t_now.b_valid ? &t_now : NULL);
 }
 
-/* Evict LRU entries (queue head) while over capacity. */
+/* The loader emits packed RGBA8 and RGB16 (RAW). Budget other formats
+ * conservatively at RGBA float size. The loader's dimension and frame
+ * caps keep all products and the sum over four entries within guint64. */
+static guint64
+_frame_bytes(GdkTexture *p_tex) {
+   guint64 u_pixels =
+      (guint64)gdk_texture_get_width(p_tex) * gdk_texture_get_height(p_tex);
+   switch (gdk_texture_get_format(p_tex)) {
+   case GDK_MEMORY_R8G8B8A8:
+      return (u_pixels * 4);
+   case GDK_MEMORY_R16G16B16:
+      return (u_pixels * 6);
+   default:
+      return (u_pixels * 16);
+   }
+}
+
+static guint64
+_texture_bytes(GdkTexture *p_tex) {
+   const GgazeAnimation *p_anim  = animation_lookup(p_tex);
+   guint64               u_bytes = _frame_bytes(p_tex);
+   if (p_anim != NULL) {
+      for (guint i = 1; i < animation_get_n_frames(p_anim); i++) {
+         u_bytes += _frame_bytes(animation_get_frame(p_anim, i));
+      }
+   }
+   return (u_bytes);
+}
+
+/* Never evict the visible file to make room for a neighbour. Even an
+ * oversized visible texture must stay available for the editor. */
 static void
 _evict_over_cap(TextureCache *p_cache) {
-   while (g_queue_get_length(p_cache->p_order) > p_cache->u_cap) {
-      GList      *p_head = g_queue_pop_head_link(p_cache->p_order);
-      CacheEntry *p_old  = (CacheEntry *)p_head->data;
-      /* Removing from the hash frees the entry (and its file/tex). The link is
-       * freed by g_list_free below. */
-      g_hash_table_remove(p_cache->p_map, p_old->p_file);
-      g_list_free(p_head);
+   while (p_cache->p_order->length > p_cache->u_cap ||
+          p_cache->u_bytes > p_cache->u_max_bytes) {
+      GList      *p_head = p_cache->p_order->head;
+      CacheEntry *p_old  = p_head->data;
+      if (p_cache->p_current != NULL &&
+          g_file_equal(p_old->p_file, p_cache->p_current)) {
+         if (p_head->next == NULL) {
+            break;
+         }
+         p_old = p_head->next->data;
+      }
+      texturecache_remove(p_cache, p_old->p_file);
    }
+}
+
+void
+texturecache_set_current(TextureCache *p_cache, GFile *p_file) {
+   g_return_if_fail(p_cache != NULL);
+   g_set_object(&p_cache->p_current, p_file);
+   _evict_over_cap(p_cache);
 }
 
 void
@@ -260,24 +317,39 @@ texturecache_put_stamped(TextureCache *p_cache, GFile *p_file,
    g_object_set_data_full(G_OBJECT(p_tex), STAMP_KEY,
                           p_stamp ? g_memdup2(p_stamp, sizeof(*p_stamp)) : NULL,
                           g_free);
-   CacheEntry *p_e = (CacheEntry *)g_hash_table_lookup(p_cache->p_map, p_file);
-   if (p_e != NULL) {
-      /* Replace the texture and its stamp; keep MRU position fresh. */
-      g_set_object(&p_e->p_tex, p_tex);
-      _entry_set_stamp(p_e, p_stamp);
-      g_queue_unlink(p_cache->p_order, p_e->p_link);
-      g_queue_push_tail_link(p_cache->p_order, p_e->p_link);
-      return;
+   guint64 u_bytes = _texture_bytes(p_tex);
+   /* A neighbour that cannot fit even beside the current file alone
+    * must not displace other useful neighbours on its way out. */
+   if (p_cache->p_current == NULL ||
+       !g_file_equal(p_file, p_cache->p_current)) {
+      CacheEntry *p_current =
+         p_cache->p_current == NULL
+            ? NULL
+            : g_hash_table_lookup(p_cache->p_map, p_cache->p_current);
+      if (u_bytes > p_cache->u_max_bytes ||
+          (p_current != NULL &&
+           p_current->u_bytes > p_cache->u_max_bytes - u_bytes)) {
+         texturecache_remove(p_cache, p_file);
+         return;
+      }
    }
 
-   p_e               = g_new0(CacheEntry, 1);
-   p_e->p_file       = (GFile *)g_object_ref(p_file);
-   p_e->p_tex        = (GdkTexture *)g_object_ref(p_tex);
-   p_e->p_link       = g_list_alloc();
-   p_e->p_link->data = p_e;
+   CacheEntry *p_e = g_hash_table_lookup(p_cache->p_map, p_file);
+   if (p_e == NULL) {
+      p_e               = g_new0(CacheEntry, 1);
+      p_e->p_file       = g_object_ref(p_file);
+      p_e->p_link       = g_list_alloc();
+      p_e->p_link->data = p_e;
+      g_hash_table_insert(p_cache->p_map, p_e->p_file, p_e);
+   } else {
+      p_cache->u_bytes -= p_e->u_bytes;
+      g_queue_unlink(p_cache->p_order, p_e->p_link);
+   }
+   g_set_object(&p_e->p_tex, p_tex);
+   p_e->u_bytes = u_bytes;
+   p_cache->u_bytes += u_bytes;
    _entry_set_stamp(p_e, p_stamp);
    g_queue_push_tail_link(p_cache->p_order, p_e->p_link);
-   g_hash_table_insert(p_cache->p_map, p_e->p_file, p_e);
    _evict_over_cap(p_cache);
 }
 
@@ -292,6 +364,7 @@ texturecache_clear(TextureCache *p_cache) {
    g_return_if_fail(p_cache != NULL);
    /* Removing all hash entries frees the CacheEntry structs; the queue list
     * nodes are cleared without freeing the data again. */
+   p_cache->u_bytes = 0;
    g_queue_clear(p_cache->p_order);
    g_hash_table_remove_all(p_cache->p_map);
 }

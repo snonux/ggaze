@@ -44,8 +44,16 @@ gboolean texturecache_stamp_matches(GFile *p_file, const TextureStamp *p_stamp);
  * when both carry the same valid pre-decode stamp from their last put. */
 gboolean texturecache_same_stamp(GdkTexture *p_a, GdkTexture *p_b);
 
+/* Keep 1..4 entries and up to 384 MiB of decoded pixels, including all
+ * animation frames. The second constructor overrides the byte budget. */
 TextureCache *texturecache_new(guint u_cap);
+TextureCache *texturecache_new_with_budget(guint u_cap, guint64 u_max_bytes);
 void          texturecache_delete(TextureCache *p_cache);
+
+/* Protect the visible file from prefetch eviction. Its texture may
+ * exceed the budget alone until this changes to another file or NULL.
+ * Explicit removal and stale-file eviction still apply. */
+void texturecache_set_current(TextureCache *p_cache, GFile *p_file);
 
 /* Look up p_file; returns its GdkTexture (transfer none) or NULL, and marks it
  * most-recently-used. An entry whose file changed on disk since its stamp
@@ -88,8 +96,8 @@ void texturecache_remove(TextureCache *p_cache, GFile *p_file);
  * would serve every later rewrite stale, with nothing to compare against.
  * NULL stores the entry trusted (fresh without a query): only for a
  * texture whose file cannot be queried by design, a synthetic GFile in a
- * unit test. Evicts the least-recently-used entry if the cache is over
- * capacity; replaces an existing entry. */
+ * unit test. Replaces an existing entry and evicts least-recently-used
+ * neighbours to fit. Neighbours too large to fit are discarded. */
 void texturecache_put_stamped(TextureCache *p_cache, GFile *p_file,
                               GdkTexture *p_tex, const TextureStamp *p_stamp);
 

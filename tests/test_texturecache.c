@@ -24,6 +24,7 @@
 #include <stdio.h>
 
 #include "file_stamp.h"
+#include "loader/animation.h"
 #include "temp_dir.h"
 
 static GdkTexture *
@@ -33,6 +34,120 @@ mk_tex(void) {
    GdkTexture *p_t = gdk_memory_texture_new(1, 1, GDK_MEMORY_R8G8B8A8, p_b, 4);
    g_bytes_unref(p_b);
    return (p_t);
+}
+
+static GdkTexture *
+mk_animation(void) {
+   GdkTexture     *p_first  = mk_tex();
+   GdkTexture     *p_second = mk_tex();
+   GgazeAnimation *p_anim   = animation_new(100);
+   animation_append_frame(p_anim, p_second, 100);
+   animation_attach(p_first, p_anim);
+   g_object_unref(p_second);
+   return (p_first);
+}
+
+static void
+test_budget(void) {
+   TextureCache *p_cache = texturecache_new_with_budget(4, 8);
+   GFile        *p_a     = g_file_new_for_path("a");
+   GFile        *p_b     = g_file_new_for_path("b");
+   GFile        *p_c     = g_file_new_for_path("c");
+   GdkTexture   *p_still = mk_tex();
+   GdkTexture   *p_anim  = mk_animation();
+
+   texturecache_put(p_cache, p_a, p_still);
+   texturecache_put(p_cache, p_b, p_still);
+   g_assert_true(texturecache_get(p_cache, p_a) == p_still);
+   texturecache_put(p_cache, p_c, p_still);
+   g_assert_null(texturecache_get(p_cache, p_b));
+   g_assert_cmpuint(texturecache_get_size(p_cache), ==, 2);
+
+   /* Replacing a still with two frames exactly fills the budget. */
+   texturecache_put(p_cache, p_a, p_anim);
+   g_assert_null(texturecache_get(p_cache, p_c));
+   g_assert_true(texturecache_get(p_cache, p_a) == p_anim);
+   texturecache_put(p_cache, p_a, p_still);
+   texturecache_put(p_cache, p_b, p_still);
+   g_assert_cmpuint(texturecache_get_size(p_cache), ==, 2);
+
+   texturecache_remove(p_cache, p_a);
+   texturecache_put(p_cache, p_c, p_still);
+   g_assert_cmpuint(texturecache_get_size(p_cache), ==, 2);
+   texturecache_clear(p_cache);
+   texturecache_put(p_cache, p_a, p_still);
+   texturecache_put(p_cache, p_b, p_still);
+   g_assert_cmpuint(texturecache_get_size(p_cache), ==, 2);
+   texturecache_delete(p_cache);
+   g_object_unref(p_a);
+   g_object_unref(p_b);
+   g_object_unref(p_c);
+   g_object_unref(p_still);
+   g_object_unref(p_anim);
+}
+
+static void
+test_budget_current(void) {
+   TextureCache *p_cache = texturecache_new_with_budget(4, 7);
+   GFile        *p_a     = g_file_new_for_path("a");
+   GFile        *p_b     = g_file_new_for_path("b");
+   GdkTexture   *p_still = mk_tex();
+   GdkTexture   *p_anim  = mk_animation();
+
+   /* An oversized current file must survive late prefetch completion. */
+   texturecache_set_current(p_cache, p_a);
+   texturecache_put(p_cache, p_a, p_anim);
+   texturecache_put(p_cache, p_b, p_still);
+   g_assert_null(texturecache_get(p_cache, p_b));
+   g_assert_true(texturecache_get(p_cache, p_a) == p_anim);
+
+   texturecache_set_current(p_cache, p_b);
+   g_assert_cmpuint(texturecache_get_size(p_cache), ==, 0);
+   texturecache_put(p_cache, p_b, p_still);
+   texturecache_put(p_cache, p_a, p_anim);
+   g_assert_null(texturecache_get(p_cache, p_a));
+   g_assert_true(texturecache_get(p_cache, p_b) == p_still);
+   texturecache_delete(p_cache);
+   g_object_unref(p_a);
+   g_object_unref(p_b);
+   g_object_unref(p_still);
+   g_object_unref(p_anim);
+}
+
+/* The visible RAW is LRU. A third file must evict the other neighbour.
+ * Charging RAW at four bytes would leave all three in the cache. */
+static void
+test_budget_raw(void) {
+   static const guint16 u_px[3] = {0, 0, 0};
+   GBytes              *p_bytes = g_bytes_new_static(u_px, sizeof(u_px));
+   GdkTexture          *p_raw =
+      gdk_memory_texture_new(1, 1, GDK_MEMORY_R16G16B16, p_bytes, sizeof(u_px));
+   TextureCache *p_cache = texturecache_new_with_budget(4, 12);
+   GFile        *p_a     = g_file_new_for_path("a");
+   GFile        *p_b     = g_file_new_for_path("b");
+   GFile        *p_c     = g_file_new_for_path("c");
+   GdkTexture   *p_still = mk_tex();
+   GdkTexture   *p_anim  = mk_animation();
+
+   texturecache_set_current(p_cache, p_a);
+   texturecache_put(p_cache, p_a, p_raw);
+   texturecache_put(p_cache, p_b, p_still);
+   texturecache_put(p_cache, p_c, p_still);
+   g_assert_null(texturecache_get(p_cache, p_b));
+   /* An impossible prefetch must leave the useful neighbour intact. */
+   texturecache_put(p_cache, p_b, p_anim);
+   g_assert_null(texturecache_get(p_cache, p_b));
+   g_assert_true(texturecache_get(p_cache, p_c) == p_still);
+   g_assert_true(texturecache_get(p_cache, p_a) == p_raw);
+
+   texturecache_delete(p_cache);
+   g_object_unref(p_a);
+   g_object_unref(p_b);
+   g_object_unref(p_c);
+   g_object_unref(p_still);
+   g_object_unref(p_anim);
+   g_object_unref(p_raw);
+   g_bytes_unref(p_bytes);
 }
 
 static void
@@ -360,6 +475,9 @@ main(int i_argc, char **c_argv) {
    g_test_init(&i_argc, &c_argv, NULL);
    g_test_add_func("/texturecache/stamp_survives_eviction",
                    test_stamp_survives_eviction);
+   g_test_add_func("/texturecache/budget", test_budget);
+   g_test_add_func("/texturecache/budget_current", test_budget_current);
+   g_test_add_func("/texturecache/budget_raw", test_budget_raw);
    g_test_add_func("/texturecache/cap_and_evict", test_cap_and_evict);
    g_test_add_func("/texturecache/lru_order", test_lru_order);
    g_test_add_func("/texturecache/replace_and_miss", test_replace_and_miss);
