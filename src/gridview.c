@@ -63,15 +63,16 @@ struct _GgazeGrid {
                               * the run goes on only from there */
    char *c_removed_hint;     /* what a placeholder says (owned) or
                               * NULL: nothing */
-   int      i_size;
-   gboolean b_compact;
-   GFile   *p_hover; /* pointer preview only, never the navigation target */
-   gboolean b_hide_trashed;
-   gboolean b_extending; /* applying an approved Shift move */
-   guint    u_nav_handler;
-   guint    u_visible_idle;       /* queued viewport thumbnail scan */
-   GCancellable       *p_cancel;  /* cancels pending thumbnails on dispose */
-   GgazeGridSelectFunc fn_select; /* selection gate hook, or NULL */
+   int              i_size;
+   gboolean         b_compact;
+   gboolean         b_hover;
+   graphene_point_t t_hover; /* viewport position, independent of scrolling */
+   gboolean         b_hide_trashed;
+   gboolean         b_extending; /* applying an approved Shift move */
+   guint            u_nav_handler;
+   guint            u_visible_idle; /* queued viewport thumbnail scan */
+   GCancellable    *p_cancel;       /* cancels pending thumbnails on dispose */
+   GgazeGridSelectFunc fn_select;   /* selection gate hook, or NULL */
    gpointer            p_select_data; /* fn_select's user data */
 };
 
@@ -1038,7 +1039,7 @@ _on_child_activated(GtkFlowBox *p_flow, GtkFlowBoxChild *p_child,
 static void
 _on_selection_changed(GtkFlowBox *p_flow, gpointer p_data) {
    (void)p_flow;
-   g_clear_object(&GGAZE_GRID(p_data)->p_hover);
+   GGAZE_GRID(p_data)->b_hover = FALSE;
    ggaze_grid_sync_current(GGAZE_GRID(p_data));
 }
 
@@ -1450,7 +1451,7 @@ ggaze_grid_set_compact(GgazeGrid *p_grid, gboolean b_compact) {
       return;
    }
    p_grid->b_compact = b_compact;
-   g_clear_object(&p_grid->p_hover);
+   p_grid->b_hover   = FALSE;
    if (b_compact) {
       gtk_widget_add_css_class(p_grid->p_flow, "ggaze-compact");
    } else {
@@ -1458,6 +1459,24 @@ ggaze_grid_set_compact(GgazeGrid *p_grid, gboolean b_compact) {
    }
    _foreach_cell(p_grid, _layout_cell, NULL);
    _queue_visible_thumbnails(p_grid);
+}
+
+/* A scroll can move a different tile under a stationary pointer.
+ * Resolve it from viewport coordinates after layout, without changing
+ * which file the keyboard acts on. Keyboard selection ends the hover. */
+static GtkWidget *
+_preview_cell(GgazeGrid *p_grid) {
+   graphene_point_t t_point;
+   if (p_grid->b_hover &&
+       gtk_widget_compute_point(GTK_WIDGET(p_grid), p_grid->p_flow,
+                                &p_grid->t_hover, &t_point)) {
+      GtkFlowBoxChild *p_cell = gtk_flow_box_get_child_at_pos(
+         GTK_FLOW_BOX(p_grid->p_flow), t_point.x, t_point.y);
+      if (p_cell != NULL) {
+         return (GTK_WIDGET(p_cell));
+      }
+   }
+   return (_selected_cell(p_grid));
 }
 
 /* Paint the complete thumbnail above the grid. It cannot affect layout,
@@ -1470,11 +1489,8 @@ _grid_snapshot(GtkWidget *p_widget, GtkSnapshot *p_snap) {
    if (!p_grid->b_compact) {
       return;
    }
-   GtkWidget *p_cell = _find_cell(p_grid, p_grid->p_hover);
-   if (p_cell == NULL) {
-      p_cell = _selected_cell(p_grid);
-   }
-   GtkWidget      *p_pic = p_cell != NULL ? _cell_picture(p_cell) : NULL;
+   GtkWidget      *p_cell = _preview_cell(p_grid);
+   GtkWidget      *p_pic  = p_cell != NULL ? _cell_picture(p_cell) : NULL;
    graphene_rect_t t_tile;
    if (p_pic == NULL || !gtk_widget_get_mapped(p_pic) ||
        !gtk_widget_compute_bounds(p_pic, p_widget, &t_tile)) {
@@ -1521,20 +1537,17 @@ _hover_cell(GtkEventControllerMotion *p_controller, double d_x, double d_y,
    if (!p_grid->b_compact) {
       return;
    }
-   GtkFlowBoxChild *p_cell =
-      gtk_flow_box_get_child_at_pos(GTK_FLOW_BOX(p_grid->p_flow), d_x, d_y);
-   GFile *p_file = p_cell != NULL ? _cell_file(GTK_WIDGET(p_cell)) : NULL;
-   if (g_set_object(&p_grid->p_hover, p_file)) {
-      gtk_widget_queue_draw(GTK_WIDGET(p_grid));
-   }
+   p_grid->b_hover = TRUE;
+   graphene_point_init(&p_grid->t_hover, d_x, d_y);
+   gtk_widget_queue_draw(GTK_WIDGET(p_grid));
 }
 
 static void
 _leave_grid(GtkEventControllerMotion *p_controller, gpointer p_data) {
    (void)p_controller;
    GgazeGrid *p_grid = GGAZE_GRID(p_data);
-   if (p_grid->p_hover != NULL) {
-      g_clear_object(&p_grid->p_hover);
+   if (p_grid->b_hover) {
+      p_grid->b_hover = FALSE;
       gtk_widget_queue_draw(GTK_WIDGET(p_grid));
    }
 }
@@ -1816,7 +1829,6 @@ ggaze_grid_dispose(GObject *p_obj) {
    p_grid->p_nav = NULL; /* detached; don't touch it after this */
    g_clear_pointer(&p_grid->p_cells, g_hash_table_unref);
    g_clear_pointer(&p_grid->p_scrolled, gtk_widget_unparent);
-   g_clear_object(&p_grid->p_hover);
    G_OBJECT_CLASS(ggaze_grid_parent_class)->dispose(p_obj);
 }
 
@@ -1887,7 +1899,7 @@ ggaze_grid_init(GgazeGrid *p_grid) {
    GtkEventController *p_motion = gtk_event_controller_motion_new();
    g_signal_connect(p_motion, "motion", G_CALLBACK(_hover_cell), p_grid);
    g_signal_connect(p_motion, "leave", G_CALLBACK(_leave_grid), p_grid);
-   gtk_widget_add_controller(p_grid->p_flow, p_motion);
+   gtk_widget_add_controller(GTK_WIDGET(p_grid), p_motion);
    gtk_flow_box_set_homogeneous(GTK_FLOW_BOX(p_grid->p_flow), TRUE);
    /* As many cells in a row as fit: the default of 7 capped every row at
     * seven cells however wide the window and however small the cells. */
