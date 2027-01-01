@@ -10,6 +10,13 @@ milestone in one place. Update it as we go.
 
 ---
 
+## 0.6.2 — grid keyboard focus
+
+[Vi navigation](guide/03-grid.md#through-the-grid) returns focus from the
+toolbar to the grid. The highlight stays in view and Enter opens it.
+In compact mode a stationary pointer no longer takes the preview away
+from the keyboard when the grid scrolls.
+
 ## 0.6.1 — reviewing fine detail
 
 The [compact grid](guide/03-grid.md#compact-thumbnails) floats an uncropped

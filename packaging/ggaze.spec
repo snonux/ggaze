@@ -1,11 +1,11 @@
 Name:    ggaze
-Version: 0.6.1
+Version: 0.6.2
 Release: 1%{?dist}
 Summary: Fast native image viewer for culling camera shoots
 
 License: GPL-3.0-or-later
 URL:     https://codeberg.org/snonux/ggaze
-# The release tags are v-prefixed (v0.6.1).
+# The release tags are v-prefixed (v0.6.2).
 Source0: %{url}/archive/v%{version}.tar.gz
 
 BuildRequires: meson ninja-build gcc
@@ -53,6 +53,9 @@ on. No library, no database, no sidecars.
 %license LICENSE
 
 %changelog
+* Fri Jan 01 2027 ggaze contributors <paul@buetow.org> - 0.6.2-1
+- Return keyboard focus to the highlighted thumbnail during vi navigation.
+
 * Fri Jan 01 2027 ggaze contributors <paul@buetow.org> - 0.6.1-1
 - Add compact thumbnails, adjustable loupe, split comparison and scalable help.
 - Keep Shift selections with v and toggle keyboard hints with F3.
