@@ -10,6 +10,10 @@ milestone in one place. Update it as we go.
 
 ---
 
+## 0.6.3 — release metadata
+
+Version-only update. Application behavior is unchanged from 0.6.2.
+
 ## 0.6.2 — grid keyboard focus
 
 [Vi navigation](guide/03-grid.md#through-the-grid) returns focus from the

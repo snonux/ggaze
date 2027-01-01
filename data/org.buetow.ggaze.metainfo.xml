@@ -43,6 +43,11 @@
   </recommends>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.6.3" date="2027-01-01">
+      <description>
+        <p>This release updates version information. Features and behavior are unchanged from 0.6.2.</p>
+      </description>
+    </release>
     <release version="0.6.2" date="2027-01-01">
       <description>
         <p>Vi navigation returns focus from the toolbar to the highlighted thumbnail. The compact preview follows keyboard selection until the pointer moves again.</p>
