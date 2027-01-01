@@ -360,7 +360,7 @@ test_hint_lines(void) {
                    "1–8 presets  ·  j/k select  ·  Enter toggle  ·  "
                    "h/l strength  ·  c crop  ·  r straighten  "
                    "·  [/] rotate  ·  s save copy  ·  "
-                   "x revert  ·  u/Shift+u undo/redo  ·  "
+                   "x revert/restore  ·  u/Shift+u undo/redo  ·  "
                    "Space hold: original  ·  a/Esc close");
    g_free(c_panel);
    char *c_crop = hint(GGAZE_KEY_MODE_CROP, 8, FALSE);
@@ -499,7 +499,7 @@ test_menu_labels(void) {
       {"win.rotate-ccw", "Rotate left"},
       {"win.rotate-cw", "Rotate right"},
       {"win.enhance-save", "Save edited copy"},
-      {"win.edit-revert", "Revert all edits"},
+      {"win.edit-revert", "Revert or restore edits"},
       {"win.edit-undo", "Undo edit"},
       {"win.edit-redo", "Redo edit"},
       {"win.next", "Next image"}, /* no short label: the title */

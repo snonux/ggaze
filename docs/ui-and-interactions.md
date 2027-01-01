@@ -301,7 +301,7 @@ the table in `shortcuts.c` binds is not written here.
 | `c`            | crop tool (GEGL; opens the edit panel first): rectangle overlay; `Enter` applies, `Esc` cancels — see "Crop, straighten & rotate tools" |
 | `r`            | straighten tool (GEGL; opens the edit panel first): horizon drag / `h` `l` nudge ±0.5°, `a` auto-crop; `Enter` / `Esc` |
 | `]` / `[`      | rotate 90° clockwise / counter-clockwise (GEGL, one-shot; opens the edit panel first; repeat for 180°/270°) |
-| `x`            | revert every edit in large view, with the panel open or closed |
+| `x`            | revert every edit in large view, press again to restore, with the panel open or closed |
 | `u` / `Ctrl+z` | undo the last `d` / `m` (restore from `.Trash` or move back); press again to walk back through the earlier `d`s, newest first — **with the edit panel open and on screen, undo the last edit step instead** (see "Undo / redo of edit steps") |
 | `Shift+u` / `Ctrl+Shift+z` | redo the edit step undone last (edit panel open, large view only; elsewhere nothing) |
 | `o` / `Ctrl+o` | open image dialog (image filter) |
@@ -806,8 +806,9 @@ image updates the histogram as soon as the new texture is available.
   discards. Closing the panel while a crop or straighten tool is up (its
   close button, the menu) cancels the tool first, as `Esc` would, so no
   tool is ever left running without the panel. **`x`** (or *Revert*)
-  drops every edit in large view. With the panel closed, `a` then `u`
-  recovers the edit. `c`, `r`, `[` and `]` open
+  drops every edit in large view. Press `x` again or click *Restore*
+  to recover the edit on this photo. The shortcut works with the panel
+  closed. `c`, `r`, `[` and `]` open
   the panel first when it is closed, then act. The panel stays open across
   navigation (re-previewed and its Save target renamed for the new image)
   and is **hidden** with the grid, back with the large view — while hidden
@@ -853,7 +854,9 @@ image updates the histogram as soon as the new texture is available.
   kind of step or a new drag starts a new one), one quarter
   turn (each `[` / `]`), a crop applied with `Enter`, a straighten applied
   with `Enter` (one step, however many nudges it took), and **`x`** — so a
-  revert is undoable. In the panel, `u` right after `x` puts every edit back at once.
+  revert is undoable. A second `x` undoes only a revert at the top of
+  the current photo's history. In the panel, `u` right after `x` also
+  puts every edit back at once.
   Opening or cancelling a tool is no step. A new step after an undo drops
   what could have been redone; the history keeps the last **64** steps,
   forgetting the oldest. It belongs to **the image**: another image (a
@@ -1173,7 +1176,7 @@ click, each labelled with its keys. The menu includes Open image, Open
 folder, Export RAW to JPEG, Refresh folder, Back one step, Back / parent folder · Copy,
 Move, Open in external program, Run script, Edit panel, Batch enhance JPEGs,
 Repeat last saved presets, Crop, Straighten,
-Rotate left / right, Save edited copy, Revert all edits, Undo / Redo edit
+Rotate left / right, Save edited copy, Revert or restore edits, Undo / Redo edit
 · Direct moves to the first nine configured destinations by name
 · Trash, Delete permanently,
 Undo, Empty Trash · First / Last image, Mark / unmark or keep range, Mark range, Mark all,

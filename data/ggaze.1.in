@@ -108,7 +108,8 @@ The wheel changes its magnification. Hold Ctrl when scrolling to resize it.
 With GEGL, editing preserves the current zoom. Press 0 to return to fit
 from a manual zoom. Hold Space and move the pointer to compare the
 original on the left with the edit on the right. Press x to revert the
-visible photo, even if the edit panel is closed.
+visible photo, even if the edit panel is closed. Press x again before
+moving on to restore the edits.
 @KEYBINDINGS@
 .SH ENHANCE PRESETS
 Your own presets (Preferences, key \fB,\fR; stored in the \fBenhance\-presets\fR

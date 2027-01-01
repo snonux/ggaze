@@ -416,9 +416,10 @@ static const ShortcutEntry SHORTCUTS[] = {
    {GDK_KEY_s, GDK_CONTROL_MASK, "win.enhance-save",
     "Save an edited copy (never the original)", "Edit panel"},
    {GDK_KEY_x, 0, "win.edit-revert",
-    "Revert all unsaved edits on this photo. Restore the original before "
-    "switching photos, even with the panel closed",
-    "Edit panel", _PANEL_HINT("revert", 31), .c_label = "Revert all edits"},
+    "Revert to the original. Press x again to restore unsaved edits on this "
+    "photo, even with the panel closed",
+    "Edit panel", _PANEL_HINT("revert/restore", 31),
+    .c_label = "Revert or restore edits"},
    /* Undo / redo of edit steps (7i2): the open panel's own u and Ctrl+z,
     * which shadow the global file undo only while it is the key mode --
     * with the panel closed or hidden they are win.undo again. One hint

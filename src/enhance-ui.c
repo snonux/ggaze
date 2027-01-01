@@ -283,11 +283,15 @@ _actionable(const char *c_action, GtkWidget *p_child, const char *c_tip) {
  * icon alone), then the key badge. c_keys comes from shortcuts.c's
  * table. */
 static GtkWidget *
-_button_content(const char *c_icon, const char *c_label, const char *c_keys) {
+_button_content(const char *c_icon, const char *c_label, const char *c_keys,
+                GtkWidget **pp_label) {
    GtkWidget *p_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
    gtk_box_append(GTK_BOX(p_row), gtk_image_new_from_icon_name(c_icon));
    if (c_label != NULL) {
       GtkWidget *p_lbl = _line_label(c_label, PANGO_ELLIPSIZE_END);
+      if (pp_label != NULL) {
+         *pp_label = p_lbl;
+      }
       gtk_widget_set_hexpand(p_lbl, TRUE);
       gtk_box_append(GTK_BOX(p_row), p_lbl);
    } else {
@@ -302,8 +306,8 @@ _button_content(const char *c_icon, const char *c_label, const char *c_keys) {
 static GtkWidget *
 _action_button(const char *c_icon, const char *c_label, const char *c_action) {
    char      *c_keys = shortcuts_hint_keys_for_action(c_action);
-   GtkWidget *p_btn =
-      _actionable(c_action, _button_content(c_icon, c_label, c_keys), NULL);
+   GtkWidget *p_btn  = _actionable(
+      c_action, _button_content(c_icon, c_label, c_keys, NULL), NULL);
    g_free(c_keys);
    return (p_btn);
 }
@@ -333,7 +337,7 @@ _build_save(EnhanceUIWidgets *p_out) {
    char      *c_keys = shortcuts_hint_keys_for_action("win.enhance-save");
    GtkWidget *p_col  = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
    gtk_box_append(GTK_BOX(p_col), _button_content("document-save-symbolic",
-                                                  "Save copy", c_keys));
+                                                  "Save copy", c_keys, NULL));
    g_free(c_keys);
    GtkWidget *p_target = _line_label(NULL, PANGO_ELLIPSIZE_MIDDLE);
    gtk_widget_add_css_class(p_target, "caption");
@@ -376,8 +380,12 @@ _build_actions(GtkWidget *p_box, EnhanceUIWidgets *p_out) {
    p_out->p_state   = p_state;
    GtkWidget *p_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
    gtk_box_append(GTK_BOX(p_row), _build_save(p_out));
-   gtk_box_append(GTK_BOX(p_row), _action_button("document-revert-symbolic",
-                                                 "Revert", "win.edit-revert"));
+   char      *c_keys    = shortcuts_hint_keys_for_action("win.edit-revert");
+   GtkWidget *p_content = _button_content("document-revert-symbolic", "Revert",
+                                          c_keys, &p_out->p_revert_label);
+   g_free(c_keys);
+   gtk_box_append(GTK_BOX(p_row),
+                  _actionable("win.edit-revert", p_content, NULL));
    gtk_box_append(GTK_BOX(p_box), p_row);
    gtk_box_append(GTK_BOX(p_box), _build_history(p_out));
 }

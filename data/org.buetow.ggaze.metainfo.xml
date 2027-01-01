@@ -43,6 +43,11 @@
   </recommends>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.6.4" date="2027-01-01">
+      <description>
+        <p>Press x to revert a photo and x again to restore your edits, even with the edit panel closed. The Revert button changes to Restore.</p>
+      </description>
+    </release>
     <release version="0.6.3" date="2027-01-01">
       <description>
         <p>This release updates version information. Features and behavior are unchanged from 0.6.2.</p>

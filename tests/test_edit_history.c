@@ -183,6 +183,27 @@ test_strength_run(void) {
    edit_history_delete(p_h);
 }
 
+/* Only an applied revert can be undone by a second x. */
+static void
+test_revert_at_cursor(void) {
+   EditHistory *p_h  = edit_history_new(0);
+   EditSnapshot t_s0 = snap(0, 0);
+   EditSnapshot t_s1 = snap(1, 0);
+   g_assert_false(edit_history_can_undo_revert(p_h));
+   edit_history_push(p_h, EDIT_STEP_PRESET, "on", &t_s0, &t_s1);
+   edit_history_push(p_h, EDIT_STEP_REVERT, "revert", &t_s1, &t_s0);
+   g_assert_true(edit_history_can_undo_revert(p_h));
+   edit_history_undo(p_h, NULL);
+   g_assert_false(edit_history_can_undo_revert(p_h));
+   edit_history_redo(p_h, NULL);
+   g_assert_true(edit_history_can_undo_revert(p_h));
+   edit_history_push(p_h, EDIT_STEP_PRESET, "on", &t_s0, &t_s1);
+   g_assert_false(edit_history_can_undo_revert(p_h));
+   edit_history_clear(p_h);
+   g_assert_false(edit_history_can_undo_revert(p_h));
+   edit_history_delete(p_h);
+}
+
 /* Undo walks back through the befores, redo forward through the afters,
  * each with its label; both stop at the ends. */
 static void
@@ -482,6 +503,7 @@ main(int i_argc, char **c_argv) {
                    test_remap_closes_the_run);
    g_test_add_func("/edit_history/strength_run", test_strength_run);
    g_test_add_func("/edit_history/push_undo_redo", test_push_undo_redo);
+   g_test_add_func("/edit_history/revert_at_cursor", test_revert_at_cursor);
    g_test_add_func("/edit_history/push_drops_redo", test_push_drops_redo);
    g_test_add_func("/edit_history/noop_step_is_ignored",
                    test_noop_step_is_ignored);

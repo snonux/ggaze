@@ -210,6 +210,13 @@ edit_history_can_undo(const EditHistory *p_h) {
 }
 
 gboolean
+edit_history_can_undo_revert(const EditHistory *p_h) {
+   g_return_val_if_fail(p_h != NULL, FALSE);
+   const EditStep *p_step = _top(p_h);
+   return (p_step != NULL && p_step->e_kind == EDIT_STEP_REVERT);
+}
+
+gboolean
 edit_history_can_redo(const EditHistory *p_h) {
    g_return_val_if_fail(p_h != NULL, FALSE);
    return (p_h->u_done < p_h->p_steps->len);

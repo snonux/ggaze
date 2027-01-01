@@ -506,6 +506,9 @@ void enhance_ctrl_discard(EnhanceCtrl *p_ctrl);
  * nothing the history holds changed (only a tool's unapplied state went). */
 gboolean enhance_ctrl_revert_all(EnhanceCtrl *p_ctrl);
 
+/* Second x: undo only a revert on this photo. Refuse under a live tool. */
+gboolean enhance_ctrl_restore_reverted(EnhanceCtrl *p_ctrl);
+
 /* --- undo / redo of edit steps (7i2) ------------------------------------ */
 /* `u` / Ctrl+z and `U` / Ctrl+Shift+Z with the panel open (the window
  * refuses them under a tool): put back the state before the newest step,

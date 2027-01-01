@@ -3399,10 +3399,12 @@ test_zero_zooms_and_x_reverts(void) {
    g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win));
    g_assert_true(ggtest_viewer_texture(fx.p_win) == fx.p_orig);
    g_assert_null(find_panel(fx.p_win));
-   g_assert_nonnull(strstr(status_text(fx.p_win), "a then u"));
-   fire(fx.p_win, "win.enhance");
-   fire(fx.p_win, "win.edit-undo");
+   fire(fx.p_win, "win.edit-revert");
+   g_assert_true(ggaze_window_enhance_is_dirty(fx.p_win));
+   g_assert_null(find_panel(fx.p_win));
+   g_assert_nonnull(strstr(status_text(fx.p_win), "x to revert"));
    wait_for_texture_change(fx.p_win, fx.p_orig);
+   fire(fx.p_win, "win.enhance");
    GtkWidget *p_panel = find_panel(fx.p_win);
    g_assert_nonnull(p_panel);
    fire(fx.p_win, "win.zoom-reset"); /* a zoom toggle, nothing else */
@@ -3417,8 +3419,13 @@ test_zero_zooms_and_x_reverts(void) {
    g_assert_true(ggtest_viewer_texture(fx.p_win) == fx.p_orig);
    g_assert_true(find_panel(fx.p_win) == p_panel);
    g_assert_nonnull(ggtest_find_label_prefix(p_panel, "No edits yet"));
-   fire(fx.p_win, "win.edit-revert"); /* nothing left */
-   g_assert_true(g_str_has_prefix(status_text(fx.p_win), "Nothing to revert"));
+   g_assert_nonnull(strstr(status_text(fx.p_win), "x to restore"));
+   GtkWidget *p_btn = find_action_button(p_panel, "win.edit-revert");
+   g_assert_nonnull(ggtest_find_label_prefix(p_btn, "Restore"));
+   ggtest_click_button(p_btn);
+   wait_for_texture_change(fx.p_win, fx.p_orig);
+   g_assert_true(ggaze_window_enhance_is_dirty(fx.p_win));
+   g_assert_nonnull(ggtest_find_label_prefix(p_btn, "Revert"));
    fixture_teardown(&fx);
 }
 
@@ -5255,6 +5262,35 @@ test_undo_brings_back_a_revert(void) {
    assert_status_prefix(fx.p_win, "Redid: revert all");
    wait_for_texture_size(fx.p_win, TOOL_W, TOOL_H);
    g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win));
+   fire(fx.p_win, "win.edit-revert");
+   wait_for_texture_size(fx.p_win, TOOL_H, TOOL_W);
+   g_assert_nonnull(strstr(window_title(fx.p_win), "Auto-fix"));
+   edit_key(fx.p_win, GDK_KEY_u, 0); /* past the revert to the turn */
+   wait_for_texture_size(fx.p_win, TOOL_W, TOOL_H);
+   g_assert_nonnull(strstr(window_title(fx.p_win), "Auto-fix"));
+   tool_fx_close(&fx);
+}
+
+/* A plain preset toggle off and a change of photo both show originals.
+ * Neither is permission to revive an old edit. */
+static void
+test_x_only_restores_a_revert(void) {
+   ToolFx fx;
+   tool_fx_open_with_sibling(&fx);
+   fire(fx.p_win, "win.enhance");
+   edit_key_and_wait(fx.p_win, GDK_KEY_1, 0);
+   edit_key_and_wait(fx.p_win, GDK_KEY_1, 0);
+   fire(fx.p_win, "win.edit-revert");
+   assert_status_prefix(fx.p_win, "Nothing to revert");
+   g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win));
+   edit_key_and_wait(fx.p_win, GDK_KEY_2, 0);
+   fire(fx.p_win, "win.edit-revert");
+   fire(fx.p_win, "win.prev");
+   wait_for_load(fx.p_win, PLAIN_JPG_W, PLAIN_JPG_H);
+   assert_showing(fx.p_win, "a.jpg");
+   fire(fx.p_win, "win.edit-revert");
+   assert_status_prefix(fx.p_win, "Nothing to revert");
+   g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win));
    tool_fx_close(&fx);
 }
 
@@ -6897,6 +6933,8 @@ add_edit_undo_tests(void) {
    g_test_add_func("/enhance_flow/undo_under_a_tool", test_undo_under_a_tool);
    g_test_add_func("/enhance_flow/undo_brings_back_a_revert",
                    test_undo_brings_back_a_revert);
+   g_test_add_func("/enhance_flow/x_only_restores_a_revert",
+                   test_x_only_restores_a_revert);
    g_test_add_func("/enhance_flow/undo_to_the_saved_state_is_clean",
                    test_undo_to_the_saved_state_is_clean);
    g_test_add_func("/enhance_flow/navigation_clears_the_history",

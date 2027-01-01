@@ -129,13 +129,14 @@ typedef struct {
                                                     * the card, likewise
                                                     * NULL; the caller sets
                                                     * the text */
-   guint      u_n_presets;   /* number of p_btns/p_pics entries filled */
-   GtkWidget *p_state;       /* save-state line ("Unsaved edits ...") */
-   GtkWidget *p_save_btn;    /* Save button, bound to win.enhance-save */
-   GtkWidget *p_save_target; /* the file Save would write, under it */
-   GtkWidget *p_undo_btn;    /* Undo, bound to win.edit-undo (the caller
-                              * keeps it insensitive with nothing to undo) */
-   GtkWidget *p_redo_btn;    /* Redo, bound to win.edit-redo (likewise) */
+   guint      u_n_presets;    /* number of p_btns/p_pics entries filled */
+   GtkWidget *p_state;        /* save-state line ("Unsaved edits ...") */
+   GtkWidget *p_save_btn;     /* Save button, bound to win.enhance-save */
+   GtkWidget *p_save_target;  /* the file Save would write, under it */
+   GtkWidget *p_revert_label; /* Revert or Restore, according to history */
+   GtkWidget *p_undo_btn;     /* Undo, bound to win.edit-undo (the caller
+                               * keeps it insensitive with nothing to undo) */
+   GtkWidget *p_redo_btn;     /* Redo, bound to win.edit-redo (likewise) */
 } EnhanceUIWidgets;
 
 /* Build the side panel (see the header) and return its root, filling

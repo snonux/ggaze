@@ -44,8 +44,10 @@ to bring the reminders back.
 | `7` | Sharpen | Edges look slightly soft. Check them with the loupe. |
 | `8` | Denoise | A noisy shadow distracts from the subject. Watch for lost texture. |
 
-The names **Warm** and **Cool** describe looks. For precise camera
-white balance, use a dedicated editor.
+**Warm** and **Auto-fix** are on/off switches. Their GEGL operations
+have no strength setting, so neither row has a slider. Warm enhances
+colour and Cool lowers exposure. For precise camera white balance,
+use a dedicated editor.
 
 ## Move between cards
 
@@ -93,15 +95,20 @@ slider and undoing the adjustment. You can also undo a crop or a
 repeated enhancement. The Undo command in `F10` follows the same rule.
 Close the panel to undo a move or a trip to Trash instead.
 
-Press **`x`** in large view to revert every edit, including crops and
-rotation. It works even after you close the panel with `a` or `Esc`.
-Closing the panel by itself keeps the preview. You can also click
-**Revert** in the panel or choose **Revert all edits** in `F10`.
+Press **`x`** in large view to return to the original. **Press `x`
+again** to bring back the whole edit, including slider settings,
+crops and rotation. Keep tapping to switch back and forth. This
+works even after you close the panel with `a` or `Esc`.
 
-To skip the save question, press `x` and then `→`. If you change
-your mind **before moving on**, press `u` in the panel to recover the
-whole edit. If the panel is closed, press `a` first. History belongs
-to this photo. Reverting leaves any copies already saved on disk.
+With the mouse, click **Revert**. The same button now says **Restore**.
+You can also choose **Revert or restore edits** in `F10`.
+
+![Alpine Dusk back at the original with the Restore button beside Save copy](images/restore.webp)
+
+To skip the save question, press `x` once from the edited view and
+then `→`. Restore works only **before you leave the photo**. Copies
+you already saved stay on disk. Switching a preset off by hand is
+a separate edit. Use `u` in the panel to undo that step.
 
 ## Save a copy
 

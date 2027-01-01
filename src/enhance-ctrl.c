@@ -189,6 +189,7 @@ struct EnhanceCtrl {
    GtkWidget     *p_state;                             /* save-state line */
    GtkWidget     *p_save_btn;
    GtkWidget     *p_save_target;  /* "as <name>" the next Save writes */
+   GtkWidget     *p_revert_label; /* Revert or Restore */
    GtkWidget     *p_undo_btn;     /* insensitive with nothing to undo ... */
    GtkWidget     *p_redo_btn;     /* ... or to redo */
    GdkFrameClock *p_scroll_clock; /* a scroll of the selected row into view
@@ -1386,10 +1387,20 @@ _sync_panel(EnhanceCtrl *p_ctrl) {
    _sync_history(p_ctrl);
 }
 
+static gboolean
+_can_restore_revert(EnhanceCtrl *p_ctrl) {
+   return (!p_ctrl->b_step_base && !_has_work(p_ctrl) &&
+           edit_history_can_undo_revert(p_ctrl->p_history));
+}
+
 /* The Undo / Redo buttons are sensitive only while there is something to
  * undo / redo. A no-op while the panel is closed. */
 static void
 _sync_history(EnhanceCtrl *p_ctrl) {
+   if (p_ctrl->p_revert_label != NULL) {
+      gtk_label_set_text(GTK_LABEL(p_ctrl->p_revert_label),
+                         _can_restore_revert(p_ctrl) ? "Restore" : "Revert");
+   }
    if (p_ctrl->p_undo_btn != NULL) {
       gtk_widget_set_sensitive(p_ctrl->p_undo_btn,
                                edit_history_can_undo(p_ctrl->p_history));
@@ -2387,6 +2398,19 @@ _restore_snapshot(EnhanceCtrl *p_ctrl, const EditSnapshot *p_s) {
    _apply_async(p_ctrl);
 }
 
+/* Use the history cursor so repeated x presses cost one step in total.
+ * A fresh photo or a preset toggled off has no revert to undo. */
+gboolean
+enhance_ctrl_restore_reverted(EnhanceCtrl *p_ctrl) {
+   g_return_val_if_fail(p_ctrl != NULL, FALSE);
+   if (!_has_navigator(p_ctrl) || p_ctrl->p_enhancer == NULL ||
+       !_can_restore_revert(p_ctrl)) {
+      return (FALSE);
+   }
+   _restore_snapshot(p_ctrl, edit_history_undo(p_ctrl->p_history, NULL));
+   return (TRUE);
+}
+
 /* Undo (b_redo FALSE) or redo one step and say which. */
 static gboolean
 _step(EnhanceCtrl *p_ctrl, gboolean b_redo) {
@@ -2436,6 +2460,7 @@ enhance_ctrl_set_step_base(EnhanceCtrl *p_ctrl, const Transform *p_base) {
    if (p_base != NULL) {
       p_ctrl->t_step_base = *p_base;
    }
+   _sync_history(p_ctrl);
 }
 
 /* Called once the tool has left (its session base is cleared), with the
@@ -2535,6 +2560,7 @@ _destroy(EnhanceCtrl *p_ctrl) {
    p_ctrl->p_state        = NULL;
    p_ctrl->p_save_btn     = NULL;
    p_ctrl->p_save_target  = NULL;
+   p_ctrl->p_revert_label = NULL;
    p_ctrl->p_undo_btn     = NULL;
    p_ctrl->p_redo_btn     = NULL;
    GtkWidget *p_slot      = gtk_widget_get_parent(p_panel);
@@ -2685,6 +2711,7 @@ _build_panel(EnhanceCtrl *p_ctrl) {
    p_ctrl->p_state        = ui.p_state;
    p_ctrl->p_save_btn     = ui.p_save_btn;
    p_ctrl->p_save_target  = ui.p_save_target;
+   p_ctrl->p_revert_label = ui.p_revert_label;
    p_ctrl->p_undo_btn     = ui.p_undo_btn;
    p_ctrl->p_redo_btn     = ui.p_redo_btn;
    for (guint i = 0; i < ui.u_n_presets; i++) {

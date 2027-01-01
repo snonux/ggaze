@@ -226,6 +226,9 @@ press Escape a
 shot panel 2
 press 2 l 4
 shot presets 1
+press x
+shot restore 1
+press x
 press F3
 shot quiet 3
 press F3

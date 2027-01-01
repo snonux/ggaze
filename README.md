@@ -85,7 +85,7 @@ in help and the action menu. `Esc` closes either one.
 | `+` / `-` or wheel with loupe open | change only its magnification |
 | `Alt+[` / `Alt+]` or `Ctrl` + wheel | shrink or enlarge the square |
 | `Space` | hold for the original. Move the pointer to compare original on the left with edit on the right |
-| `x` | revert all edits to the visible photo, even with the panel closed |
+| `x` | revert all edits, then press again to restore them on the same photo, even with the panel closed |
 | `Alt+s`, `Alt+d`, `Alt+c` | save, discard or cancel in the unsaved edits dialog |
 | `Shift` + arrows or `h j k l` | extend or shrink the grid selection. Release `Shift` and press `v` to keep it |
 | `v` | [keep the current Shift selection](docs/guide/05-marks.md#keep-several-separate-runs) or toggle one mark |

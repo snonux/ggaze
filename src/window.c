@@ -2311,16 +2311,20 @@ _action_edit_revert(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
       return;
    }
    if (!enhance_ctrl_is_active(p_win->p_enhance_ctrl)) {
-      _show_status(p_win, "Nothing to revert — this is the original");
+      if (enhance_ctrl_restore_reverted(p_win->p_enhance_ctrl)) {
+         _show_status(p_win, hints_enabled() ? "Restored edits (x to revert)"
+                                             : "Restored edits");
+      } else {
+         _show_status(p_win, "Nothing to revert — this is the original");
+      }
       return;
    }
-   /* Ends a tool first. Offer u only when the revert was recorded: a
+   /* Ends a tool first. Offer restore only when the revert was recorded: a
     * straighten tool's live, unapplied angle goes without a step. */
    if (enhance_ctrl_revert_all(p_win->p_enhance_ctrl)) {
-      _show_status(p_win, !hints_enabled() ? "Reverted to original"
-                          : enhance_ctrl_is_open(p_win->p_enhance_ctrl)
-                             ? "Reverted to original (u undoes)"
-                             : "Reverted to original (a then u undoes)");
+      _show_status(p_win, hints_enabled()
+                             ? "Reverted to original (x to restore)"
+                             : "Reverted to original");
    } else {
       _show_status(p_win, "Reverted — the original is back");
    }
@@ -5610,7 +5614,7 @@ static const MenuEntry _MENU_EDIT[] = {
    {"win.rotate-ccw", "Rotate left"},
    {"win.rotate-cw", "Rotate right"},
    {"win.enhance-save", "Save edited copy"},
-   {"win.edit-revert", "Revert all edits"},
+   {"win.edit-revert", "Revert or restore edits"},
    {"win.edit-undo", "Undo edit"},
    {"win.edit-redo", "Redo edit"},
 #endif

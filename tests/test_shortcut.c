@@ -450,6 +450,8 @@ test_photo_help(void) {
    g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "Shift+a"));
    gtk_editable_set_text(p_query, "original unsaved closed");
    g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "x"));
+   gtk_editable_set_text(p_query, "revert restore");
+   g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "x"));
    gtk_editable_set_text(p_query, "pointer original left current right");
    g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "Space"));
 #else

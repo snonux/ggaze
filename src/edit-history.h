@@ -139,6 +139,9 @@ const EditSnapshot *edit_history_redo(EditHistory *p_h,
 gboolean edit_history_can_undo(const EditHistory *p_h);
 gboolean edit_history_can_redo(const EditHistory *p_h);
 
+/* TRUE only when the next undo would reverse a revert. */
+gboolean edit_history_can_undo_revert(const EditHistory *p_h);
+
 /* How many steps undo / redo can walk (test seams, and a tooltip's
  * count). */
 guint edit_history_undo_count(const EditHistory *p_h);

@@ -10,6 +10,12 @@ milestone in one place. Update it as we go.
 
 ---
 
+## 0.6.4 — restore edits with a second x
+
+[Revert and restore](guide/08-editing.md#undo-redo-or-start-again) share
+one history step on the current photo. The panel button changes to
+Restore, and the same shortcut works with the panel closed.
+
 ## 0.6.3 — release metadata
 
 Version-only update. Application behavior is unchanged from 0.6.2.

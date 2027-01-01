@@ -107,7 +107,7 @@ before moving or deleting files. In confirmations `Alt+d` deletes,
 | `c`, `r`, `[`, `]` | Crop, straighten, turn left, turn right |
 | `u` or `Ctrl+z` in the panel | Undo an edit |
 | `Shift+u`, `Ctrl+Shift+z` or `Ctrl+y` | Redo an edit |
-| `x` | Revert every edit in large view, with the panel open or closed |
+| `x` | Revert every edit in large view. Press again to restore them on the same photo, even with the panel closed |
 | `s` or `Ctrl+s` | Save a copy |
 | `Shift+a` | Repeat the last saved enhancement |
 | `Ctrl+Shift+s` | Batch enhance JPEGs |
