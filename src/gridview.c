@@ -66,6 +66,7 @@ struct _GgazeGrid {
    int              i_size;
    gboolean         b_compact;
    gboolean         b_hover;
+   gboolean         b_pointer_known;
    graphene_point_t t_hover; /* viewport position, independent of scrolling */
    gboolean         b_hide_trashed;
    gboolean         b_extending; /* applying an approved Shift move */
@@ -1552,18 +1553,28 @@ _hover_cell(GtkEventControllerMotion *p_controller, double d_x, double d_y,
             gpointer p_data) {
    (void)p_controller;
    GgazeGrid *p_grid = GGAZE_GRID(p_data);
+   /* GTK can report motion at the same viewport point as the keyboard
+    * scrolls a new row under it. Only actual pointer movement should
+    * take the preview back from the selected cell. */
+   graphene_point_t t_point = GRAPHENE_POINT_INIT(d_x, d_y);
+   if (p_grid->b_pointer_known &&
+       graphene_point_equal(&p_grid->t_hover, &t_point)) {
+      return;
+   }
+   p_grid->b_pointer_known = TRUE;
+   p_grid->t_hover         = t_point;
    if (!p_grid->b_compact) {
       return;
    }
    p_grid->b_hover = TRUE;
-   graphene_point_init(&p_grid->t_hover, d_x, d_y);
    gtk_widget_queue_draw(GTK_WIDGET(p_grid));
 }
 
 static void
 _leave_grid(GtkEventControllerMotion *p_controller, gpointer p_data) {
    (void)p_controller;
-   GgazeGrid *p_grid = GGAZE_GRID(p_data);
+   GgazeGrid *p_grid       = GGAZE_GRID(p_data);
+   p_grid->b_pointer_known = FALSE;
    if (p_grid->b_hover) {
       p_grid->b_hover = FALSE;
       gtk_widget_queue_draw(GTK_WIDGET(p_grid));

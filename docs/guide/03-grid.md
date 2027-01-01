@@ -8,6 +8,11 @@ Use the arrows, or keep your fingers on `h`, `j`, `k` and `l`.
 They go left, down, up and right. Click once to select a cell. Press
 `Enter` or double-click to open it.
 
+If you used `Tab` to reach a toolbar button, press `h`, `j`, `k` or
+`l` to resume browsing. The grid scrolls to follow the highlight, and
+`Enter` opens that item. Hold `Shift` with a movement key to extend
+your selection.
+
 | To get there | In the grid |
 |---|---|
 | A page down or up | `Page Down` or `Page Up`, also `Ctrl+f` or `Ctrl+b` |
@@ -36,8 +41,11 @@ floats over the tiles at its original proportions. Watch the edges of
 a portrait as you move from tile to tile. The surrounding photos stay
 in place.
 
-You can also hover to take a look. **Click to select** before marking
-or moving a file. Hover alone keeps the keyboard selection where it was.
+You can also hover to take a look. When you navigate with the keyboard,
+the preview follows the highlight even as the grid scrolls under a
+stationary pointer. Move the mouse again to preview another tile.
+**Click to select** before marking or moving a file. Hover alone keeps
+the keyboard selection where it was.
 Press `Shift+t` again for captions and uncropped thumbnails. ggaze
 remembers your choice in [Preferences](13-settings.md#general).
 

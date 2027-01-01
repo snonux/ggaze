@@ -1258,6 +1258,57 @@ test_menu_keys(void) {
    ggtest_cleanup_temp_dir(c_dir);
 }
 
+/* End then Tab leaves the keyboard on a header button. A vi move must
+ * bring it back to the selected cell, or Enter activates the button. */
+static void
+test_vi_cursor_focus(void) {
+   char        *c_dir  = NULL;
+   GgazeWindow *p_win  = open_shortcut_folder(&c_dir);
+   GtkWidget   *p_grid = GTK_WIDGET(window_grid(p_win));
+   GtkWidget   *p_btn  = find_action_button(
+      gtk_window_get_titlebar(GTK_WINDOW(p_win)), "win.prev");
+   g_assert_nonnull(p_btn);
+   const guint a_keys[] = {GDK_KEY_j, GDK_KEY_l, GDK_KEY_k, GDK_KEY_h};
+   for (guint u = 0; u < G_N_ELEMENTS(a_keys); u++) {
+      guint u_before = title_position(p_win);
+      g_assert_true(gtk_widget_grab_focus(p_btn));
+      g_assert_true(deliver_key(p_win, a_keys[u], 0));
+      g_assert_cmpuint(title_position(p_win), !=, u_before);
+      GtkWidget *p_focus = gtk_root_get_focus(GTK_ROOT(p_win));
+      g_assert_true(gtk_widget_is_ancestor(p_focus, p_grid));
+      g_assert_true(
+         gtk_flow_box_child_is_selected(GTK_FLOW_BOX_CHILD(p_focus)));
+   }
+   g_assert_cmpuint(title_position(p_win), ==, 1);
+   const guint a_jumps[] = {GDK_KEY_G, GDK_KEY_b, GDK_KEY_f, GDK_KEY_g};
+   const GdkModifierType a_mods[] = {GDK_SHIFT_MASK, GDK_CONTROL_MASK,
+                                     GDK_CONTROL_MASK, 0};
+   for (guint u = 0; u < G_N_ELEMENTS(a_jumps); u++) {
+      g_assert_true(gtk_widget_grab_focus(p_btn));
+      g_assert_true(deliver_key(p_win, a_jumps[u], a_mods[u]));
+      g_assert_true(
+         gtk_widget_is_ancestor(gtk_root_get_focus(GTK_ROOT(p_win)), p_grid));
+   }
+   g_assert_cmpuint(title_position(p_win), ==, 1);
+   press_key(p_win, GDK_KEY_slash, 0);
+   GtkWidget *p_entry = gtk_root_get_focus(GTK_ROOT(p_win));
+   g_assert_true(GTK_IS_EDITABLE(p_entry));
+   g_assert_false(
+      offer_key(GTK_WIDGET(p_win), GTK_PHASE_CAPTURE, GDK_KEY_j, 0));
+   g_assert_true(gtk_root_get_focus(GTK_ROOT(p_win)) == p_entry);
+   g_signal_emit_by_name(
+      gtk_widget_get_ancestor(p_entry, GTK_TYPE_SEARCH_ENTRY), "stop-search");
+   g_assert_true(gtk_widget_grab_focus(p_btn));
+   g_assert_true(deliver_key(p_win, GDK_KEY_L, GDK_SHIFT_MASK));
+   g_assert_cmpuint(marked_cells(p_grid), ==, 2);
+   g_assert_true(deliver_key(p_win, GDK_KEY_Return, 0));
+   GGTEST_WAIT_FOR_VIEW(p_win, 6, 3);
+   g_assert_cmpuint(title_position(p_win), ==, 2);
+   gtk_window_destroy(GTK_WINDOW(p_win));
+   ggtest_drain_main(300);
+   ggtest_cleanup_temp_dir(c_dir);
+}
+
 /* The router takes the grid's keys only while the focus is in the grid:
  * with the focus on a header-bar button (Tab), Return must press THAT
  * button, as in any GTK window -- the router must leave it alone. */
@@ -1528,6 +1579,7 @@ main(int i_argc, char **c_argv) {
                    test_shift_jk_and_backspace_marks);
    g_test_add_func("/shortcut/backspace_fullscreen", test_backspace_fullscreen);
    g_test_add_func("/shortcut/grid_keys_delivered", test_grid_keys_delivered);
+   g_test_add_func("/shortcut/vi_cursor_focus", test_vi_cursor_focus);
    g_test_add_func("/shortcut/router_leaves_header_buttons_their_keys",
                    test_router_leaves_header_buttons_their_keys);
    g_test_add_func("/shortcut/about_keys", test_about_keys);

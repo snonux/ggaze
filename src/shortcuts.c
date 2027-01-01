@@ -181,12 +181,15 @@ static const ShortcutEntry SHORTCUTS[] = {
     "Toggle large view and grid (visible thumbnails load first)", "View",
     .c_label = "Toggle large / grid"},
    {GDK_KEY_T, GDK_SHIFT_MASK, "win.compact-grid",
-    "Toggle edge-to-edge thumbnails with an uncropped preview", "View",
-    .c_label = "Compact grid"},
-   {GDK_KEY_Return, 0, "win.enter-large", "Open highlighted image (grid)",
-    "View"},
-   {GDK_KEY_KP_Enter, 0, "win.enter-large", "Open highlighted image (grid)",
-    "View"},
+    "Toggle edge-to-edge thumbnails. The uncropped preview follows the "
+    "highlight until you move the pointer",
+    "View", .c_label = "Compact grid"},
+#define _OPEN_GRID_TITLE                                                       \
+   "Open the highlighted item. In the grid, h j k l bring focus back "         \
+   "from the toolbar"
+   {GDK_KEY_Return, 0, "win.enter-large", _OPEN_GRID_TITLE, "View",
+    .c_label = "Open highlighted item"},
+   {GDK_KEY_KP_Enter, 0, "win.enter-large", _OPEN_GRID_TITLE, "View"},
    {GDK_KEY_f, 0, "win.fullscreen",
     "Toggle fullscreen (Esc and Back stay fullscreen)", "View",
     .c_label = "Fullscreen"},

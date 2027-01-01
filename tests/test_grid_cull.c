@@ -310,6 +310,16 @@ test_compact_scroll(void) {
    assert_preview(p_grid, p_b);
    g_assert_true(g_file_equal(ggaze_grid_get_selected_file(GGAZE_GRID(p_grid)),
                               navigator_get_file(p_nav, 0)));
+   /* Changing the selection hands the preview back to the keyboard.
+    * GTK can repeat the last motion as the cells scroll underneath it. */
+   ggaze_grid_move_cursor(GGAZE_GRID(p_grid), 1);
+   g_assert_true(g_file_equal(ggaze_grid_get_selected_file(GGAZE_GRID(p_grid)),
+                              navigator_get_file(p_nav, 1)));
+   assert_preview(p_grid, p_a);
+   hover_at(p_grid, d_x, d_y);
+   assert_preview(p_grid, p_a);
+   hover_at(p_grid, d_x + 1, d_y);
+   assert_preview(p_grid, p_b);
    ggaze_grid_detach(GGAZE_GRID(p_grid));
    gtk_window_destroy(p_win);
    navigator_delete(p_nav);

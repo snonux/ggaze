@@ -5204,6 +5204,20 @@ _focus_is_the_views(GgazeWindow *p_win) {
            gtk_widget_is_ancestor(p_focus, GTK_WIDGET(p_win->p_grid)));
 }
 
+/* In the grid, vi navigation takes the same capture path as the arrow
+ * and page keys. Leave other chords and large-view edit modes alone. */
+static gboolean
+_vi_cursor_key(guint u_keyval, GdkModifierType e_state) {
+   guint           u_key  = gdk_keyval_to_lower(u_keyval);
+   GdkModifierType e_mods = e_state & gtk_accelerator_get_default_mod_mask();
+   if (e_mods == GDK_CONTROL_MASK) {
+      return (u_key == GDK_KEY_b || u_key == GDK_KEY_f);
+   }
+   return ((e_mods == 0 || e_mods == GDK_SHIFT_MASK) &&
+           (u_key == GDK_KEY_h || u_key == GDK_KEY_j || u_key == GDK_KEY_k ||
+            u_key == GDK_KEY_l || u_key == GDK_KEY_g));
+}
+
 /* Run the key's action from the ONE key table when a widget's own binding
  * would otherwise answer it first (_widget_bound_key). The grid used to
  * catch its keys in a handler of its own -- a second copy of the table's
@@ -5214,13 +5228,23 @@ _focus_is_the_views(GgazeWindow *p_win) {
 static gboolean
 _table_key_before_widgets(GgazeWindow *p_win, guint u_keyval,
                           GdkModifierType e_state) {
-   if (!_widget_bound_key(_get_view(p_win), u_keyval, e_state) ||
-       !_focus_is_the_views(p_win)) {
+   GgazeViewMode e_view = _get_view(p_win);
+   gboolean      b_vi =
+      e_view == GGAZE_VIEW_GRID && _vi_cursor_key(u_keyval, e_state);
+   if (!b_vi && (!_widget_bound_key(e_view, u_keyval, e_state) ||
+                 !_focus_is_the_views(p_win))) {
       return (FALSE);
    }
    const char *c_action = shortcuts_global_action(u_keyval, e_state);
    if (c_action == NULL) {
       return (FALSE);
+   }
+   /* Tab can leave focus on a header button. Global letter shortcuts
+    * moved the highlight behind it without scrolling the grid, and
+    * Return still pressed the button. Restore focus before moving so
+    * even a step at the edge lands on the current cell. */
+   if (b_vi && !_focus_is_the_views(p_win)) {
+      _focus_current_view(p_win);
    }
    gtk_widget_activate_action(GTK_WIDGET(p_win), c_action, NULL);
    return (TRUE);

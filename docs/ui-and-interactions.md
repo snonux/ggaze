@@ -222,6 +222,12 @@ Navigation uses vi keys and arrows. In the large view `h`/`l` and `←`/`→`
 browse, and `j`/`k` and `↑`/`↓` pan. With the edit panel open the vi keys
 control presets and the arrows keep their usual jobs.
 
+In the grid, vi cursor moves (including Shift selections), `g`, `Shift+g`
+and `Ctrl+b` / `Ctrl+f` return keyboard focus from the toolbar before
+moving. This keeps the highlighted item visible and makes `Enter` open it.
+In grid view, arrows and `Enter` still operate a focused toolbar button.
+Search fields, choosers and edit tools keep their own bindings.
+
 Open keyboard help with `?` or `F1`, or the action menu with `F10`.
 Both focus a search field immediately. Each word matches letters in order,
 ignoring case and allowing gaps, in the label or keys. Help also searches
@@ -263,7 +269,7 @@ the table in `shortcuts.c` binds is not written here.
 | `Shift+g` / `End` | last image |
 | `Enter`        | grid → large (open highlighted) |
 | `Esc`          | back one step, stopping at the folder you opened. Never quits |
-| `Shift+t` | toggle compact grid with edge-to-edge photos. Hover or select for a floating uncropped preview |
+| `Shift+t` | toggle compact grid with edge-to-edge photos. The uncropped preview follows keyboard selection until the pointer moves again |
 | `z` | toggle the square loupe. Click or drag to move it. Use `+`, `-` or wheel for independent zoom |
 | `Alt+[` / `Alt+]` | shrink / enlarge the loupe (also Ctrl+wheel) |
 | `Alt+h` / `Alt+j` / `Alt+k` / `Alt+l` | move the loupe left / down / up / right |

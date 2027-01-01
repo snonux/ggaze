@@ -49,6 +49,11 @@ for the complete list. Press `F3` again to show hints.
 
 ## Find and inspect
 
+In grid view, if you tab to the toolbar, the arrows move between buttons.
+Use `h j k l`, `g`, `Shift+g`, `Ctrl+b` or `Ctrl+f` to put the
+keyboard back on the thumbnails and move the highlight in one step.
+In search fields the letters still type normally.
+
 | Keys | Action |
 |---|---|
 | `o` or `Ctrl+o`, add `Shift` for a folder | Open a picture or folder |
