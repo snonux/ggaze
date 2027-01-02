@@ -3,24 +3,24 @@
 [Contents](README.md) · [← Crop, straighten and rotate](09-framing.md) · [Camera RAW and JPEG pairs →](11-raw.md)
 
 A group taken in the same light often wants the same adjustment. You
-can try it on each picture and decide one at a time, or save copies
-of a whole selection in one go.
+can try it on each picture and decide one at a time, or save
+a whole selection in one go.
 
 | What you want | Use | Where the settings come from |
 |---|---|---|
 | A preview on the next picture | `Shift+a` | Your last successful single-photo save with presets in this window |
-| Enhanced copies of several JPEGs | `Ctrl+Shift+s` | The presets currently enabled in the editor |
+| Enhance several JPEGs | `Ctrl+Shift+s` | The presets currently enabled in the editor |
 | JPEGs developed from DNG or RAF | `Ctrl+e` | Camera development, with an option to add the active presets |
-| One edited copy including the framing | `s` | Everything committed on this photo |
+| One edited photo including the framing | `s` to replace, `Ctrl+Alt+s` for a copy | Everything committed on this photo |
 
 ## Repeat the last enhancement
 
 1. Open a photo, press `a` and choose the presets. Adjust the strengths.
-2. Save it with `s`. Wait until the panel confirms the save.
-3. Move to another **original** with the arrows. The copy you just made
-   may be next to the original in name order.
+2. Replace it with `s` or save a copy with `Ctrl+Alt+s`. Wait for **Saved**.
+3. Move to another photo with the arrows. If you made a copy, it may
+   be next to the original in name order.
 4. Press `Shift+a`. Check the result, tune it if needed and press `s`
-   if you want to keep it.
+   to replace that photo. Use `Ctrl+Alt+s` to keep both versions.
 
 ![Brightness and Saturation from Alpine Dusk repeated on Blue Ridge](images/repeat.webp)
 
@@ -51,32 +51,40 @@ That avoids having to leave an unsaved edit to select the others.
 4. Press `Ctrl+Shift+s`, or choose **Batch enhance JPEGs** in `F10`.
    Check the number of eligible pictures, the skipped count and the
    preset list. You need at least one enabled preset.
-5. Press `Enter` to start. ggaze saves a full-size copy beside each
-   original, one photo at a time.
+5. For this example, click **Save As** or press `Alt+a`. ggaze saves
+   a full-size `-enhanced` copy beside each original, one at a time.
+
+**Save** or `Enter` replaces every selected JPEG, including hidden
+marks. Check the count carefully. Replacement can remove camera
+metadata and cannot be undone. Use **Save As** to keep the originals.
 
 ![JPEG batch confirmation listing three eligible pictures and the active preset](images/batch.webp)
 
 The batch accepts `.jpg` and `.jpeg` in either case. Other extensions
 are skipped. If there are marks, only marked files are considered.
 With no marks it tries the current file. A crop, rotation or
-straightening on the example photo is left out of **every** batch copy.
+straightening on the example photo is left out of **every** batch result.
 
 ## Stop or check the result
 
 Press `Esc` before starting to cancel. During the run it means
-**stop after this file**. Copies already written stay on disk. At the
+**stop after this file**. Completed saves stay on disk. At the
 end, check how many succeeded, failed or remain, then press `Esc` to
 close the result.
 
 ![Batch result showing three saved, zero failed and zero remaining](images/batch-done.webp)
 
-The batch leaves the edit on the example photo as it was. You may
+When **Save** replaces the example photo, its presets are already
+in the file. ggaze clears them and keeps any unsaved framing. If you
+chose **Save As**, the example preview stays as it was. You may
 still see **Unsaved edits**. If the batch already made the only copy
 you want, revert the preview with `x` or choose **Discard** when
 leaving. If you also want its special crop, finish the crop and save
-separately with `s`.
+separately with `Ctrl+Alt+s`.
 
 ## Find the copies
+
+These steps apply after **Save As**.
 
 In the grid, check the title. If you see **Marked only**, press
 `Ctrl+m` first. The new copies are unmarked. Clear the marks on the

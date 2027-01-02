@@ -110,7 +110,11 @@ gboolean enhancer_export_chain(GeglBuffer *p_in, const GPtrArray *p_presets,
                                guint32 u_mask, const Transform *p_xf,
                                GFile *p_out, GError **p_err);
 
-/* Async export: load p_src, apply the chain + transform, save to p_out --
+/* For an in-place save (p_src equals p_out), the worker stages a still
+ * image privately. finish() checks the original stamp and atomically
+ * replaces the path. Skipping finish() discards the staged result.
+ *
+ * Async export: load p_src, apply the chain + transform, save to p_out --
  * all in a GTask worker, because the full-resolution decode + GEGL chain +
  * encode takes seconds on a 40 MP photo and used to freeze the UI
  * (AGENTS.md: decode runs in GTask threads). p_presets and p_xf (nullable)

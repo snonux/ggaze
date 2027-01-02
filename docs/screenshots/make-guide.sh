@@ -8,7 +8,7 @@ set -euo pipefail
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly root
 cd "${root}"
-readonly output="${root}/docs/guide/images"
+readonly output="${GGAZE_GUIDE_OUTPUT:-${root}/docs/guide/images}"
 readonly build_dir="${root}/${GGAZE_BUILD:-build}"
 
 # Keep the real desktop, D-Bus instance and preferences out of the session.
@@ -241,8 +241,15 @@ xdotool keyup space
 press Right
 shot unsaved
 press alt+c
+xdotool mousemove 3 3
+press ctrl+alt+s
+shot save-as 1
+press Return
+sleep 3
+test -s "${photos}/01-alpine-dusk-enhanced.jpg"
+shot copy-saved
 press s
-shot saved 2
+shot saved 1
 press Home Right Right shift+a
 shot repeat 2
 
@@ -261,7 +268,7 @@ press v Right v Right v a 2
 shot batch-preview 1
 press ctrl+shift+s
 shot batch
-press Return
+press alt+a
 shot batch-done 4
 
 test -s "${photos}/02-blue-ridge-enhanced.jpg"

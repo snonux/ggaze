@@ -108,14 +108,17 @@ before moving or deleting files. In confirmations `Alt+d` deletes,
 | `u` or `Ctrl+z` in the panel | Undo an edit |
 | `Shift+u`, `Ctrl+Shift+z` or `Ctrl+y` | Redo an edit |
 | `x` | Revert every edit in large view. Press again to restore them on the same photo, even with the panel closed |
-| `s` or `Ctrl+s` | Save a copy |
+| `s` or `Ctrl+s` | Replace the original JPEG, PNG or WebP |
+| `Ctrl+Alt+s` | Save As a new file and keep the original |
 | `Shift+a` | Repeat the last saved enhancement |
 | `Ctrl+Shift+s` | Batch enhance JPEGs |
 | `Ctrl+e`, then optionally `Alt+p` | Export RAW to JPEG, toggle active presets |
 
 [Crop and straighten](09-framing.md) take over the movement keys.
 `Enter` applies the tool, `Esc` cancels. In the unsaved edits dialog
-use `Alt+s` to save, `Alt+d` to discard or `Alt+c` to stay.
+use `Alt+s` to replace the original, `Alt+a` for Save As, `Alt+d` to
+discard or `Alt+c` to stay. In a JPEG batch, `Enter` replaces the
+originals and `Alt+a` saves separate copies.
 
 ## Mouse and touch
 

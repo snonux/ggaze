@@ -84,7 +84,7 @@ apps through the cache, normally `~/.cache/thumbnails/`.
 
 Marks, undo steps and the last enhancement are temporary. If you want
 to keep a selection beyond this session, move or copy the files.
-Save edits you want to keep. The saved copies, moved photos and the
+Save edits you want to keep. The saved photos, moved photos and the
 contents of each folder’s `.Trash` are real files on disk.
 
 [Contents](README.md) · [← Copying, external programs and scripts](12-commands.md) · [Keyboard, mouse and touch →](14-keyboard.md)

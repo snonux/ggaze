@@ -42,6 +42,9 @@ gboolean texturecache_stamp_query(GFile *p_file, TextureStamp *p_stamp,
                                   GCancellable *p_cancel, GError **p_err);
 gboolean texturecache_stamp_matches(GFile *p_file, const TextureStamp *p_stamp);
 
+/* Is this still the file decoded into this texture? */
+gboolean texturecache_texture_matches(GdkTexture *p_tex, GFile *p_file);
+
 /* For two decodes of the same path, even after eviction. TRUE only
  * when both carry the same valid pre-decode stamp from their last put. */
 gboolean texturecache_same_stamp(GdkTexture *p_a, GdkTexture *p_b);

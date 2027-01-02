@@ -25,7 +25,7 @@
  *     again on release, and the next preset's preview when that lands --
  *     bin-for-bin equal to histogram_new_from_texture() of the texture the
  *     viewer shows at each step (test_info_plots_preview).
- *   - win.enhance-save exports a NEW file next to the original
+ *   - Save As exports a NEW file next to the original
  *     (<stem>-enhanced[-<n>].<ext>, collision-suffixed like mover.c), never
  *     overwriting the original or a pre-existing same-named export.
  *   - ai2: the user's own presets are rows of the panel after the eight
@@ -108,6 +108,17 @@ ctrl(GgazeWindow *p_win) {
    EnhanceCtrl *p_ctrl = ggaze_window_get_enhance_ctrl(p_win);
    g_assert_nonnull(p_ctrl);
    return (p_ctrl);
+}
+
+/* Use the filename offered by Save As. The platform chooser itself is
+ * exercised by the handbook's scripted keyboard session. */
+static void
+save_copy(GgazeWindow *p_win) {
+   EnhanceCtrl *p_ctrl = ctrl(p_win);
+   GFile       *p_dest = enhance_ctrl_save_suggestion(p_ctrl);
+   g_assert_nonnull(p_dest);
+   enhance_ctrl_save_async(p_ctrl, p_dest, NULL, NULL);
+   g_object_unref(p_dest);
 }
 
 /* --- helpers -------------------------------------------------------------
@@ -501,10 +512,15 @@ assert_panel_buttons(GtkWidget *p_panel) {
       const char *c_action;
       const char *c_key;
    } BUTTONS[] = {
-      {"win.crop", "c"},         {"win.straighten", "r"},
-      {"win.rotate-ccw", "["},   {"win.rotate-cw", "]"},
-      {"win.enhance-save", "s"}, {"win.edit-revert", "x"},
-      {"win.edit-undo", "u"},    {"win.edit-redo", "Shift+u"},
+      {"win.crop", "c"},
+      {"win.straighten", "r"},
+      {"win.rotate-ccw", "["},
+      {"win.rotate-cw", "]"},
+      {"win.enhance-save", "s"},
+      {"win.enhance-save-as", "Ctrl+Alt+s"},
+      {"win.edit-revert", "x"},
+      {"win.edit-undo", "u"},
+      {"win.edit-redo", "Shift+u"},
       {"win.enhance", "a/Esc"},
    };
    for (gsize u = 0; u < G_N_ELEMENTS(BUTTONS); u++) {
@@ -513,7 +529,7 @@ assert_panel_buttons(GtkWidget *p_panel) {
       g_assert_nonnull(ggtest_find_label_prefix(p_btn, BUTTONS[u].c_key));
       g_assert_false(gtk_widget_get_can_focus(p_btn)); /* Space compares */
    }
-   g_assert_nonnull(ggtest_find_label_prefix(p_panel, "as plain-enhanced.jpg"));
+   g_assert_nonnull(ggtest_find_label_prefix(p_panel, "Replace plain.jpg"));
    /* The title is just "Edit": the window title already names the file. */
    GtkWidget *p_title = ggtest_find_label_prefix(p_panel, "Edit");
    g_assert_nonnull(p_title);
@@ -569,6 +585,11 @@ test_panel_opens_beside_viewer_with_thumbnails(void) {
    /* The save state is spelled out even before anything is on. */
    g_assert_nonnull(ggtest_find_label_prefix(p_panel, "No edits yet"));
    assert_panel_buttons(p_panel);
+   GtkWidget *p_as = find_action_button(p_panel, "win.enhance-save-as");
+   g_assert_false(gtk_widget_get_sensitive(p_as));
+   fire(p_win, "win.enhance-2");
+   g_assert_true(gtk_widget_get_sensitive(p_as));
+   fire(p_win, "win.enhance-2");
 
    fire(p_win, "win.enhance"); /* close */
    g_assert_null(find_panel(p_win));
@@ -1348,21 +1369,21 @@ test_hold_flag_not_stuck_after_mask_cleared(void) {
    ggtest_cleanup_temp_dir(c_dir);
 }
 
-/* A second `s` while the window is still dirty must not clobber the first
+/* A second Save As while the window is still dirty must not clobber the first
  * export: mover.c's collision convention gives the new sibling a "-1" suffix.
  * Split out of the subtest below to keep it inside the 50-line convention,
  * which taking an owned texture ref (see the section comment) pushed it past.
  */
 static void
 assert_second_save_is_suffixed(GgazeWindow *p_win, const char *c_dir) {
-   fire(p_win, "win.enhance-save");
+   save_copy(p_win);
    char *c_out2 = g_build_filename(c_dir, "plain-enhanced-1.jpg", NULL);
    wait_for_file(c_out2);
    ggtest_drain_main(100);
    g_free(c_out2);
 }
 
-/* Requirements 6/9: `s` exports a collision-suffixed copy next to the
+/* Save As exports a collision-suffixed copy next to the
  * original; the original is never overwritten, and re-saving does not clobber
  * a pre-existing enhanced copy either. */
 static void
@@ -1387,7 +1408,7 @@ test_save_exports_collision_safe_copy(void) {
    char  *c_out1 = g_build_filename(c_dir, "plain-enhanced.jpg", NULL);
    GFile *p_out1 = g_file_new_for_path(c_out1);
    g_assert_false(g_file_query_exists(p_out1, NULL));
-   fire(p_win, "win.enhance-save");
+   save_copy(p_win);
    wait_for_file(c_out1);
    ggtest_drain_main(100);
    g_assert_true(g_file_query_exists(p_out1, NULL));
@@ -1416,13 +1437,13 @@ test_save_exports_collision_safe_copy(void) {
    ggtest_cleanup_temp_dir(c_dir);
 }
 
-/* Counts the "Saving the copy failed" warnings the controller logs for a
+/* Counts the "Save failed" warnings the controller logs for a
  * failed export (a status line can be overwritten before a test reads it;
  * the log cannot), and passes every warning on. */
 static void
 count_failed_saves(const gchar *c_domain, GLogLevelFlags e_level,
                    const gchar *c_msg, gpointer p_data) {
-   if (strstr(c_msg, "Saving the copy failed") != NULL) {
+   if (strstr(c_msg, "Save failed") != NULL) {
       (*(guint *)p_data)++;
    }
    g_log_default_handler(c_domain, e_level, c_msg, NULL);
@@ -1447,7 +1468,7 @@ wait_for_ref_settled(DirtyFixture *p_fx) {
  * name, and "cancelling" the first export did not stop it: both workers
  * wrote plain-enhanced.jpg, the slower one last -- the OLDER edit over the
  * newer export, with the panel saying "Saved" -- and the first was then
- * reported as "Saving the copy failed: Operation was cancelled". Now each
+ * reported as "Save failed: Operation was cancelled". Now each
  * save reserves its name: two edits, two files, no failure, and the state
  * on screen (the later save's) is the saved one whichever export landed
  * last. */
@@ -1458,9 +1479,9 @@ test_second_save_during_an_export_gets_its_own_file(void) {
    guint u_failed = 0;
    guint u_log    = g_log_set_handler(NULL, G_LOG_LEVEL_WARNING,
                                       count_failed_saves, &u_failed);
-   fire(fx.p_win, "win.enhance-save"); /* Auto-fix alone */
-   fire(fx.p_win, "win.enhance-2");    /* + Brightness: another edit */
-   fire(fx.p_win, "win.enhance-save"); /* while the first export runs */
+   save_copy(fx.p_win);             /* Auto-fix alone */
+   fire(fx.p_win, "win.enhance-2"); /* + Brightness: another edit */
+   save_copy(fx.p_win);             /* while the first export runs */
    char *c_one = g_build_filename(fx.c_dir, "plain-enhanced.jpg", NULL);
    char *c_two = g_build_filename(fx.c_dir, "plain-enhanced-1.jpg", NULL);
    wait_for_file(c_one);
@@ -1516,10 +1537,10 @@ test_older_export_landing_last_changes_nothing(void) {
    char     *c_one    = g_build_filename(fx.c_dir, "plain-enhanced.jpg", NULL);
    char     *c_two = g_build_filename(fx.c_dir, "plain-enhanced-1.jpg", NULL);
    enhancer_test_set_load_hook(hold_first_load, &t_hold);
-   fire(fx.p_win, "win.enhance-save"); /* Auto-fix alone: held in its decode */
-   fire(fx.p_win, "win.enhance-2");    /* + Brightness */
+   save_copy(fx.p_win);             /* Auto-fix alone: held in its decode */
+   fire(fx.p_win, "win.enhance-2"); /* + Brightness */
    wait_for_texture_change(fx.p_win, fx.p_mod);
-   fire(fx.p_win, "win.enhance-save"); /* the newer edit: runs through */
+   save_copy(fx.p_win); /* the newer edit: runs through */
    wait_for_file(c_two);
    wait_for_status_prefix(fx.p_win, "Saved plain-enhanced-1.jpg");
    g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win));
@@ -1545,7 +1566,7 @@ test_older_export_landing_last_changes_nothing(void) {
 /* 1o4: an export of image A that lands after the user moved on to image B
  * says what is on disk for A, and nothing about B. It used to be recorded
  * as "the saved state" of whatever was on screen: the same preset turned
- * on for B then read "Saved as plain-enhanced.jpg", was not dirty, and
+ * on for B then read "Saved Replace plain.jpg", was not dirty, and
  * leaving B dropped the edit without a prompt. The load hook holds A's
  * export until B is up, so the order is the failing one every time. */
 static void
@@ -1555,8 +1576,8 @@ test_export_landing_after_navigation_is_not_the_new_files(void) {
    HoldFirst t_hold = {0, 0};
    char     *c_out  = g_build_filename(fx.c_dir, "plain-enhanced.jpg", NULL);
    enhancer_test_set_load_hook(hold_first_load, &t_hold);
-   fire(fx.p_win, "win.enhance-save"); /* plain.jpg's export: held */
-   fire(fx.p_win, "win.enhance-1");    /* preset off: nothing dirty ... */
+   save_copy(fx.p_win);             /* plain.jpg's export: held */
+   fire(fx.p_win, "win.enhance-1"); /* preset off: nothing dirty ... */
    g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win));
    fire(fx.p_win, "win.last"); /* ... so on to rot6.jpg, no prompt */
    wait_for_load(fx.p_win, 4, 8);
@@ -1584,7 +1605,7 @@ test_export_landing_after_navigation_is_not_the_new_files(void) {
 }
 
 /* 2o4: while an export runs the panel's state line says so. It used to
- * keep reading "Unsaved edits · original kept" for the seconds a real
+ * keep reading "Unsaved edits" for the seconds a real
  * export takes -- nothing showed that `s` had been heard -- which is how a
  * `q` came to be pressed over a running export. With the edit reverted
  * meanwhile the line still names the save in flight; when it lands the
@@ -1600,7 +1621,7 @@ test_state_line_says_saving_while_an_export_runs(void) {
    g_assert_nonnull(ggtest_find_label_prefix(p_panel, "Unsaved edits"));
    g_assert_null(ggtest_find_label_prefix(p_panel, "Saving "));
    enhancer_test_set_load_hook(hold_first_load, &t_hold);
-   fire(fx.p_win, "win.enhance-save"); /* held in its decode */
+   save_copy(fx.p_win); /* held in its decode */
    g_assert_nonnull(
       ggtest_find_label_prefix(p_panel, "Saving plain-enhanced.jpg"));
    g_assert_null(ggtest_find_label_prefix(p_panel, "Unsaved edits"));
@@ -1640,7 +1661,7 @@ quit_under_an_export(GApplication *p_app, gpointer p_data) {
    fixture_open(&fx, "ggaze-enhance-quit-XXXXXX");
    p_q->c_out = g_build_filename(fx.c_dir, "plain-enhanced.jpg", NULL);
    enhancer_test_set_load_hook(hold_first_load, &p_q->t_hold);
-   fire(fx.p_win, "win.enhance-save");
+   save_copy(fx.p_win);
    fire(fx.p_win, "win.enhance-1"); /* preset off: nothing to prompt for */
    g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win));
    g_object_unref(fx.p_file);
@@ -2033,7 +2054,7 @@ test_shift_failed_save_then_discard(void) {
    g_assert_cmpint(g_chmod(fx.c_dir, 0500), ==, 0);
    fire(fx.p_win, "win.pan-right");
    answer_prompt(&fx, "Save");
-   wait_for_status_prefix(fx.p_win, "Saving the copy failed");
+   wait_for_status_prefix(fx.p_win, "Save failed");
    g_assert_cmpint(g_chmod(fx.c_dir, 0700), ==, 0);
    assert_showing(fx.p_win, "plain.jpg");
    assert_marked_count(fx.p_win, 2);
@@ -2049,7 +2070,7 @@ test_shift_failed_save_then_discard(void) {
    fixture_teardown(&fx);
 }
 
-/* Save: exports the enhanced copy AND then applies the deferred change. */
+/* Save replaces the source before applying the deferred change. */
 static void
 test_save_exports_then_applies_deferred_select(void) {
    DirtyFixture fx = {0};
@@ -2061,18 +2082,15 @@ test_save_exports_then_applies_deferred_select(void) {
    activate_other_cell(&fx);
    answer_prompt(&fx, "Save");
 
-   char *c_out = g_build_filename(fx.c_dir, "plain-enhanced.jpg", NULL);
-   wait_for_file(c_out);
-   ggtest_drain_main(300); /* the gate's continuation runs after the write */
-   g_free(c_out);
+   g_assert_true(ggtest_wait_until(edit_cleared, fx.p_win, 5 * G_USEC_PER_SEC));
+   g_assert_false(file_exists_in(fx.c_dir, "plain-enhanced.jpg"));
    g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win));
    assert_showing(fx.p_win, "rot6.jpg");
 
-   /* The original is still byte-identical (requirement 9). */
    gsize u_len_after;
    char *c_after = load_bytes(fx.c_path, &u_len_after);
-   g_assert_cmpuint(u_len_after, ==, u_len_before);
-   g_assert_cmpint(memcmp(c_before, c_after, u_len_before), ==, 0);
+   g_assert_true(u_len_after != u_len_before ||
+                 memcmp(c_before, c_after, u_len_before) != 0);
    g_free(c_before);
    g_free(c_after);
 
@@ -2103,7 +2121,7 @@ test_failed_save_keeps_preview_and_aborts(void) {
    g_assert_cmpint(g_chmod(fx.c_dir, 0500), ==, 0); /* r-x: no new files */
    activate_other_cell(&fx);
    answer_prompt(&fx, "Save");
-   wait_for_status_prefix(fx.p_win, "Saving the copy failed"); /* worker done */
+   wait_for_status_prefix(fx.p_win, "Save failed"); /* worker done */
    g_assert_cmpint(g_chmod(fx.c_dir, 0700), ==, 0); /* restore for cleanup */
 
    /* Nothing was written ... */
@@ -2194,7 +2212,7 @@ test_filter_no_match_save(void) {
       g_assert_cmpint(g_chmod(fx.c_dir, 0500), ==, 0);
       gtk_editable_set_text(open_filter(fx.p_win), "absent");
       answer_prompt(&fx, "Save");
-      wait_for_status_prefix(fx.p_win, "Saving the copy failed");
+      wait_for_status_prefix(fx.p_win, "Save failed");
       g_assert_cmpint(g_chmod(fx.c_dir, 0700), ==, 0);
       assert_showing(fx.p_win, "plain.jpg");
       g_assert_true(ggaze_window_enhance_is_dirty(fx.p_win));
@@ -2211,7 +2229,7 @@ test_filter_no_match_save(void) {
    g_atomic_int_set(&t_hold.i_release, 1);
    g_assert_true(ggtest_wait_until(edit_cleared, fx.p_win, 5 * G_USEC_PER_SEC));
    enhancer_test_set_load_hook(NULL, NULL);
-   g_assert_true(file_exists_in(fx.c_dir, "plain-enhanced.jpg"));
+   g_assert_false(file_exists_in(fx.c_dir, "plain-enhanced.jpg"));
    assert_showing(fx.p_win, "/absent");
    g_assert_null(ggtest_viewer_texture(fx.p_win));
    fixture_teardown(&fx);
@@ -2624,10 +2642,8 @@ test_close_request_save_closes_window(void) {
    g_assert_true(b_stop);
    answer_prompt(&fx, "Save");
 
-   char *c_out = g_build_filename(fx.c_dir, "plain-enhanced.jpg", NULL);
-   wait_for_file(c_out);
-   ggtest_drain_main(300); /* the gate's quit continuation runs after it */
-   g_free(c_out);
+   g_assert_true(ggtest_wait_until(edit_cleared, fx.p_win, 5 * G_USEC_PER_SEC));
+   g_assert_false(file_exists_in(fx.c_dir, "plain-enhanced.jpg"));
    g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win));
    g_assert_false(ggtest_is_open_toplevel(GTK_WINDOW(fx.p_win)));
 
@@ -2654,7 +2670,7 @@ test_close_request_failed_save_keeps_window(void) {
    g_signal_emit_by_name(fx.p_win, "close-request", &b_stop);
    g_assert_true(b_stop);
    answer_prompt(&fx, "Save");
-   wait_for_status_prefix(fx.p_win, "Saving the copy failed"); /* worker done */
+   wait_for_status_prefix(fx.p_win, "Save failed"); /* worker done */
    g_assert_cmpint(g_chmod(fx.c_dir, 0700), ==, 0); /* restore for cleanup */
 
    g_assert_true(ggtest_is_open_toplevel(GTK_WINDOW(fx.p_win)));
@@ -3321,7 +3337,7 @@ static void
 test_manual_save_clears_dirty_until_next_change(void) {
    DirtyFixture fx = {0};
    fixture_open(&fx, "ggaze-enhance-saved-XXXXXX");
-   fire(fx.p_win, "win.enhance-save");
+   save_copy(fx.p_win);
    char *c_out = g_build_filename(fx.c_dir, "plain-enhanced.jpg", NULL);
    wait_for_file(c_out);
    wait_for_status_prefix(fx.p_win, "Saved");
@@ -3346,7 +3362,7 @@ test_manual_save_clears_dirty_until_next_change(void) {
     * same folder and sort right after plain.jpg once the monitor's rescan
     * has picked them up -- whether it has by now is a race this subtest is
     * not about. */
-   fire(fx.p_win, "win.enhance-save");
+   save_copy(fx.p_win);
    char *c_out2 = g_build_filename(fx.c_dir, "plain-enhanced-1.jpg", NULL);
    wait_for_file(c_out2);
    wait_for_status_prefix(fx.p_win, "Saved");
@@ -3442,7 +3458,7 @@ test_panel_persists_across_navigation(void) {
    fire(fx.p_win, "win.enhance");
    GtkWidget *p_panel = find_panel(fx.p_win);
    g_assert_nonnull(p_panel);
-   g_assert_nonnull(ggtest_find_label_prefix(p_panel, "as plain-enhanced.jpg"));
+   g_assert_nonnull(ggtest_find_label_prefix(p_panel, "Replace plain.jpg"));
    g_assert_true(
       gtk_widget_has_css_class(find_card(p_panel, 0), "ggaze-enhance-on"));
 
@@ -3450,7 +3466,7 @@ test_panel_persists_across_navigation(void) {
    answer_prompt(&fx, "Discard");
    assert_showing(fx.p_win, "rot6.jpg");
    g_assert_true(find_panel(fx.p_win) == p_panel);
-   g_assert_nonnull(ggtest_find_label_prefix(p_panel, "as rot6-enhanced.jpg"));
+   g_assert_nonnull(ggtest_find_label_prefix(p_panel, "Replace rot6.jpg"));
    g_assert_false(
       gtk_widget_has_css_class(find_card(p_panel, 0), "ggaze-enhance-on"));
    GPtrArray *p_pics = g_ptr_array_new();
@@ -3735,7 +3751,7 @@ test_rotate_ccw_save_exports_the_turned_copy(void) {
    char *c_before = load_bytes(fx.c_path, &u_len);
    fire_and_wait(fx.p_win, "win.rotate-ccw");
    assert_texture_size(fx.p_win, TOOL_H, TOOL_W);
-   fire(fx.p_win, "win.enhance-save");
+   save_copy(fx.p_win);
    char *c_out = g_build_filename(fx.c_dir, "tool-enhanced.png", NULL);
    wait_for_file(c_out);
    wait_for_status_prefix(fx.p_win, "Saved ");
@@ -3766,7 +3782,7 @@ test_rotate_composes_with_a_preset(void) {
    assert_texture_size(fx.p_win, TOOL_H, TOOL_W);
    g_assert_nonnull(g_strstr_len(window_title(fx.p_win), -1, "Auto-fix"));
    g_assert_nonnull(g_strstr_len(window_title(fx.p_win), -1, "90° CW"));
-   fire(fx.p_win, "win.enhance-save");
+   save_copy(fx.p_win);
    char *c_out = g_build_filename(fx.c_dir, "tool-enhanced.png", NULL);
    wait_for_file(c_out);
    wait_for_status_prefix(fx.p_win, "Saved ");
@@ -4329,7 +4345,7 @@ test_reopened_crop_tool_keeps_the_crop_as_work(void) {
    assert_texture_size(fx.p_win, TOOL_W, TOOL_H);
    g_assert_true(ggaze_window_enhance_is_dirty(fx.p_win)); /* ... but */
    g_assert_nonnull(g_strstr_len(window_title(fx.p_win), -1, "crop"));
-   fire(fx.p_win, "win.enhance-save"); /* `s` in the tool: the crop */
+   save_copy(fx.p_win); /* `s` in the tool: the crop */
    char *c_out = g_build_filename(fx.c_dir, "tool-enhanced.png", NULL);
    wait_for_file(c_out);
    wait_for_status_prefix(fx.p_win, "Saved ");
@@ -4395,7 +4411,7 @@ test_saved_state_survives_a_tool_cancel(void) {
    fire(fx.p_win, "win.crop");
    crop_square(fx.p_win);
    tool_key_and_wait(fx.p_win, GDK_KEY_Return);
-   fire(fx.p_win, "win.enhance-save");
+   save_copy(fx.p_win);
    char *c_out = g_build_filename(fx.c_dir, "tool-enhanced.png", NULL);
    wait_for_file(c_out);
    wait_for_status_prefix(fx.p_win, "Saved ");
@@ -4412,7 +4428,7 @@ test_saved_state_survives_a_tool_cancel(void) {
    tool_key(fx.p_win, GDK_KEY_Return);
    g_assert_true(ggaze_window_enhance_is_dirty(fx.p_win));
    g_remove(c_out);
-   fire(fx.p_win, "win.enhance-save");
+   save_copy(fx.p_win);
    wait_for_file(c_out);
    wait_for_status_prefix(fx.p_win, "Saved ");
    g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win));
@@ -5302,7 +5318,7 @@ test_undo_to_the_saved_state_is_clean(void) {
    tool_fx_open(&fx, FALSE);
    fire(fx.p_win, "win.enhance");
    edit_key_and_wait(fx.p_win, GDK_KEY_1, 0);
-   fire(fx.p_win, "win.enhance-save");
+   save_copy(fx.p_win);
    char *c_out = g_build_filename(fx.c_dir, "tool-enhanced.png", NULL);
    wait_for_file(c_out);
    wait_for_status_prefix(fx.p_win, "Saved ");
@@ -6406,7 +6422,7 @@ test_rewrite_under_a_preset_rerenders(void) {
    fire_and_wait(fx.p_win, "win.enhance-1");
    GdkTexture *p_r1 = ref_viewer_texture(fx.p_win);
    g_assert_cmpuint(enhance_ctrl_get_render_count(ctrl(fx.p_win)), ==, 1);
-   fire(fx.p_win, "win.enhance-save");
+   save_copy(fx.p_win);
    char *c_out = g_build_filename(fx.c_dir, "tool-enhanced.png", NULL);
    wait_for_file(c_out);
    g_free(c_out);
@@ -6443,6 +6459,104 @@ first_load_held(gpointer p_data) {
 }
 
 /* A pending export of the old source cannot mark the replacement saved. */
+/* A second Save must never apply the first edit again. The new pixels
+ * are the base for Space, later edits and Repeat. */
+static void
+test_save_replaces_and_reloads(void) {
+   ToolFx fx;
+   tool_fx_open(&fx, FALSE);
+   g_assert_cmpint(g_chmod(fx.c_path, 0600), ==, 0);
+   fire_and_wait(fx.p_win, "win.rotate-cw");
+   fire_and_wait(fx.p_win, "win.enhance-2");
+   fire(fx.p_win, "win.enhance-save");
+   fire(fx.p_win, "win.enhance-save");
+   wait_for_status_prefix(fx.p_win, "Saved tool.png");
+   ggtest_drain_main(650);
+   assert_texture_size(fx.p_win, TOOL_H, TOOL_W);
+   g_assert_false(enhance_ctrl_is_active(ctrl(fx.p_win)));
+   g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win));
+   g_assert_false(file_exists_in(fx.c_dir, "tool-enhanced.png"));
+   GStatBuf t_stat;
+   g_assert_cmpint(g_stat(fx.c_path, &t_stat), ==, 0);
+   g_assert_cmpint(t_stat.st_mode & 0777, ==, 0600);
+   GdkTexture *p_tex = gdk_texture_new_from_filename(fx.c_path, NULL);
+   g_assert_nonnull(p_tex);
+   g_assert_cmpint(gdk_texture_get_width(p_tex), ==, TOOL_H);
+   g_object_unref(p_tex);
+   fire(fx.p_win, "win.edit-undo");
+   g_assert_false(enhance_ctrl_is_active(ctrl(fx.p_win)));
+   fire_and_wait(fx.p_win, "win.repeat-enhance");
+   g_assert_nonnull(strstr(window_title(fx.p_win), "Brightness"));
+   assert_texture_size(fx.p_win, TOOL_H, TOOL_W);
+   tool_fx_close(&fx);
+}
+
+/* A rectangle started while the worker runs is not in its snapshot. */
+static void
+test_crop_started_during_save(void) {
+   ToolFx fx;
+   tool_fx_open(&fx, FALSE);
+   fire_and_wait(fx.p_win, "win.enhance-2");
+   HoldFirst t_hold = {0, 0};
+   enhancer_test_set_load_hook(hold_first_load, &t_hold);
+   fire(fx.p_win, "win.enhance-save");
+   g_assert_true(
+      ggtest_wait_until(first_load_held, &t_hold, 5 * G_USEC_PER_SEC));
+   fire(fx.p_win, "win.crop");
+   crop_shrink_right(fx.p_win);
+   g_atomic_int_set(&t_hold.i_release, 1);
+   wait_for_status_prefix(fx.p_win, "The edit changed while");
+   enhancer_test_set_load_hook(NULL, NULL);
+   fire(fx.p_win, "win.enhance-save");
+   wait_for_status_prefix(fx.p_win, "Apply or cancel");
+   g_assert_cmpint(ggaze_window_get_tool(fx.p_win), ==, GGAZE_TOOL_CROP);
+   g_assert_true(ggaze_window_enhance_is_dirty(fx.p_win));
+   tool_fx_close(&fx);
+}
+
+/* Never replace a source that someone else rewrote during the render. */
+static void
+test_replace_during_save(void) {
+   ToolFx fx;
+   tool_fx_open(&fx, FALSE);
+   fire_and_wait(fx.p_win, "win.enhance-2");
+   HoldFirst t_hold = {0, 0};
+   enhancer_test_set_load_hook(hold_first_load, &t_hold);
+   fire(fx.p_win, "win.enhance-save");
+   g_assert_true(
+      ggtest_wait_until(first_load_held, &t_hold, 5 * G_USEC_PER_SEC));
+   rewrite_as_200x150(fx.c_path);
+   gsize u_len;
+   char *c_new = load_bytes(fx.c_path, &u_len);
+   g_atomic_int_set(&t_hold.i_release, 1);
+   wait_for_status_prefix(fx.p_win, "Save failed");
+   enhancer_test_set_load_hook(NULL, NULL);
+   gsize u_after;
+   char *c_after = load_bytes(fx.c_path, &u_after);
+   g_assert_cmpmem(c_new, u_len, c_after, u_after);
+   g_free(c_new);
+   g_free(c_after);
+   g_assert_true(ggaze_window_enhance_is_dirty(fx.p_win));
+   tool_fx_close(&fx);
+}
+
+static void
+test_save_as_new_name_only(void) {
+   DirtyFixture fx = {0};
+   fixture_open(&fx, "ggaze-save-as-XXXXXX");
+   EnhanceCtrl *p_ctrl = ctrl(fx.p_win);
+   enhance_ctrl_save_async(p_ctrl, fx.p_file, NULL, NULL);
+   assert_status_prefix(fx.p_win, "Save As needs a new");
+   g_assert_true(enhance_ctrl_is_dirty(p_ctrl));
+   GFile *p_dest = g_file_new_build_filename(fx.c_dir, "my-picture.png", NULL);
+   enhance_ctrl_save_async(p_ctrl, p_dest, NULL, NULL);
+   wait_for_status_prefix(fx.p_win, "Saved my-picture.png");
+   g_assert_true(g_file_query_exists(p_dest, NULL));
+   g_assert_false(enhance_ctrl_is_dirty(p_ctrl));
+   g_object_unref(p_dest);
+   fixture_teardown(&fx);
+}
+
 static void
 test_rewrite_during_save(void) {
    ToolFx fx;
@@ -6450,7 +6564,7 @@ test_rewrite_during_save(void) {
    fire_and_wait(fx.p_win, "win.enhance-1");
    HoldFirst t_hold = {0, 0};
    enhancer_test_set_load_hook(hold_first_load, &t_hold);
-   fire(fx.p_win, "win.enhance-save");
+   save_copy(fx.p_win);
    g_assert_true(
       ggtest_wait_until(first_load_held, &t_hold, 5 * G_USEC_PER_SEC));
    rewrite_as_200x150(fx.c_path);
@@ -6459,7 +6573,7 @@ test_rewrite_during_save(void) {
    wait_for_status_prefix(fx.p_win, "Saved tool-enhanced.png");
    enhancer_test_set_load_hook(NULL, NULL);
    g_assert_true(ggaze_window_enhance_is_dirty(fx.p_win));
-   fire(fx.p_win, "win.enhance-save");
+   save_copy(fx.p_win);
    wait_for_status_prefix(fx.p_win, "Saved tool-enhanced-1.png");
    g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win));
    tool_fx_close(&fx);
@@ -6483,7 +6597,7 @@ check_rewrite_refreshes_cards(gboolean b_reload) {
    GdkPaintable *p_old_card = g_object_ref(gtk_picture_get_paintable(p_card));
    if (b_reload) {
       fire_and_wait(p_win, "win.enhance-1");
-      fire(p_win, "win.enhance-save");
+      save_copy(p_win);
       wait_for_status_prefix(p_win, "Saved plain-enhanced.jpg");
       g_assert_false(ggaze_window_enhance_is_dirty(p_win));
    }
@@ -6603,7 +6717,7 @@ test_open_ends_the_tool_and_the_saved_transform(void) {
    tool_fx_open(&fx, FALSE);
    fire_and_wait(fx.p_win, "win.rotate-cw");
    assert_texture_size(fx.p_win, TOOL_H, TOOL_W);
-   fire(fx.p_win, "win.enhance-save");
+   save_copy(fx.p_win);
    char *c_out = g_build_filename(fx.c_dir, "tool-enhanced.png", NULL);
    wait_for_file(c_out);
    wait_for_status_prefix(fx.p_win, "Saved ");
@@ -6648,8 +6762,7 @@ test_open_save_exports_then_shows_the_new_file_clean(void) {
    ggaze_window_open(fx.p_win, p_b);
    GGTEST_ASSERT_DIALOG_UP(p_own, "Save");
    g_assert_true(ggtest_click_dialog_button(p_own, "Save"));
-   char *c_out = g_build_filename(fx.c_dir, "tool-enhanced.png", NULL);
-   wait_for_file(c_out);
+   char *c_out = g_strdup(fx.c_path);
    assert_b_opened_clean(fx.p_win);
    GError     *p_err = NULL;
    GdkTexture *p_tex = gdk_texture_new_from_filename(c_out, &p_err);
@@ -7238,6 +7351,14 @@ add_tool_review5_tests(void) {
                    test_reload_refreshes_the_original_identity);
    g_test_add_func("/enhance_flow/rewrite_under_a_preset_rerenders",
                    test_rewrite_under_a_preset_rerenders);
+   g_test_add_func("/enhance_flow/save_replaces_and_reloads",
+                   test_save_replaces_and_reloads);
+   g_test_add_func("/enhance_flow/crop_started_during_save",
+                   test_crop_started_during_save);
+   g_test_add_func("/enhance_flow/replace_during_save",
+                   test_replace_during_save);
+   g_test_add_func("/enhance_flow/save_as_new_name_only",
+                   test_save_as_new_name_only);
    g_test_add_func("/enhance_flow/rewrite_during_save",
                    test_rewrite_during_save);
    g_test_add_func("/enhance_flow/rewrite_refreshes_cards",
@@ -7433,7 +7554,7 @@ test_icc_preview_is_managed_and_export_keeps_profile(void) {
    g_object_unref(p_prev);
 
    char *c_out = g_build_filename(c_dir, "swapped-enhanced.png", NULL);
-   fire(p_win, "win.enhance-save");
+   save_copy(p_win);
    wait_for_file(c_out);
    ggtest_drain_main(100);
    assert_same_profile(p_file, c_out);
@@ -7599,7 +7720,7 @@ test_icc_navigation_mid_fetch(void) {
    IccFx fx;
    icc_fx_open(&fx, "small.png");
    char *c_out = g_build_filename(fx.c_dir, "swapped-enhanced.png", NULL);
-   fire(fx.p_win, "win.enhance-save");
+   save_copy(fx.p_win);
    wait_for_file(c_out);
    ggtest_drain_main(700); /* the copy's rescan, past the debounce */
    g_free(c_out);
@@ -7746,7 +7867,7 @@ test_open_many_re_points_the_panel_once(void) {
    fixture_open_clean(&fx, "ggaze-open-many-a-XXXXXX", c_two);
    fire(fx.p_win, "win.enhance");
    g_assert_nonnull(
-      ggtest_find_label_prefix(find_panel(fx.p_win), "as plain-enhanced"));
+      ggtest_find_label_prefix(find_panel(fx.p_win), "Replace plain.jpg"));
    g_assert_cmpuint(enhance_ctrl_get_preview_count(ctrl(fx.p_win)), ==, 1);
    guint u_loads = ggaze_window_load_count(fx.p_win);
 
@@ -7768,7 +7889,7 @@ test_open_many_re_points_the_panel_once(void) {
       gtk_stack_get_visible_child_name(ggaze_window_get_stack(fx.p_win)), ==,
       "grid");
    g_assert_nonnull(
-      ggtest_find_label_prefix(find_panel(fx.p_win), "as rot6-enhanced"));
+      ggtest_find_label_prefix(find_panel(fx.p_win), "Replace rot6.jpg"));
    wait_for_texture_size(fx.p_win, 4, 8); /* the start file's own decode */
    g_assert_cmpuint(ggaze_window_load_count(fx.p_win), ==, u_loads + 1);
    g_assert_cmpuint(enhance_ctrl_get_preview_count(ctrl(fx.p_win)), ==, 2);
@@ -8093,7 +8214,7 @@ test_strength_saved_and_dirty(void) {
    tool_fx_open(&fx, FALSE);
    fire(fx.p_win, "win.enhance");
    edit_key_and_wait(fx.p_win, GDK_KEY_2, 0); /* Brightness at 0.5 */
-   fire(fx.p_win, "win.enhance-save");
+   save_copy(fx.p_win);
    char *c_def = g_build_filename(fx.c_dir, "tool-enhanced.png", NULL);
    wait_for_file(c_def);
    wait_for_status_prefix(fx.p_win, "Saved ");
@@ -8105,7 +8226,7 @@ test_strength_saved_and_dirty(void) {
    g_assert_nonnull(
       ggtest_find_label_prefix(find_panel(fx.p_win), "Saved as "));
    edit_key_and_wait(fx.p_win, GDK_KEY_l, 0);
-   fire(fx.p_win, "win.enhance-save");
+   save_copy(fx.p_win);
    char *c_up = g_build_filename(fx.c_dir, "tool-enhanced-1.png", NULL);
    wait_for_file(c_up);
    wait_for_status_prefix(fx.p_win, "Saved ");
@@ -8139,7 +8260,7 @@ test_strength_resets_on_revert_and_navigation(void) {
    edit_key_and_wait(fx.p_win, GDK_KEY_u, 0); /* x is a step */
    wait_for_title(fx.p_win, "Brightness +0.6");
    g_assert_cmpstr(card_value(fx.p_win, 1), ==, "+0.6");
-   fire(fx.p_win, "win.enhance-save"); /* clean, so no prompt below */
+   save_copy(fx.p_win); /* clean, so no prompt below */
    char *c_out = g_build_filename(fx.c_dir, "tool-enhanced.png", NULL);
    wait_for_file(c_out);
    wait_for_status_prefix(fx.p_win, "Saved ");
@@ -8168,7 +8289,7 @@ test_strength_survives_a_preference_change(void) {
    edit_key(fx.p_win, GDK_KEY_j, 0); /* Brightness */
    edit_key_and_wait(fx.p_win, GDK_KEY_l, 0);
    wait_for_title(fx.p_win, "Brightness +0.6");
-   fire(fx.p_win, "win.enhance-save");
+   save_copy(fx.p_win);
    wait_for_status_prefix(fx.p_win, "Saved ");
    g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win));
    guint       u_renders = enhance_ctrl_get_render_count(ctrl(fx.p_win));
@@ -8308,7 +8429,7 @@ test_strength_of_a_disabled_preset_is_not_unsaved(void) {
    tool_fx_open(&fx, FALSE);
    fire(fx.p_win, "win.enhance");
    edit_key_and_wait(fx.p_win, GDK_KEY_3, 0); /* Contrast */
-   fire(fx.p_win, "win.enhance-save");
+   save_copy(fx.p_win);
    wait_for_status_prefix(fx.p_win, "Saved ");
    g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win));
    edit_key(fx.p_win, GDK_KEY_k, 0); /* Brightness */
@@ -8334,7 +8455,7 @@ test_save_and_close_end_the_strength_run(void) {
    edit_key(fx.p_win, GDK_KEY_l, 0);
    edit_key(fx.p_win, GDK_KEY_l, 0);
    wait_for_title(fx.p_win, "Brightness +0.7");
-   fire(fx.p_win, "win.enhance-save");
+   save_copy(fx.p_win);
    wait_for_status_prefix(fx.p_win, "Saved ");
    edit_key(fx.p_win, GDK_KEY_l, 0);
    wait_for_title(fx.p_win, "Brightness +0.8");
@@ -8563,7 +8684,7 @@ test_user_presets_are_panel_rows(void) {
    edit_key_and_wait(fx.p_win, GDK_KEY_KP_Enter, 0);
    g_assert_true(card_on(fx.p_win, 9));
    wait_for_title(fx.p_win, "Gamma 1, Beta");
-   fire(fx.p_win, "win.enhance-save");
+   save_copy(fx.p_win);
    wait_for_status_prefix(fx.p_win, "Saved ");
    g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win));
    edit_key_and_wait(fx.p_win, GDK_KEY_u, 0);
@@ -8684,7 +8805,7 @@ carry_setup(GgazeWindow *p_win) {
    edit_key(p_win, GDK_KEY_j, 0);
    edit_key_and_wait(p_win, GDK_KEY_l, 0); /* Gamma 0.6, on */
    wait_for_title(p_win, "Beta, Gamma 0.6");
-   fire(p_win, "win.enhance-save");
+   save_copy(p_win);
    wait_for_status_prefix(p_win, "Saved ");
    return (enhance_ctrl_get_render_count(ctrl(p_win)));
 }
@@ -8789,8 +8910,8 @@ test_preferences_change_during_a_save(void) {
    edit_key(fx.p_win, GDK_KEY_j, 0);
    edit_key_and_wait(fx.p_win, GDK_KEY_Return, 0); /* Delta */
    wait_for_title(fx.p_win, "Beta, Delta");
-   fire(fx.p_win, "win.enhance-save"); /* the worker runs ... */
-   set_user_presets(DB, 2);            /* ... while the rows move */
+   save_copy(fx.p_win);     /* the worker runs ... */
+   set_user_presets(DB, 2); /* ... while the rows move */
    wait_for_status_prefix(fx.p_win, "Saved ");
    wait_for_title(fx.p_win, "Delta, Beta");
    g_assert_true(ggaze_window_enhance_is_dirty(fx.p_win));
@@ -8812,7 +8933,7 @@ test_repeat_after_preferences_during_save(void) {
    tool_fx_open(&fx, FALSE);
    fire(fx.p_win, "win.enhance");
    edit_key_and_wait(fx.p_win, GDK_KEY_1, 0);
-   fire(fx.p_win, "win.enhance-save");
+   save_copy(fx.p_win);
    wait_for_status_prefix(fx.p_win, "Saved ");
    edit_key_and_wait(fx.p_win, GDK_KEY_1, 0);
    edit_key_and_wait(fx.p_win, GDK_KEY_2, 0);
@@ -8824,7 +8945,7 @@ test_repeat_after_preferences_during_save(void) {
    wait_for_title(fx.p_win, "Brightness +0.6, Gamma 0.6");
    HoldFirst t_hold = {0, 0};
    enhancer_test_set_load_hook(hold_first_load, &t_hold);
-   fire(fx.p_win, "win.enhance-save");
+   save_copy(fx.p_win);
    set_user_presets(BG, 2);
    g_atomic_int_set(&t_hold.i_release, 1);
    wait_for_status_prefix(fx.p_win, "Saved tool-enhanced-1.png");
@@ -8858,7 +8979,7 @@ test_repeat_enhance(void) {
    wait_for_load(fx.p_win, PLAIN_JPG_W, PLAIN_JPG_H);
    assert_showing(fx.p_win, "a.jpg");
    fire_and_wait(fx.p_win, "win.rotate-ccw");
-   fire(fx.p_win, "win.enhance-save"); /* geometry alone keeps the presets */
+   save_copy(fx.p_win); /* geometry alone keeps the presets */
    wait_for_status_prefix(fx.p_win, "Saved a-enhanced.jpg");
    edit_key_and_wait(fx.p_win, GDK_KEY_1, 0);
    fire_and_wait(fx.p_win, "win.repeat-enhance");
@@ -9386,7 +9507,7 @@ test_raw_export(void) {
    g_assert_cmpuint(ggtest_count_dialogs(GTK_WINDOW(p_win), "Cancel"), ==, 0);
    assert_showing(p_win, "bayer.dng");
    g_assert_true(ggaze_window_enhance_is_dirty(p_win));
-   fire(p_win, "win.enhance-save");
+   save_copy(p_win);
    wait_for_file(c_out);
    wait_for_status_prefix(p_win, "Saved");
    GdkTexture *p_tex = decode_file(c_out);
@@ -9428,7 +9549,7 @@ test_export_is_full_resolution_and_unchanged(void) {
    fire_and_wait(fx.p_win, "win.enhance-7");
    assert_scaled_texture(fx.p_win, 75, 100, TOOL_H, TOOL_W);
    char *c_out = g_build_filename(fx.c_dir, "edge-enhanced.png", NULL);
-   fire(fx.p_win, "win.enhance-save");
+   save_copy(fx.p_win);
    wait_for_file(c_out);
    wait_for_status_prefix(fx.p_win, "Saved");
    char       *c_ref = g_build_filename(fx.c_dir, "reference.png", NULL);
@@ -9998,7 +10119,7 @@ test_gate_save_after_the_export_landed_writes_no_copy(void) {
    activate_other_cell(&fx);           /* not saved yet: the prompt */
    GGTEST_ASSERT_DIALOG_UP(GTK_WINDOW(fx.p_win), "Save");
    g_atomic_int_set(&t_hold.i_release, 1); /* the export lands under it */
-   wait_for_status_prefix(fx.p_win, "Saved plain-enhanced.jpg");
+   wait_for_status_prefix(fx.p_win, "Saved plain.jpg");
    enhancer_test_set_load_hook(NULL, NULL);
    g_assert_false(ggaze_window_enhance_is_dirty(fx.p_win));
    answer_prompt(&fx, "Save");
@@ -10008,7 +10129,7 @@ test_gate_save_after_the_export_landed_writes_no_copy(void) {
       g_usleep(1000);
    }
    assert_showing(fx.p_win, "rot6.jpg"); /* the request went ahead */
-   g_assert_true(file_exists_in(fx.c_dir, "plain-enhanced.jpg"));
+   g_assert_false(file_exists_in(fx.c_dir, "plain-enhanced.jpg"));
    g_assert_false(file_exists_in(fx.c_dir, "plain-enhanced-1.jpg"));
    fixture_teardown(&fx);
 }
@@ -10050,7 +10171,7 @@ test_gate_save_joins_the_export_in_flight(void) {
    enhancer_test_set_load_hook(NULL, NULL);
    assert_showing(fx.p_win, "rot6.jpg"); /* the request went ahead */
    ggtest_drain_main(300);               /* a second export would land */
-   g_assert_true(file_exists_in(fx.c_dir, "plain-enhanced.jpg"));
+   g_assert_false(file_exists_in(fx.c_dir, "plain-enhanced.jpg"));
    g_assert_false(file_exists_in(fx.c_dir, "plain-enhanced-1.jpg"));
    fixture_teardown(&fx);
 }
@@ -10080,7 +10201,7 @@ test_edit_during_the_gates_save_is_not_discarded(void) {
    ggtest_drain_main(300);
    assert_showing(fx.p_win, "plain.jpg"); /* nothing was left behind */
    g_assert_true(ggaze_window_enhance_is_dirty(fx.p_win));
-   g_assert_true(file_exists_in(fx.c_dir, "plain-enhanced.jpg"));
+   g_assert_false(file_exists_in(fx.c_dir, "plain-enhanced.jpg"));
    g_assert_cmpuint(ggtest_count_dialogs(GTK_WINDOW(fx.p_win), "Cancel"), ==,
                     0);
    assert_ref_settled(&fx);

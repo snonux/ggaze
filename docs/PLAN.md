@@ -10,6 +10,13 @@ milestone in one place. Update it as we go.
 
 ---
 
+## 0.7.0 — Save replaces the photo
+
+[Save](guide/08-editing.md#save-over-the-original) replaces a still JPEG,
+PNG or WebP and reloads the result as the new base. Save As keeps a
+separate file. The same choice is available before leaving a photo and
+in JPEG batches. RAW sources always stay intact.
+
 ## 0.6.4 — restore edits with a second x
 
 [Revert and restore](guide/08-editing.md#undo-redo-or-start-again) share

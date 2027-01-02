@@ -27,7 +27,7 @@
  *              rows still fit an 800 px tall window unscrolled);
  *   Transform  one row of four icon buttons: crop, straighten, rotate
  *              left, rotate right, each with its key badge and a tooltip;
- *   actions    a one-line save state, then Save copy (naming the file it
+ *   actions    a one-line save state, then Save (naming the file it
  *              will write, "as <name>") and Revert side by side, and
  *              under them Undo and Redo (7i2) -- insensitive while there
  *              is nothing to undo / redo (the controller's call).
@@ -77,7 +77,7 @@
 G_BEGIN_DECLS
 
 /* The panel's requested width in px: a row card's thumbnail beside a
- * preset name, and Save copy beside Revert, while leaving the viewer most
+ * preset name, and Save beside Revert, while leaving the viewer most
  * of an 800 px wide window. */
 #define GGAZE_ENHANCE_PANEL_WIDTH 232
 

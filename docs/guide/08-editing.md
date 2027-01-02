@@ -6,7 +6,7 @@ Open a photo and press `a`. The edit panel sits beside it, with the
 original at the top and a row for each preset. If there's no panel,
 check [which features were built](01-installing.md#which-features-do-i-have).
 
-![The edit panel beside Alpine Dusk with eight preset cards, transform buttons and Save copy](images/panel.webp)
+![The edit panel beside Alpine Dusk with eight preset cards, transform buttons and Save As](images/panel.webp)
 
 ## A little more light
 
@@ -103,41 +103,67 @@ works even after you close the panel with `a` or `Esc`.
 With the mouse, click **Revert**. The same button now says **Restore**.
 You can also choose **Revert or restore edits** in `F10`.
 
-![Alpine Dusk back at the original with the Restore button beside Save copy](images/restore.webp)
+![Alpine Dusk back at the original with the Restore button beside Save](images/restore.webp)
 
 To skip the save question, press `x` once from the edited view and
 then `→`. Restore works only **before you leave the photo**. Copies
 you already saved stay on disk. Switching a preset off by hand is
 a separate edit. Use `u` in the panel to undo that step.
 
+## Save over the original
+
+**`s` or `Ctrl+s` replaces the current photo.** Check the filename
+under **Save** before pressing it. This applies to still JPEG, PNG
+and WebP files. The edit includes the crop, rotation and straightening
+you applied with `Enter`. Even if several photos are marked, this
+command saves only the one you’re editing.
+
+ggaze renders at full resolution and replaces the file when the
+render succeeds. Wait for **Saved** before disconnecting a drive.
+The saved image becomes your new original. The panel clears the
+applied edits so another `s` won’t apply them twice. `Space`, `x` and
+`u` can’t recover the pixels from before that save.
+
+![Alpine Dusk after Save with the same filename and the presets cleared](images/saved.webp)
+
+**Keep a separate copy if the original matters.** JPEG is re-encoded
+at quality 95. Saving can remove EXIF data such as the capture date
+and camera settings. A crop removes the pixels outside the frame.
+
 ## Save a copy
 
-Press `s` or `Ctrl+s`. Look under **Save copy** for the suggested
-filename. Watch the line change from **Saving** to **Saved as**.
-The next available name then appears under the button.
+Press **`Ctrl+Alt+s`** or click **Save As…**. Choose a folder and a
+new filename ending in `.jpg`, `.jpeg`, `.png` or `.webp`. The extension
+selects the format. Confirm with **Save As** or press `Esc` to cancel.
+Use a fresh name even if your system’s file chooser offers to replace
+an existing file.
 
-![A saved Alpine Dusk edit with the next available output name below Save copy](images/saved.webp)
+![Save As offering the new name 01-alpine-dusk-enhanced.jpg](images/save-as.webp)
 
-For `01-alpine-dusk.jpg` the first copy is
-`01-alpine-dusk-enhanced.jpg`. Change the edit and save again for
-`01-alpine-dusk-enhanced-1.jpg`. Existing files are preserved. Pressing
-Save twice while the identical edit is still being written joins that
-save. Wait for it to finish before unplugging a drive.
+For `01-alpine-dusk.jpg`, the suggested name is
+`01-alpine-dusk-enhanced.jpg`. If it’s taken, ggaze suggests
+`01-alpine-dusk-enhanced-1.jpg`. A copy keeps the preview and undo
+history on the original. You can move on without a prompt or adjust
+the preview and use **Save As** again. **Save still targets the
+original** if you press it after making a copy.
 
-JPEG, PNG and WebP keep their format. JPEG quality is 95. DNG and RAF
-develop to JPEG. Other formats can produce a name like
-`scan.tiff-enhanced.jpg`. Keep the camera original for its metadata.
-An edited copy can omit the camera’s EXIF information.
+![The editor showing Saved as and the copy name while Save still names the original](images/copy-saved.webp)
+
+For DNG, RAF and other extensions ggaze cannot write back, `s` opens
+**Save As** with a JPEG suggestion. A RAW file stays intact. Animated
+images, symbolic links and files whose contents don’t match their
+extension can’t be replaced in place. Save a separate still instead.
 
 ## If you leave with work unsaved
 
 Try pressing `→` after changing the exposure. ggaze asks what to do.
 
-![Save, Discard and Cancel choices before leaving the edited photograph](images/unsaved.webp)
+![Save, Save As, Discard and Cancel choices before leaving the edited photograph](images/unsaved.webp)
 
 | Choice | Result |
 |---|---|
-| **Save** · `Alt+s` | Write a copy, then continue if the save succeeds. |
+| **Save** · `Alt+s` | Replace the original and continue on success. |
+| **Save As** · `Alt+a` | Choose a new file and continue on success. |
 | **Discard** · `Alt+d` | Leave without saving this preview. |
 | **Cancel** · `Alt+c` | Stay here and keep working. |
 

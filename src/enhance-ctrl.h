@@ -32,7 +32,8 @@
  * open across navigation and re-previews the new image, so a folder can be
  * worked through with `a` pressed once.
  *
- * Saving: `s` exports a copy and marks the preview SAVED; a saved preview is
+ * Saving: `s` replaces the original and clears the edit. Save As exports
+ * a copy and marks the preview SAVED. A saved preview is
  * no longer dirty, so moving on does not prompt for it. What was saved is
  * remembered as the (mask, strengths, transform) state the export wrote:
  * any state that renders differently (a strength counts only on a preset
@@ -452,22 +453,14 @@ gboolean enhance_ctrl_nudge_strength(EnhanceCtrl *p_ctrl, gint i_steps);
  * default on a new image and after a discard. */
 const gdouble *enhance_ctrl_get_strengths(EnhanceCtrl *p_ctrl);
 
-/* `s` / Ctrl+S: export the previewed image with the enabled-preset chain to
- * a non-colliding <stem>-enhanced[-<n>].<ext>, in a worker (the full decode
- * + chain + encode takes seconds and used to freeze the UI). On success the
- * preview counts as saved (no longer dirty) unless the mask changed while
- * the export ran -- or the image did (1o4: an export says nothing about
- * another file's edit). Reports status itself; fn_done (may be NULL) is
- * called on the main thread with the outcome. Called with nothing to save
- * it reports and completes with FALSE at once.
- *
- * An export, once started, is finished: a second save while it runs gets
- * the next file name and both are written (0o4), and neither that nor a
- * dispose cancels it -- it holds the default GApplication (when there is
- * one) until it has landed, so quitting over it does not lose the file,
- * and the panel's state line reads "Saving <name>…" meanwhile (2o4). */
-void enhance_ctrl_save_async(EnhanceCtrl *p_ctrl, EnhanceSaveDoneFn fn_done,
-                             gpointer p_done_data);
+/* Save replaces the previewed file when p_dest is NULL. Save As takes
+ * a new path. fn_done, if present, runs on the main thread. */
+void enhance_ctrl_save_async(EnhanceCtrl *p_ctrl, GFile *p_dest,
+                             EnhanceSaveDoneFn fn_done, gpointer p_done_data);
+/* Suggested non-colliding name for Save As. Caller unrefs. */
+GFile *enhance_ctrl_save_suggestion(EnhanceCtrl *p_ctrl);
+/* Reload a replaced file. Batch saves leave geometry uncommitted. */
+void enhance_ctrl_replaced(EnhanceCtrl *p_ctrl, GFile *p_src, gboolean b_batch);
 /* TRUE iff there is actually an enhance preview to export right now (a
  * folder is open, a preset is enabled, and the preview belongs to a file).
  * Split out so the Save/Discard/Cancel gate can tell "nothing to save" (the

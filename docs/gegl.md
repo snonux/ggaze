@@ -28,7 +28,7 @@ GEGL receives the developed pixels as `R'G'B' u16` and applies the same
 presets and transforms as for other photos.
 
 Use `z` to inspect a detail and hold `Space` to compare with the unedited
-development. Press `s` to save a full-resolution JPEG next to the RAW
+development. Press `s` to open Save As for a full-resolution JPEG next to the RAW
 file. For instance, `DSCF0012.RAF` becomes `DSCF0012-enhanced.jpg` even
 if the camera also saved `DSCF0012.JPG`. Both originals stay intact.
 The preview, including its loupe, can be lower resolution than the export.
@@ -37,8 +37,8 @@ The preview, including its loupe, can be lower resolution than the export.
 
 For JPEG inputs, mark the photos, open one and enable at least one preset.
 Press `Ctrl+Shift+s` to review the active presets and strengths, then
-`Enter` to save full-resolution copies. The batch leaves geometry out
-and keeps the current photo's edit state unchanged.
+`Enter` to replace the originals or `Alt+a` to write copies. The batch skips geometry
+and clears applied presets only when it replaces the current JPEG.
 
 For individual photos, `Shift+a` reuses the most recent successful single
 save with presets in this window. A geometry-only save leaves that choice
@@ -67,7 +67,7 @@ for selection rules, output names and cancellation.
   a 1280x800 window without scrolling: a title row (*Edit*, close `a/Esc`),
   *Presets* (the row cards below), *Transform* (crop `c`, straighten `r`,
   the quarter turns `[` `]` as four icon buttons) and the save state with
-  Save copy `s` (naming the file it writes) beside Revert `x`, each button
+  Save `s` beside Revert `x`, Save As `Ctrl+Alt+s`, each button
   showing its key from `shortcuts.c`'s table (docs/ui-and-interactions.md
   "Quick enhance"). The image keeps the whole viewer; the cards are the
   choices: a small, dim `Original` reference first (a picture, not a
@@ -216,34 +216,28 @@ decodes the whole file through GEGL for its source — once per image.
   through with `a` pressed once. It is hidden (not closed) with the grid and
   comes back with the large view. Its cards are not keyboard-focusable on
   purpose: a focused button activates on Space, the compare key.
-- **How to save is spelled out** on the panel: a state line reads
-  *"No edits yet"*, *"Unsaved edits · original kept"* or
-  *"Saved as IMG_0001-enhanced.jpg"*, above a **Save copy** button (bound to
-  the same action as `s`) that names the file the next save writes
-  (*as IMG_0001-enhanced.jpg*); the key-hint bar under the image lists the
-  panel's keys.
-- `s` / `Ctrl+s` (or the panel's *Save copy* button, or menu *Save edited
-  copy*) writes the enhanced result to a new file, e.g.
-  `IMG_0001-enhanced.jpg`, or `-enhanced-1.jpg`, `-2`, … if that name is
-  taken (same collision suffixing as the move popup).
-  Original untouched. ggaze **never auto-saves** — the preview is a live
-  overlay only. A successful save marks the preview **saved**: it stays on
-  screen (pressing `s` again exports another numbered copy), but it is no
-  longer *dirty*, so moving on does not prompt for it. Changing the
-  enabled presets, strengths or transform marks the preview unsaved.
-  Returning to the exact state written to disk restores the saved state.
+- **Save** (`s` / `Ctrl+s`) replaces the original still JPEG, PNG or
+  WebP. The worker checks that the input matches its extension and
+  renders into a private directory on the same filesystem. The completion
+  checks the requested edit and the file stamp before renaming the
+  finished result into place. A failed replacement leaves the current
+  file alone. The new decode becomes the starting point for further edits.
+- **Save As** (`Ctrl+Alt+s`) asks for a new filename and suggests the
+  first free `-enhanced` name. A successful export keeps the preview
+  active and records the mask, strengths and transform as saved.
+  Other input extensions automatically use Save As.
   Moving to another image (large-view keys/scroll **or** any
   grid/thumbnail selection), trashing/deleting/moving the current file,
   opening a different file/folder, or quitting (`q` **or** the window
   manager's close button / Alt+F4) with an **unsaved** preview prompts
-  Save/Discard/Cancel; a Save whose export fails keeps the preview and does
+  Save, Save As, Discard or Cancel. a Save whose export fails keeps the preview and does
   not proceed (it is not silently downgraded to Discard). A Save that finds
   the preview saved meanwhile — `s` was pressed just before, its export
   landed while the prompt was up — writes nothing and proceeds (6o4: it
   used to export the same state again, to `X-enhanced-1.jpg`). A Save over
   an export of that very state still **in flight** waits for it instead of
   starting another, and an edit made while the gate's Save is exporting is
-  kept: when the copy has landed and the edit has moved on, the request is
+  kept: when the edit has moved on, the request is
   dropped with a status line — nothing is discarded unasked (dp4). At most one prompt is
   outstanding per window: a second request that the modal grab cannot swallow
   (Alt+F4, a single-instance D-Bus open, a drop) is queued in a single slot and
@@ -291,27 +285,15 @@ decodes the whole file through GEGL for its source — once per image.
 - **Export format.** JPEG, PNG and WebP keep their extension. DNG and RAF
   export as JPEG. Other unsupported extensions stay in the name, e.g.
   `scan.tiff-enhanced.jpg`. JPEG quality is 95.
-- **A save while an export is still running gets its own file (0o4).** The
-  export's file appears only when it is complete, so its name is *reserved*
-  from the key press to the export's end (`enhancer_export_reserve_dest`,
-  a per-process table: nothing is created on disk): `s`, another edit, `s`
-  again writes `-enhanced` and `-enhanced-1`, one per edit, and the panel's
-  *as <name>* moves on at once. The running export is not cancelled — a
-  cancel never stopped it, it only got a written file reported as failed.
-  With two exports in flight the save asked for last decides what "saved"
-  means, whichever lands last. A save of the state an export in flight is
-  already writing — `s` twice, or the prompt's Save right after `s` —
-  joins that export: one edit, one file (dp4).
-- **A running export is shown, and is finished (2o4).** For as long as an
-  export runs — seconds on a camera file — the panel's state line reads
-  *"Saving IMG_0001-enhanced.jpg…"* (in place of *Unsaved edits* / *No
-  edits yet*, whatever the edit has become meanwhile). An export is never
-  cancelled, and it **holds the application** (`g_application_hold`) until
-  it has landed: quitting over it — the prompt's Discard, or `q` after the
-  preset was toggled off — closes the window at once, and the process ends
-  when the file is written (it used to end with `main()`, exit status 0,
-  and no file). A SIGTERM or a session logout still kills it; the temp
-  file of zn4 is then what is left, never a partial `-enhanced` file.
+- **Save As reserves each new name.** The suggested name skips existing
+  files and active reservations. The chosen name must be new. Concurrent
+  copies can finish in either order. The most recent successful request
+  determines the saved state. Two requests to replace the same original
+  with the same edit join the running Save.
+- **An export holds the application open.** The panel displays the target
+  during rendering. If the current edit changes before the replacement
+  lands, ggaze discards the staged file and keeps the new edit active.
+  Save As writes its own snapshot even if a newer edit is already shown.
 - **An export belongs to the image it was made from (1o4).** One that
   lands after the user moved on is reported (*Saved IMG_0001-enhanced.jpg*)
   but is not the saved state of the image now on screen: the same preset
@@ -324,7 +306,7 @@ decodes the whole file through GEGL for its source — once per image.
   If a different writer has claimed it during rendering, that file stays
   intact. The batch reports the failure and continues. On a single-save
   failure the temp file is removed, the status line reads
-  *Saving the copy failed:* with the OS's own reason (*No space left on
+  *Save failed:* with the OS's own reason (*No space left on
   device*), and the preview stays unsaved. PNG and WebP go through
   `gegl:png-save` / `gegl:webp-save`, which only log a failed write and used
   to leave a truncated file that was then reported as *Saved*: the temp file

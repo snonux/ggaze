@@ -57,8 +57,8 @@ them by default, turn off \fBHide RAW sidecars\fR in Preferences
 (\fB,\fR). Moving, trashing or deleting a JPEG leaves its hidden RAW
 twin alone.
 .PP
-With GEGL enabled, press \fBa\fR to edit and \fBs\fR to save a separate
-JPEG beside the original. For example, \fBIMG_0001.DNG\fR exports to
+With GEGL enabled, press \fBa\fR to edit and \fBs\fR to open Save As
+for a separate JPEG. For example, \fBIMG_0001.DNG\fR exports to
 \fBIMG_0001\-enhanced.jpg\fR. Existing files are preserved by adding
 a number to the new name.
 .SS Batch JPEG export
@@ -110,6 +110,10 @@ from a manual zoom. Hold Space and move the pointer to compare the
 original on the left with the edit on the right. Press x to revert the
 visible photo, even if the edit panel is closed. Press x again before
 moving on to restore the edits.
+Save (s or Ctrl+s) replaces the original still JPEG, PNG or WebP. This
+clears edit history and can remove EXIF metadata. Use Save As (Ctrl+Alt+s)
+to write a new file. Other extensions open Save As automatically.
+In a JPEG batch, Enter replaces the selected photos and Alt+a saves copies.
 @KEYBINDINGS@
 .SH ENHANCE PRESETS
 Your own presets (Preferences, key \fB,\fR; stored in the \fBenhance\-presets\fR

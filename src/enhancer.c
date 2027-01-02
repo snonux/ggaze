@@ -48,6 +48,7 @@
 #include "pathutil.h"
 #include "preview-scale.h" /* which properties are pixel lengths */
 #include "streamread.h"    /* bounded reads + CRC-32 for the PNG check */
+#include "texturecache.h"
 #include "transform.h"
 
 /* GEGL's own property kinds: which of a user graph's properties name a
@@ -481,6 +482,35 @@ _dest_reserved(GFile *p_candidate, gpointer p_unused) {
    return (b_hit);
 }
 
+static void
+_reserve_locked(GFile *p_out) {
+   if (p_reserved == NULL) {
+      p_reserved = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+   }
+   g_hash_table_add(p_reserved, g_file_get_uri(p_out));
+}
+
+gboolean
+enhancer_export_reserve_file(GFile *p_out) {
+   g_return_val_if_fail(G_IS_FILE(p_out), FALSE);
+   if (!g_file_is_native(p_out) || g_file_query_exists(p_out, NULL)) {
+      return (FALSE);
+   }
+   g_mutex_lock(&m_reserved);
+   gboolean b_free = !_dest_reserved(p_out, NULL);
+   if (b_free) {
+      _reserve_locked(p_out);
+   }
+   g_mutex_unlock(&m_reserved);
+   return (b_free);
+}
+
+gboolean
+enhancer_can_replace(GFile *p_src) {
+   const char *c_path = g_file_peek_path(p_src);
+   return (c_path != NULL && _ext_supported(strrchr(c_path, '.')));
+}
+
 /* The first free "<c_prefix>[-<n>]<c_ext>" in p_dir that no export in
  * flight holds; with b_reserve it is held from here on. */
 static GFile *
@@ -490,11 +520,7 @@ _free_dest(GFile *p_dir, const char *c_prefix, const char *c_ext,
    GFile *p_out = pathutil_unique_child_where(p_dir, c_prefix, c_ext, 1,
                                               _dest_reserved, NULL);
    if (b_reserve && p_out != NULL) {
-      if (p_reserved == NULL) {
-         p_reserved =
-            g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
-      }
-      g_hash_table_add(p_reserved, g_file_get_uri(p_out));
+      _reserve_locked(p_out);
    }
    g_mutex_unlock(&m_reserved);
    return (p_out);
@@ -1773,20 +1799,128 @@ enhancer_export_chain(GeglBuffer *p_in, const GPtrArray *p_presets,
 /* --- async export (the `s` key / Save button) ---------------------------- */
 
 typedef struct {
-   GFile     *p_src;     /* owned */
-   GFile     *p_out;     /* owned */
-   GPtrArray *p_presets; /* owned deep copy */
-   guint32    u_mask;
-   Transform  t_xf; /* by value: a snapshot the tools cannot nudge under
-                     * the worker */
+   GFile       *p_src;       /* owned */
+   GFile       *p_out;       /* owned */
+   char        *c_stage_dir; /* private sibling directory for in-place saves */
+   TextureStamp t_source;
+   GPtrArray   *p_presets; /* owned deep copy */
+   guint32      u_mask;
+   Transform    t_xf; /* by value: a snapshot the tools cannot nudge under
+                       * the worker */
 } _ExportReq;
 
 static void
 _export_req_free(_ExportReq *p_req) {
+   if (p_req->c_stage_dir != NULL) {
+      g_unlink(g_file_peek_path(p_req->p_out));
+      g_rmdir(p_req->c_stage_dir);
+      g_free(p_req->c_stage_dir);
+   }
    g_clear_object(&p_req->p_src);
    g_clear_object(&p_req->p_out);
    g_clear_pointer(&p_req->p_presets, g_ptr_array_unref);
    g_free(p_req);
+}
+
+/* A still PNG reaches IDAT without an animation control chunk. Skip
+ * metadata by length rather than scanning pixel or profile bytes. */
+static gboolean
+_still_png(FILE *p_file) {
+   guint8 a_chunk[8];
+   if (fseek(p_file, 8, SEEK_SET) != 0) {
+      return (FALSE);
+   }
+   while (fread(a_chunk, 1, 8, p_file) == 8) {
+      if (memcmp(a_chunk + 4, "IDAT", 4) == 0) {
+         return (TRUE);
+      }
+      guint32 u_size = _be32(a_chunk);
+      if (memcmp(a_chunk + 4, "acTL", 4) == 0 || u_size > G_MAXINT - 4 ||
+          fseek(p_file, u_size + 4, SEEK_CUR) != 0) {
+         break;
+      }
+   }
+   return (FALSE);
+}
+
+/* Loader dispatch uses magic bytes, the encoder uses the extension. Never
+ * replace a differently encoded image or flatten a multiframe source. */
+static gboolean
+_matching_still(GFile *p_src) {
+   const char *c_path = g_file_peek_path(p_src);
+   FILE       *p_file = g_fopen(c_path, "rb");
+   if (p_file == NULL) {
+      return (FALSE);
+   }
+   guint8      a_head[32];
+   gsize       u_n   = fread(a_head, 1, sizeof(a_head), p_file);
+   GgazeFormat e_fmt = detect_format(a_head, u_n);
+   const char *c_ext = strrchr(c_path, '.');
+   gboolean    b_ok;
+   if (g_ascii_strcasecmp(c_ext, ".png") == 0) {
+      b_ok = e_fmt == GGAZE_FMT_PNG && _still_png(p_file);
+   } else if (g_ascii_strcasecmp(c_ext, ".webp") == 0) {
+      b_ok = e_fmt == GGAZE_FMT_WEBP && u_n > 20 &&
+             (memcmp(a_head + 12, "VP8X", 4) != 0 || !(a_head[20] & 2));
+   } else {
+      b_ok = e_fmt == GGAZE_FMT_JPEG;
+   }
+   fclose(p_file);
+   return (b_ok);
+}
+
+/* Render out of sight on the same filesystem. Only finish() can commit,
+ * after the caller has checked that the requested edit is still current. */
+static gboolean
+_stage_replacement(_ExportReq *p_req, GError **p_err) {
+   const char *c_path = g_file_peek_path(p_req->p_src);
+   GStatBuf    t_stat;
+   if (!enhancer_can_replace(p_req->p_src) || g_lstat(c_path, &t_stat) != 0 ||
+       !S_ISREG(t_stat.st_mode) || !_matching_still(p_req->p_src)) {
+      g_set_error_literal(p_err, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
+                          "Cannot replace this file. Use Save As instead.");
+      return (FALSE);
+   }
+   if (!_dest_writable(c_path, p_err)) {
+      return (FALSE);
+   }
+   char *c_dir   = g_path_get_dirname(c_path);
+   char *c_stage = g_build_filename(c_dir, ".ggaze-save-XXXXXX", NULL);
+   g_free(c_dir);
+   if (g_mkdtemp(c_stage) == NULL) {
+      _set_errno_error(p_err, "cannot prepare save", errno);
+      g_free(c_stage);
+      return (FALSE);
+   }
+   p_req->c_stage_dir = c_stage;
+   GFile *p_dir       = g_file_new_for_path(c_stage);
+   char  *c_name      = g_file_get_basename(p_req->p_src);
+   g_object_unref(p_req->p_out);
+   p_req->p_out = g_file_get_child(p_dir, c_name);
+   g_free(c_name);
+   g_object_unref(p_dir);
+   return (TRUE);
+}
+
+static gboolean
+_commit_replacement(_ExportReq *p_req, GError **p_err) {
+   const char *c_path = g_file_peek_path(p_req->p_src);
+   const char *c_tmp  = g_file_peek_path(p_req->p_out);
+   GStatBuf    t_stat;
+   if (g_lstat(c_path, &t_stat) != 0 || !S_ISREG(t_stat.st_mode) ||
+       !texturecache_stamp_matches(p_req->p_src, &p_req->t_source)) {
+      g_set_error_literal(p_err, G_IO_ERROR, G_IO_ERROR_WRONG_ETAG,
+                          "The original changed during save. Please retry.");
+      return (FALSE);
+   }
+   if (!_dest_writable(c_path, p_err)) {
+      return (FALSE);
+   }
+   if (g_chmod(c_tmp, t_stat.st_mode & 0777) || g_rename(c_tmp, c_path)) {
+      _set_errno_error(p_err, "cannot replace original", errno);
+      return (FALSE);
+   }
+   return (TRUE);
 }
 
 /* The export worker. A cancel is honoured only HERE, before any work: the
@@ -1805,7 +1939,12 @@ _export_thread(GTask *p_task, gpointer p_src, gpointer p_task_data,
       enhancer_export_release_dest(p_req->p_out);
       return;
    }
-   GError     *p_err = NULL;
+   GError *p_err = NULL;
+   if (g_file_equal(p_req->p_src, p_req->p_out) &&
+       !_stage_replacement(p_req, &p_err)) {
+      g_task_return_error(p_task, p_err);
+      return;
+   }
    GeglBuffer *p_buf = enhancer_load(p_req->p_src, &p_err);
    gboolean    b_ok  = FALSE;
    if (p_buf != NULL) {
@@ -1852,8 +1991,11 @@ enhancer_export_chain_async(GFile *p_src, const GPtrArray *p_presets,
    _ExportReq *p_req = g_new0(_ExportReq, 1);
    p_req->p_src      = (GFile *)g_object_ref(p_src);
    p_req->p_out      = (GFile *)g_object_ref(p_out);
-   p_req->p_presets  = enhancer_priv_presets_copy(p_presets);
-   p_req->u_mask     = u_mask;
+   if (g_file_equal(p_src, p_out)) {
+      texturecache_stamp_read(p_src, &p_req->t_source);
+   }
+   p_req->p_presets = enhancer_priv_presets_copy(p_presets);
+   p_req->u_mask    = u_mask;
    enhancer_priv_snapshot_transform(&p_req->t_xf, p_xf);
    GTask *p_task = g_task_new(p_src, p_cancel, p_cb, p_data);
    g_task_set_task_data(p_task, p_req, (GDestroyNotify)_export_req_free);
@@ -1868,7 +2010,9 @@ enhancer_export_chain_async(GFile *p_src, const GPtrArray *p_presets,
 gboolean
 enhancer_export_chain_finish(GAsyncResult *p_res, GError **p_err) {
    g_return_val_if_fail(G_IS_TASK(p_res), FALSE);
-   return (g_task_propagate_boolean(G_TASK(p_res), p_err));
+   _ExportReq *p_req = g_task_get_task_data(G_TASK(p_res));
+   return (g_task_propagate_boolean(G_TASK(p_res), p_err) &&
+           (p_req->c_stage_dir == NULL || _commit_replacement(p_req, p_err)));
 }
 
 #if GGAZE_HAVE_GEGL

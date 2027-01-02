@@ -3,7 +3,10 @@
 A short book about going through a folder of photos and clips, from the first
 look at the whole shoot to the last edited copy. You can follow along
 with a few pictures of your own. Start with copies while you get
-comfortable with the keys for moving and deleting files.
+comfortable with the keys for saving, moving and deleting files.
+
+**Save replaces the original photo.** Press `Ctrl+Alt+s` for
+[Save As](08-editing.md#save-a-copy) to keep both versions.
 
 ![Alpine Dusk open in ggaze with its histogram and photo information](images/info.webp)
 
@@ -71,6 +74,7 @@ shows a build with all optional features enabled.
    - [Move between cards](08-editing.md#move-between-cards)
    - [Before and after](08-editing.md#before-and-after)
    - [Undo, redo or start again](08-editing.md#undo-redo-or-start-again)
+   - [Save over the original](08-editing.md#save-over-the-original)
    - [Save a copy](08-editing.md#save-a-copy)
    - [If you leave with work unsaved](08-editing.md#if-you-leave-with-work-unsaved)
 9. [Crop, straighten and rotate](09-framing.md)

@@ -1,11 +1,11 @@
 Name:    ggaze
-Version: 0.6.4
+Version: 0.7.0
 Release: 1%{?dist}
 Summary: Fast native image viewer for culling camera shoots
 
 License: GPL-3.0-or-later
 URL:     https://codeberg.org/snonux/ggaze
-# The release tags are v-prefixed (v0.6.4).
+# The release tags are v-prefixed (v0.7.0).
 Source0: %{url}/archive/v%{version}.tar.gz
 
 BuildRequires: meson ninja-build gcc
@@ -53,6 +53,9 @@ on. No library, no database, no sidecars.
 %license LICENSE
 
 %changelog
+* Sat Jan 02 2027 ggaze contributors <paul@buetow.org> - 0.7.0-1
+- Save edits in place by default and use Save As for separate copies.
+
 * Fri Jan 01 2027 ggaze contributors <paul@buetow.org> - 0.6.4-1
 - Press x again to restore the edits you just reverted.
 

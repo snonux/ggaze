@@ -13,6 +13,7 @@
 #include "hints.h"
 #include "loader/loader.h"
 #include "navigator.h"
+#include "texturecache.h"
 
 /* Owned by the dialog. Each export holds the dialog and application
  * until its callback runs. No worker accesses a widget or the navigator. */
@@ -21,6 +22,10 @@ typedef struct {
    GtkLabel       *p_label;
    GtkProgressBar *p_bar;
    GtkWidget      *p_start;
+   GtkWidget      *p_save_as;
+   EnhanceCtrl    *p_ctrl; /* borrowed while the transient parent is live */
+   TextureStamp   *p_stamps;
+   gboolean        b_replace;
    GtkButton      *p_cancel;
    GtkCheckButton *p_apply;
    GApplication   *p_app;
@@ -39,6 +44,7 @@ static void _next(BatchExport *p_batch);
 static void
 _batch_export_delete(gpointer p_data) {
    BatchExport *p_batch = p_data;
+   g_free(p_batch->p_stamps);
    g_ptr_array_unref(p_batch->p_files);
    g_ptr_array_unref(p_batch->p_presets);
    g_free(p_batch->c_error);
@@ -69,6 +75,9 @@ _finished(GObject *p_src, GAsyncResult *p_res, gpointer p_data) {
    if (!enhancer_export_chain_finish(p_res, &p_err)) {
       _failed(p_batch, G_FILE(p_src), p_err->message);
       g_clear_error(&p_err);
+   } else if (p_batch->b_replace &&
+              gtk_window_get_transient_for(p_batch->p_dialog) != NULL) {
+      enhance_ctrl_replaced(p_batch->p_ctrl, G_FILE(p_src), TRUE);
    }
    p_batch->u_done++;
    /* A forced parent destroy can tear down the child widgets even with
@@ -105,7 +114,15 @@ _next(BatchExport *p_batch) {
    guint u_total = p_batch->p_files->len;
    while (!p_batch->b_stop && p_batch->u_done < u_total) {
       GFile *p_src = g_ptr_array_index(p_batch->p_files, p_batch->u_done);
-      GFile *p_out = enhancer_export_reserve_dest(p_src);
+      if (p_batch->b_replace &&
+          !texturecache_stamp_matches(p_src,
+                                      &p_batch->p_stamps[p_batch->u_done])) {
+         _failed(p_batch, p_src, "Original changed since selection");
+         p_batch->u_done++;
+         continue;
+      }
+      GFile *p_out = p_batch->b_replace ? g_object_ref(p_src)
+                                        : enhancer_export_reserve_dest(p_src);
       if (p_out == NULL) {
          _failed(p_batch, p_src, "No available output name");
          p_batch->u_done++;
@@ -134,12 +151,15 @@ _next(BatchExport *p_batch) {
 
 static void
 _start(GtkButton *p_button, gpointer p_data) {
-   (void)p_button;
    BatchExport *p_batch = p_data;
    if (p_batch->b_busy || p_batch->u_done != 0) {
       return;
    }
    p_batch->b_busy = TRUE;
+   if (p_batch->p_save_as != NULL) {
+      p_batch->b_replace = GTK_WIDGET(p_button) == p_batch->p_start;
+      gtk_widget_set_visible(p_batch->p_save_as, FALSE);
+   }
    if (p_batch->p_apply != NULL &&
        !gtk_check_button_get_active(p_batch->p_apply)) {
       p_batch->u_mask = 0;
@@ -204,12 +224,13 @@ _build(BatchExport *p_batch, guint u_skipped, const char *c_edits) {
               g_strdup_printf(
                  "%s photos to export — %u · Skipped — %u\n"
                  "%s%s%s"
-                 "Save full-size copies beside the originals. "
-                 "Existing files are kept. Crop, rotation and straightening "
-                 "are skipped.",
+                 "%s Crop, rotation and straightening are skipped.",
                  c_edits ? "JPEG" : "RAW", p_batch->p_files->len, u_skipped,
                  c_edits ? "Apply " : "", c_edits ? c_edits : "",
-                 c_edits ? "\n" : ""));
+                 c_edits ? "\n" : "",
+                 c_edits ? "Save replaces the original JPEGs. Save As writes "
+                           "copies beside them. JPEG metadata may be lost."
+                         : "Save full-size JPEG copies beside the RAW files."));
    gtk_box_append(GTK_BOX(p_box), GTK_WIDGET(p_batch->p_label));
    gboolean b_hints = hints_enabled();
    if (c_edits == NULL && p_batch->u_mask != 0) {
@@ -225,10 +246,18 @@ _build(BatchExport *p_batch, guint u_skipped, const char *c_edits) {
    gtk_box_append(GTK_BOX(p_box), p_row);
    p_batch->p_cancel = GTK_BUTTON(
       gtk_button_new_with_label(b_hints ? "Cancel (Esc)" : "Cancel"));
-   p_batch->p_start =
-      gtk_button_new_with_label(b_hints ? "Export (Enter)" : "Export");
+   const char *c_start = c_edits ? (b_hints ? "Save (Enter)" : "Save")
+                                 : (b_hints ? "Export (Enter)" : "Export");
+   p_batch->p_start    = gtk_button_new_with_label(c_start);
    gtk_widget_add_css_class(p_batch->p_start, "suggested-action");
    gtk_box_append(GTK_BOX(p_row), GTK_WIDGET(p_batch->p_cancel));
+   if (c_edits != NULL) {
+      p_batch->p_save_as = gtk_button_new_with_mnemonic(
+         b_hints ? "Save _As (Alt+a)" : "Save _As");
+      gtk_box_append(GTK_BOX(p_row), p_batch->p_save_as);
+      g_signal_connect(p_batch->p_save_as, "clicked", G_CALLBACK(_start),
+                       p_batch);
+   }
    gtk_box_append(GTK_BOX(p_row), p_batch->p_start);
    gtk_window_set_default_widget(p_dialog, p_batch->p_start);
    gtk_window_set_focus(p_dialog, p_batch->p_start);
@@ -263,8 +292,16 @@ batch_export_new(GtkWindow *p_parent, GList *p_files, EnhanceCtrl *p_ctrl,
    BatchExport *p_batch = g_new0(BatchExport, 1);
    p_batch->p_dialog    = GTK_WINDOW(gtk_window_new());
    p_batch->p_files     = p_targets;
-   p_batch->u_mask      = enhance_ctrl_get_mask(p_ctrl);
-   p_batch->p_presets   = enhancer_presets_resolve(
+   p_batch->p_ctrl      = p_ctrl;
+   if (!b_raw) {
+      p_batch->p_stamps = g_new(TextureStamp, p_targets->len);
+      for (guint u = 0; u < p_targets->len; u++) {
+         texturecache_stamp_read(g_ptr_array_index(p_targets, u),
+                                 &p_batch->p_stamps[u]);
+      }
+   }
+   p_batch->u_mask    = enhance_ctrl_get_mask(p_ctrl);
+   p_batch->p_presets = enhancer_presets_resolve(
       enhance_ctrl_get_presets(p_ctrl), enhance_ctrl_get_strengths(p_ctrl));
    GtkApplication *p_app = gtk_window_get_application(p_parent);
    if (p_app != NULL) {

@@ -61,15 +61,20 @@ For a first pass through a shoot, use `h/j/k/l` to move around the grid,
 `g` and `G` to jump to the beginning and end, and `/` to filter by filename.
 Open a photo with `Enter`. Press `a` to edit, `j/k` to select a preset,
 `Enter` to toggle it, and `h/l` to adjust its strength where available.
-Hold `Space` to compare with the original. Press `s` to save a full-size
-edited copy. Left and Right still browse photos with the panel open.
+Hold `Space` to compare with the original. Left and Right still browse
+photos with the panel open.
+
+**Since 0.7.0, `s` and `Ctrl+s` replace the original JPEG, PNG or WebP.**
+Use [Save As](docs/guide/08-editing.md#save-a-copy) (`Ctrl+Alt+s`) to
+keep the original. Saving can remove EXIF metadata. The saved photo
+becomes the new starting point and undo cannot recover the old file.
 
 **Find a shortcut** with the **?** button, `?` or `F1`. Search for
 `mouse` to see gestures and their keys, or `chooser` for the move,
 program and script lists. Type a few letters, such as `prvimg`
 for Previous image, `magnify` for the loupe, `batch enhance jpeg` for
 JPEGs or `batch raw` for RAW export. Help includes dialog keys. Try `unsaved` for
-Save, Discard and Cancel. **Find an action** with `F10` or right-click
+Save, Save As, Discard and Cancel. **Find an action** with `F10` or right-click
 the grid or photo, even in fullscreen. Type to narrow the menu, press `Ctrl+n` or `↓` to focus
 a result and `Enter` to run it. Help stays over your photo in fullscreen.
 Use `Ctrl++`, `Ctrl+-` and `Ctrl+0` for larger, smaller or default text
@@ -86,7 +91,9 @@ in help and the action menu. `Esc` closes either one.
 | `Alt+[` / `Alt+]` or `Ctrl` + wheel | shrink or enlarge the square |
 | `Space` | hold for the original. Move the pointer to compare original on the left with edit on the right |
 | `x` | revert all edits, then press again to restore them on the same photo, even with the panel closed |
-| `Alt+s`, `Alt+d`, `Alt+c` | save, discard or cancel in the unsaved edits dialog |
+| `s` / `Ctrl+s` | save the current edit over the original photo |
+| `Ctrl+Alt+s` | Save As a new file, keeping the original |
+| `Alt+s`, `Alt+a`, `Alt+d`, `Alt+c` | save, save as, discard or cancel in the unsaved edits dialog |
 | `Shift` + arrows or `h j k l` | extend or shrink the grid selection. Release `Shift` and press `v` to keep it |
 | `v` | [keep the current Shift selection](docs/guide/05-marks.md#keep-several-separate-runs) or toggle one mark |
 | `Shift+v`, `Ctrl+a` | mark a range from the last single mark, mark all |
@@ -102,7 +109,7 @@ in help and the action menu. `Esc` closes either one.
 | `m` | move the marked images → destination popup (`1`, `2`, …); `u` undoes it |
 | `i` | info card: EXIF, colour space, histogram |
 | `+` / `-`, `0` | zoom in / out (thumbnail size in the grid), fit ↔ 100%. Edits keep your zoom |
-| `a` | the edit panel (with GEGL): presets, crop (`c`), straighten (`r`), rotate (`[` `]`); `s` saves an edited copy, the original is never modified |
+| `a` | the edit panel (with GEGL): presets, crop (`c`), straighten (`r`), rotate (`[` `]`) |
 | `f` / `F11` | toggle fullscreen. `Esc` and Back stay in fullscreen |
 | `Shift+s` / `F5` | start or stop the slideshow |
 | `?` | search shortcuts for the viewer, editor, menus and dialogs |
@@ -132,12 +139,13 @@ undoes the last move in this folder.
 
 For a batch edit, mark the JPEGs first. Open one and press `a`, then `2`
 for Brightness. Adjust with `h` and `l`, then press `Ctrl+Shift+s` and
-`Enter` to save full-size copies beside the originals. The dialog lists
+`Enter` to overwrite the marked JPEGs. Use **Save As** (`Alt+a`) to write
+full-size copies beside the originals instead. The dialog lists
 the presets and the number of eligible photos. `Esc` stops after the
 current file. A filename filter can hide marked photos, which still count
 for batch edits and moves.
 
-To edit one photo at a time, save a copy with `s`, browse to another
+To edit one photo at a time, save with `s`, browse to another
 photo and press `Shift+a` to reuse those presets. Both methods leave crop,
 rotation and straightening specific to each photo.
 
@@ -156,8 +164,8 @@ have the same name apart from the extension. Opening a DNG or RAF directly
 reveals pairs for that folder session. To show both files by default,
 press `,` and turn off **General → Hide RAW sidecars**.
 Moving, trashing or deleting the JPEG leaves its hidden RAW twin alone.
-With GEGL enabled, `a` opens the usual edit panel and `s` saves a separate
-JPEG beside the original, for example `IMG_0001-enhanced.jpg`. The copy
+With GEGL enabled, `a` opens the usual edit panel and `s` opens Save As
+for a separate JPEG such as `IMG_0001-enhanced.jpg`. The copy
 uses the full developed resolution unless you crop it. It does not carry
 over the camera’s EXIF metadata.
 

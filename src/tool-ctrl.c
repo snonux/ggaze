@@ -773,7 +773,7 @@ _apply_crop(ToolCtrl *p_tc) {
                                  &t_from);
    const char *c_cropped =
       hints_enabled()
-         ? "Cropped — s saves a copy, u undoes, x reverts every edit"
+         ? "Cropped — s saves, Ctrl+Alt+s saves a copy, u undoes, x reverts"
          : "Cropped";
    _status(p_tc, t_new.b_crop ? c_cropped : "Crop removed (the whole image)");
    return (TRUE);
@@ -908,8 +908,9 @@ _apply_straighten(ToolCtrl *p_tc) {
 
    char *c_msg = g_strdup_printf(
       "Straightened %s%s", c_angle,
-      hints_enabled() ? " — s saves a copy, u undoes, x reverts every edit"
-                      : "");
+      hints_enabled()
+         ? " — s saves, Ctrl+Alt+s saves a copy, u undoes, x reverts"
+         : "");
    _leave(p_tc);
    enhance_ctrl_record_tool_step(p_tc->p_ec, EDIT_STEP_STRAIGHTEN, c_label,
                                  &t_from);

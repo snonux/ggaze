@@ -14,7 +14,7 @@ PNG image. For an animation you get the first frame.
 
 If you have an edit on screen, check the size in the message after
 copying. The live preview can be smaller than the original. For a
-full-resolution edit, [save a copy](08-editing.md) and open that
+full-resolution edit, [save a copy](08-editing.md#save-a-copy) and open that
 file before copying.
 
 ## Copy files to another folder

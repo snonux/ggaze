@@ -82,8 +82,9 @@ in that order. If you've already cropped and then change the angle,
 check the edges again. If the title says **crop (outside view)**,
 move the crop back onto the picture or adjust the angle before saving.
 
-Finish the active tool with `Enter` and press `s`. A single-photo
-save includes the framing. [Repeat and batch enhancement](10-batch.md)
+Finish the active tool with `Enter`. Press `s` to replace the original
+with the framed image or `Ctrl+Alt+s` to save a separate file and
+keep the full frame. Both commands include the framing. [Repeat and batch enhancement](10-batch.md)
 share the preset choices, leaving each photo’s geometry to you.
 
 [Contents](README.md) · [← Editing a photo](08-editing.md) · [Repeating an edit and working in batches →](10-batch.md)

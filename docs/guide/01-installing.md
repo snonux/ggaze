@@ -4,7 +4,8 @@
 
 If ggaze is already on your computer, [open a folder](02-first-shoot.md).
 You can follow the whole guide with a handful of JPEGs. Use copies for
-the chapters on moving and deleting files.
+the chapters on editing, moving and deleting files. Save replaces the
+photo you are editing. Save As keeps both versions.
 
 ## On Fedora
 

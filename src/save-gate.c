@@ -315,8 +315,9 @@ _save_dialog_cb(GObject *p_dlg, GAsyncResult *p_res, gpointer p_data) {
       _save_ctx_finish(p_ctx, FALSE);
       return;
    }
-   if (i_btn == 2) { /* Save: the prompt stays outstanding until it lands */
-      p_gate->p_ops->do_save(p_gate->p_host, _save_done_cb, p_ctx);
+   if (i_btn == 2 || i_btn == 3) { /* Save or Save As: the prompt stays
+                                      outstanding until it lands */
+      p_gate->p_ops->do_save(p_gate->p_host, i_btn == 3, _save_done_cb, p_ctx);
       return;
    }
    _prompt_resolved(p_gate);
@@ -378,12 +379,17 @@ _is_quit_request(const SaveGate *p_gate, const _Request *p_req) {
 static void
 _save_prompt_show(SaveGate *p_gate, const _Request *p_req) {
    GtkAlertDialog *p_dlg =
-      gtk_alert_dialog_new("Save the edited copy before leaving this image?");
+      gtk_alert_dialog_new("Save edits before leaving this image?");
+   gtk_alert_dialog_set_detail(
+      p_dlg, "Save replaces the original JPEG, PNG or WebP. Save As keeps the "
+             "original and writes a new file. Other formats require Save As.");
    /* Mnemonics: Alt+c / Alt+d / Alt+s answer without the pointer or a
     * walk with Tab (GtkAlertDialog's labels take the "_" marker). */
    static const char *const c_btns[]  = {"_Cancel (Alt+c)", "_Discard (Alt+d)",
-                                         "_Save (Alt+s)", NULL};
-   static const char *const c_quiet[] = {"_Cancel", "_Discard", "_Save", NULL};
+                                         "_Save (Alt+s)", "Save _As… (Alt+a)",
+                                         NULL};
+   static const char *const c_quiet[] = {"_Cancel", "_Discard", "_Save",
+                                         "Save _As…", NULL};
    gtk_alert_dialog_set_buttons(p_dlg, hints_enabled() ? c_btns : c_quiet);
    gtk_alert_dialog_set_default_button(p_dlg, 2);
    /* No gtk_alert_dialog_set_cancel_button() on purpose (8w0), unlike

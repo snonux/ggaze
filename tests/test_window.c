@@ -62,6 +62,7 @@
 #if GGAZE_HAVE_GEGL
 #include <gegl.h>
 
+#include "enhance-ctrl.h"
 #include "enhancer-gegl.h"
 #endif
 
@@ -1067,7 +1068,7 @@ test_jpeg_batch(void) {
    wait_for_load(p_win);
    ggtest_fire(p_win, "win.mark-all");
    ggtest_fire(p_win, "win.jpeg-export");
-   g_assert_null(ggtest_find_dialog(p_parent, "Export (Enter)"));
+   g_assert_null(ggtest_find_dialog(p_parent, "Save (Enter)"));
    ggtest_fire(p_win, "win.enhance");
    ggtest_fire(p_win, "win.enhance-2");
    ggtest_fire(p_win, "win.edit-strength-up");
@@ -1080,13 +1081,13 @@ test_jpeg_batch(void) {
    g_assert_true(ggtest_click_dialog_button(p_parent, "Cancel (Esc)"));
    g_assert_false(g_file_query_exists(p_new, NULL));
    ggtest_fire(p_win, "win.jpeg-export");
-   g_assert_true(ggtest_click_dialog_button(p_parent, "Export (Enter)"));
+   g_assert_true(ggtest_click_dialog_button(p_parent, "Save _As (Alt+a)"));
    g_assert_true(ggtest_click_dialog_button(p_parent, "Close (Esc)"));
    g_assert_true(g_file_query_exists(p_new, NULL));
    g_assert_true(g_file_query_exists(p_other, NULL));
    g_assert_false(g_file_query_exists(p_skip, NULL));
    g_assert_nonnull(
-      ggtest_find_label_prefix(GTK_WIDGET(p_win), "as plain-enhanced-2.jpg"));
+      ggtest_find_label_prefix(GTK_WIDGET(p_win), "Replace plain.jpg"));
    assert_batch_brightness(p_src, p_new, p_dir);
    char *c_contents = NULL;
    g_assert_true(
@@ -1094,6 +1095,19 @@ test_jpeg_batch(void) {
    g_assert_cmpstr(c_contents, ==, "keep");
    g_free(c_contents);
    g_assert_true(ggaze_window_enhance_is_dirty(p_win));
+   /* Save writes the same pixels back to the marked JPEGs. The
+    * rotation was excluded from the batch so it stays dirty. */
+   ggtest_fire(p_win, "win.jpeg-export");
+   g_assert_true(ggtest_click_dialog_button(p_parent, "Save (Enter)"));
+   g_assert_true(ggtest_click_dialog_button(p_parent, "Close (Esc)"));
+   GBytes *p_saved = g_file_load_bytes(p_src, NULL, NULL, NULL);
+   GBytes *p_copy  = g_file_load_bytes(p_new, NULL, NULL, NULL);
+   g_assert_true(g_bytes_equal(p_saved, p_copy));
+   g_bytes_unref(p_saved);
+   g_bytes_unref(p_copy);
+   g_assert_true(ggaze_window_enhance_is_dirty(p_win));
+   g_assert_cmpuint(enhance_ctrl_get_mask(ggaze_window_get_enhance_ctrl(p_win)),
+                    ==, 0);
    gtk_window_destroy(p_parent);
    ggtest_drain_main(250);
    g_object_unref(p_skip);

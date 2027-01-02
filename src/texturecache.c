@@ -128,6 +128,12 @@ _stamp_equal(const TextureStamp *p_a, const TextureStamp *p_b) {
 #define STAMP_KEY "ggaze-texture-stamp"
 
 gboolean
+texturecache_texture_matches(GdkTexture *p_tex, GFile *p_file) {
+   const TextureStamp *p_stamp = g_object_get_data(G_OBJECT(p_tex), STAMP_KEY);
+   return (p_stamp != NULL && texturecache_stamp_matches(p_file, p_stamp));
+}
+
+gboolean
 texturecache_same_stamp(GdkTexture *p_a, GdkTexture *p_b) {
    const TextureStamp *p_old = g_object_get_data(G_OBJECT(p_a), STAMP_KEY);
    const TextureStamp *p_new = g_object_get_data(G_OBJECT(p_b), STAMP_KEY);

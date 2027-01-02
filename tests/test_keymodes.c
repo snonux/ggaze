@@ -221,6 +221,9 @@ test_global_keys(void) {
                    "win.rotate-ccw");
    g_assert_cmpstr(shortcuts_global_action(GDK_KEY_s, GDK_CONTROL_MASK), ==,
                    "win.enhance-save");
+   g_assert_cmpstr(
+      shortcuts_global_action(GDK_KEY_s, GDK_CONTROL_MASK | GDK_ALT_MASK), ==,
+      "win.enhance-save-as");
    /* Caps Lock does not turn `c` into something else. */
    g_assert_cmpstr(shortcuts_global_action(GDK_KEY_c, GDK_LOCK_MASK), ==,
                    "win.crop");
@@ -359,7 +362,7 @@ test_hint_lines(void) {
    g_assert_cmpstr(c_panel, ==,
                    "1–8 presets  ·  j/k select  ·  Enter toggle  ·  "
                    "h/l strength  ·  c crop  ·  r straighten  "
-                   "·  [/] rotate  ·  s save copy  ·  "
+                   "·  [/] rotate  ·  s save  ·  Ctrl+Alt+s save as  ·  "
                    "x revert/restore  ·  u/Shift+u undo/redo  ·  "
                    "Space hold: original  ·  a/Esc close");
    g_free(c_panel);
@@ -498,7 +501,8 @@ test_menu_labels(void) {
       {"win.straighten", "Straighten"},
       {"win.rotate-ccw", "Rotate left"},
       {"win.rotate-cw", "Rotate right"},
-      {"win.enhance-save", "Save edited copy"},
+      {"win.enhance-save", "Save over original"},
+      {"win.enhance-save-as", "Save As…"},
       {"win.edit-revert", "Revert or restore edits"},
       {"win.edit-undo", "Undo edit"},
       {"win.edit-redo", "Redo edit"},

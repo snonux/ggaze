@@ -43,6 +43,11 @@
   </recommends>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.7.0" date="2027-01-02">
+      <description>
+        <p>Save now replaces the original photo. Use Save As to keep a separate copy, including when enhancing a batch of JPEGs.</p>
+      </description>
+    </release>
     <release version="0.6.4" date="2027-01-01">
       <description>
         <p>Press x to revert a photo and x again to restore your edits, even with the edit panel closed. The Revert button changes to Restore.</p>

@@ -123,16 +123,16 @@ runs the folder slideshow.
 With GEGL, mark JPEGs with `v` or `Ctrl+a`, open one and enable a preset
 with `a` then `1`–`8`. Press `Ctrl+Shift+s` (**Batch enhance JPEGs…** in
 `F10`). Check the photo count, skipped count and presets, then press
-`Enter`. The batch uses the active strengths, omits crop and rotation
-including straightening, and writes full-size `-enhanced` copies. With no
-marks it uses the current JPEG. Both `.jpg` and `.jpeg` qualify, regardless
-of case. Existing files are kept. `Esc` cancels or stops after the current
-file. The edit in the panel stays as it was, including any unsaved changes.
+`Enter` to replace the selected JPEGs. **Save As** (`Alt+a`) writes
+full-size `-enhanced` copies beside them. Both apply presets only.
+With no marks the current JPEG is used. `Esc` stops after this file.
+After replacement, the current photo keeps any uncommitted geometry
+and clears the presets baked into its pixels.
 
 To reuse the last presets you saved with `s` or the Save prompt in this
 window, press `Shift+a` on another image. This replaces its active presets
 and keeps its own crop, rotation and straightening. Press `u` in the panel
-to undo the change, or `s` to save a copy.
+to undo the change, or `Ctrl+Alt+s` to save a copy.
 
 Builds with LibRaw and GEGL offer **Export RAW to JPEG…** in `F10`.
 
@@ -281,7 +281,7 @@ the table in `shortcuts.c` binds is not written here.
 | `0`, `Ctrl+0`, `keypad 0` | zoom fit ↔ 100% (large) / reset thumbnail size (grid) — nothing else, in every mode |
 | `Space`        | hold to compare original vs modified (large, enhance; a colour-managed preview compares against the managed original) |
 | `f` / `F11`    | toggle fullscreen |
-| `s` / `Ctrl+s` | save an edited copy (GEGL); no auto-save |
+| `s` / `Ctrl+s` | replace the original photo (GEGL) |
 | `Ctrl+e` | export marked DNG and RAF images to JPEG, or the current RAW with no marks ([Batch JPEG export](#batch-jpeg-export), LibRaw and GEGL) |
 | `Shift+s` / `F5` | start / stop slideshow (large view; any navigation key, a swipe and a navigate-mode wheel notch stop it) |
 | `i`            | show / hide the info card (hides itself after 5 s; follows `h` / `l` while it is up) |
@@ -301,6 +301,7 @@ the table in `shortcuts.c` binds is not written here.
 | `c`            | crop tool (GEGL; opens the edit panel first): rectangle overlay; `Enter` applies, `Esc` cancels — see "Crop, straighten & rotate tools" |
 | `r`            | straighten tool (GEGL; opens the edit panel first): horizon drag / `h` `l` nudge ±0.5°, `a` auto-crop; `Enter` / `Esc` |
 | `]` / `[`      | rotate 90° clockwise / counter-clockwise (GEGL, one-shot; opens the edit panel first; repeat for 180°/270°) |
+| `Ctrl+Alt+s` | Save As a new JPEG, PNG or WebP, keeping the original |
 | `x`            | revert every edit in large view, press again to restore, with the panel open or closed |
 | `u` / `Ctrl+z` | undo the last `d` / `m` (restore from `.Trash` or move back); press again to walk back through the earlier `d`s, newest first — **with the edit panel open and on screen, undo the last edit step instead** (see "Undo / redo of edit steps") |
 | `Shift+u` / `Ctrl+Shift+z` | redo the edit step undone last (edit panel open, large view only; elsewhere nothing) |
@@ -358,7 +359,7 @@ along the bottom of the large view listing exactly that mode's live keys,
 e.g.
 
 ```
-Edit   1–8 presets · j/k select · Enter toggle · h/l strength · c crop · r straighten · [/] rotate · s save copy · x revert · u/Shift+u undo/redo · Space hold: original · a/Esc close
+Edit   1–8 presets · j/k select · Enter toggle · h/l strength · c crop · r straighten · [/] rotate · s save · Ctrl+Alt+s save as · x revert/restore · u/Shift+u undo/redo · Space hold: original · a/Esc close
 Crop   h/j/k/l move · Shift+h/j/k/l grow · Ctrl+h/j/k/l shrink · a aspect · Enter apply · Esc cancel
 ```
 
@@ -760,16 +761,16 @@ image updates the histogram as soon as the new texture is available.
     tooltips: crop `c`, straighten `r`, rotate left `[`, rotate right `]`
     (the same actions as the keys).
   - **Save state and actions** — one line saying *No edits yet*, *Unsaved
-    edits · original kept* or *Saved as …*, and *Saving
+    edits* or *Saved as …*, and *Saving
     IMG_0001-enhanced.jpg…* for as long as an export runs (2o4; an export
     is finished even if the window is closed over it, docs/gegl.md) —
     followed by *· rendering…*
     while a preview render has been pending for more than 300 ms (8l2;
     a *Rendering…* pill with a spinner also shows over the top of the
     view, with or without the panel, and both go when the render lands,
-    fails or is superseded) — then **Save copy** `s` (naming
-    the file it will write, `as IMG_0001-enhanced.jpg`) beside **Revert**
-    `x`, and under them **Undo** `u` and **Redo** `Shift+u`, each
+    fails or is superseded) — then **Save** `s` (naming
+    the file it will write, `Replace IMG_0001.jpg`) beside **Revert**
+    `x`, then **Save As** (`Ctrl+Alt+s`), **Undo** `u` and **Redo** `Shift+u`, each
     insensitive while there is nothing to undo / redo.
 
   Example:
@@ -789,9 +790,10 @@ image updates the histogram as soon as the new texture is available.
   [thumb] Punch  j/k · Enter  1.3
   TRANSFORM
   [✂ c] [⟳ r] [↶ [] [↷ ]]
-  Unsaved edits · original kept
-  [⤓ Save copy   s] [⟲ Revert x]
-     as IMG_0001-enhanced.jpg
+  Unsaved edits
+  [⤓ Save   s] [⟲ Revert x]
+     Replace IMG_0001.jpg
+  [Save As… Ctrl+Alt+s]
   [↶ Undo      u] [↷ Redo Shift+u]
   ```
   While the panel is open the key-hint bar under the image lists its keys
@@ -936,17 +938,14 @@ image updates the histogram as soon as the new texture is available.
   worker); the UI stays responsive while GEGL processes, and a newer
   toggle/navigation/discard supersedes a still-in-flight one (last-write-wins
   — its result is dropped when it lands).
-- **`s` / `Ctrl+s`** (or the panel's *Save copy* button, or menu *Save
-  edited copy*) writes the enhanced result to `<name>-enhanced.<ext>`, or
-  `<name>-enhanced-1.<ext>`, `-2`, … if that name is already taken (same
-  collision convention as the move popup) — the **original is never
-  touched**. JPEG, PNG and WebP keep their extension. DNG and RAF produce
-  a JPEG, as in `IMG_0001.DNG` → `IMG_0001-enhanced.jpg`. ggaze **never
-  auto-saves**. After a successful save, the preview stays on screen and
-  moving on no longer prompts. Press `s` again to export another numbered
-  copy. Changing the enabled presets, their strengths or the transform
-  makes the preview unsaved. Returning to the exact combination on disk
-  restores the saved state.
+- **Save** (`s` / `Ctrl+s`) renders the current photo and replaces
+  the original still JPEG, PNG or WebP. Successful replacement clears
+  edit history and reloads the saved pixels. Other extensions, including
+  RAW files, open Save As.
+- **Save As** (`Ctrl+Alt+s`) offers a new `-enhanced` filename with a
+  numeric suffix if needed. The chooser accepts a new local JPEG, PNG
+  or WebP name. The preview stays on screen and counts as saved while
+  it matches the exported state. Save still targets the source photo.
 - **Dirty state + prompt on navigate:** an active enhance preview that has
   not been exported since its last change is "dirty". Navigating to another image (`h`/`l`/`g`/`G`/scroll),
   picking a different image in the grid (double-click/Enter, middle-click
@@ -955,7 +954,8 @@ image updates the histogram as soon as the new texture is available.
   trashing/deleting/moving the current file (`d`/`D`/`m`), opening a
   different file/folder (`o`, drag-and-drop, `F10` → Open image), or quitting —
   either via `q` **or** the window manager's close button / Alt+F4 —
-  with a dirty preview prompts **Save** (export the copy, then proceed),
+  with a dirty preview prompts **Save** (replace and proceed),
+  **Save As** (choose a new file and proceed),
   **Discard** (drop the preview, proceed), or **Cancel** (stay). If the
   export **fails** (read-only folder, full disk, ...), Save behaves like
   Cancel plus an error message: the preview is kept and nothing proceeds, so
@@ -1044,7 +1044,7 @@ While a tool is up the key-hint bar under the image lists its keys.
     grabs nothing, so the gesture cannot go on once the preview is back.
   - While the tool is open the image is shown **without** its crop so the
     rectangle can be adjusted — but the crop already applied still counts:
-    `s` inside the tool exports the cropped copy and navigating away still
+    `s` inside the tool saves the crop and navigating away still
     prompts for it. A saved crop stays saved through `c` / `Esc`.
 - **`r` → straighten tool:** level the horizon; a grid overlay helps.
   - Mouse: drag a line along the horizon; the image rotates to level it
@@ -1129,12 +1129,12 @@ the edit on the right. Release to return to the full edit.
 Hotkeys are not hidden — each is printed on the element it triggers:
 
 - **Menu items** show their keys beside the action name. For example,
-  *Copy* lists `y` and `Ctrl+c`, and *Save edited copy* lists `s` and
+  *Copy* lists `y` and `Ctrl+c`, and *Save over original* lists `s` and
   `Ctrl+s`. The `?` help gives longer descriptions.
 - **Header-bar buttons** show a key beside the icon and all bindings
   in the tooltip.
 - In the unsaved edit dialog use `Alt+c` to cancel, `Alt+d` to discard
-  or `Alt+s` to save a copy. Confirmation dialogs show `Alt+d` for delete
+  `Alt+s` to replace or `Alt+a` to save a copy. Confirmation dialogs show `Alt+d` for delete
   and `Alt+e` for empty trash.
 - In Preferences use `Ctrl+1` for General and `Ctrl+2` for Commands.
   In Commands, `Alt+1` through `Alt+3` add a destination, program or script.
@@ -1148,7 +1148,7 @@ Hotkeys are not hidden — each is printed on the element it triggers:
 - **Popup** entries (move / open-in / scripts) and the edit panel's
   preset cards lead with the hotkey: `1  irregular ninja`, `1  GIMP`,
   `1  usbimport`, `1  Auto-fix`; the panel's other buttons carry a key
-  badge (`✂ c`, `Save copy   s`, `Revert   x`, `a/Esc ✕`).
+  badge (`✂ c`, `Save   s`, `Revert   x`, `a/Esc ✕`).
 - **Key-hint bar**: while the edit panel or a tool is active, a bar under
   the image lists that mode's live keys (see "Edit modes and the key-hint
   bar").
@@ -1176,7 +1176,7 @@ click, each labelled with its keys. The menu includes Open image, Open
 folder, Export RAW to JPEG, Refresh folder, Back one step, Back / parent folder · Copy,
 Move, Open in external program, Run script, Edit panel, Batch enhance JPEGs,
 Repeat last saved presets, Crop, Straighten,
-Rotate left / right, Save edited copy, Revert or restore edits, Undo / Redo edit
+Rotate left / right, Save over original, Save As, Revert or restore edits, Undo / Redo edit
 · Direct moves to the first nine configured destinations by name
 · Trash, Delete permanently,
 Undo, Empty Trash · First / Last image, Mark / unmark or keep range, Mark range, Mark all,

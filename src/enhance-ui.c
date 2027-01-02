@@ -337,7 +337,7 @@ _build_save(EnhanceUIWidgets *p_out) {
    char      *c_keys = shortcuts_hint_keys_for_action("win.enhance-save");
    GtkWidget *p_col  = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
    gtk_box_append(GTK_BOX(p_col), _button_content("document-save-symbolic",
-                                                  "Save copy", c_keys, NULL));
+                                                  "Save", c_keys, NULL));
    g_free(c_keys);
    GtkWidget *p_target = _line_label(NULL, PANGO_ELLIPSIZE_MIDDLE);
    gtk_widget_add_css_class(p_target, "caption");
@@ -368,7 +368,7 @@ _build_history(EnhanceUIWidgets *p_out) {
    return (p_row);
 }
 
-/* The Actions: the one-line save state, then Save copy and Revert side by
+/* The Actions: the one-line save state, then Save and Revert side by
  * side, then Undo / Redo. Pinned below the card scroller: "how do I keep
  * (or drop, or step back from) this" must never be what scrolled away.
  * Revert shows a "revert" icon now that the undo arrow is Undo's. */
@@ -387,6 +387,11 @@ _build_actions(GtkWidget *p_box, EnhanceUIWidgets *p_out) {
    gtk_box_append(GTK_BOX(p_row),
                   _actionable("win.edit-revert", p_content, NULL));
    gtk_box_append(GTK_BOX(p_box), p_row);
+   GtkWidget *p_as = _action_button("document-save-as-symbolic", "Save As…",
+                                    "win.enhance-save-as");
+   gtk_box_append(GTK_BOX(p_box), p_as);
+   g_object_bind_property(p_out->p_save_btn, "sensitive", p_as, "sensitive",
+                          G_BINDING_SYNC_CREATE);
    gtk_box_append(GTK_BOX(p_box), _build_history(p_out));
 }
 
@@ -418,7 +423,7 @@ _build_title_row(void) {
 /* The panel root: a narrow vertical column with the panel's margins. */
 static GtkWidget *
 _panel_root(void) {
-   GtkWidget *p_panel = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+   GtkWidget *p_panel = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
    gtk_widget_set_margin_start(p_panel, 8);
    gtk_widget_set_margin_end(p_panel, 8);
    gtk_widget_set_margin_top(p_panel, 6);
@@ -487,7 +492,7 @@ enhance_ui_set_save_state(GtkWidget *p_state, GtkWidget *p_save_btn,
       c_text = c_saved != NULL ? g_strdup_printf("Saved as %s", c_saved)
                                : g_strdup("Saved");
    } else {
-      c_text = g_strdup("Unsaved edits · original kept");
+      c_text = g_strdup("Unsaved edits");
    }
    if (b_rendering) {
       char *c_busy = g_strconcat(c_text, " · rendering…", NULL);
@@ -532,8 +537,8 @@ enhance_ui_scroll_to_row(GtkWidget *p_scroll, GtkWidget *p_row) {
 void
 enhance_ui_set_save_target(GtkWidget *p_target, const char *c_name) {
    g_return_if_fail(GTK_IS_LABEL(p_target));
-   char *c_text =
-      c_name != NULL ? g_strdup_printf("as %s", c_name) : g_strdup("");
+   char *c_text = c_name != NULL ? g_strdup_printf("Replace %s", c_name)
+                                 : g_strdup("Save As…");
    gtk_label_set_text(GTK_LABEL(p_target), c_text);
    /* The label middle-ellipsizes a long name; the tooltip has all of it. */
    gtk_widget_set_tooltip_text(p_target, c_name);

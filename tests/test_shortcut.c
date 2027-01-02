@@ -448,6 +448,8 @@ test_photo_help(void) {
    g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "Esc"));
    gtk_editable_set_text(p_query, "repeat enhancement");
    g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "Shift+a"));
+   gtk_editable_set_text(p_query, "save as copy");
+   g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "Ctrl+Alt+s"));
    gtk_editable_set_text(p_query, "original unsaved closed");
    g_assert_nonnull(find_visible(p_root, GTK_TYPE_LABEL, "x"));
    gtk_editable_set_text(p_query, "revert restore");
@@ -619,7 +621,7 @@ test_help_window_from_table(void) {
 #endif
 #endif
 #if GGAZE_HAVE_GEGL
-   u_rows += 31 + 3 + 2 + 4; /* edits, save prompt, settings, JPEG batch */
+   u_rows += 32 + 4 + 2 + 5; /* edits, save prompt, settings, JPEG batch */
    u_rows += 3;              /* compare and tool gestures */
 #endif
 #if GGAZE_HAVE_VIDEO

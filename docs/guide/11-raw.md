@@ -39,8 +39,8 @@ depends on the version installed.
 ## Make a JPEG from one RAW
 
 With GEGL available, press `a` and [edit as usual](08-editing.md).
-Crop if you wish. Press `s` to make `DSCF0162-enhanced.jpg` beside
-the original. The camera JPEG stays where it is. Keep the original
+Crop if you wish. Press `s` to open **Save As**. Accept the suggested
+`DSCF0162-enhanced.jpg` beside the RAW or choose a new name. The camera JPEG stays where it is. Keep the original
 if you need the camera’s EXIF information. The copy leaves it out.
 
 ## Develop a whole shoot

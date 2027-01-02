@@ -960,7 +960,7 @@ _save_report(EnhanceCtrl *p_ctrl, GFile *p_out, gboolean b_ok,
    if (b_ok) {
       c_msg = g_strdup_printf("Saved %s", c_saved);
    } else {
-      c_msg = g_strdup_printf("Saving the copy failed: %s",
+      c_msg = g_strdup_printf("Save failed: %s",
                               p_err != NULL ? p_err->message : "?");
       g_warning("ggaze: %s", c_msg);
    }
@@ -1002,6 +1002,7 @@ typedef struct {
    GFile            *p_out;     /* owned */
    GPtrArray        *p_presets; /* ref to the original rows for Repeat */
    TextureStamp      t_source;
+   gboolean          b_tool; /* a tool was open at the save prompt */
    guint32           u_mask;
    gdouble           d_strength[GGAZE_ENHANCE_MAX_PRESETS];
    Transform         t_xf;
@@ -1130,6 +1131,38 @@ _record_repeat(EnhanceCtrl *p_ctrl, const _SaveReq *p_req) {
    }
 }
 
+/* A committed replacement becomes the new base. Forget every reference
+ * to the old pixels before loading it. Batch JPEGs bake in only presets,
+ * so keep any outstanding geometric edit on the current photo. */
+void
+enhance_ctrl_replaced(EnhanceCtrl *p_ctrl, GFile *p_src, gboolean b_batch) {
+   if (_disposed(p_ctrl) || p_ctrl->p_enhance_file == NULL ||
+       !g_file_equal(p_src, p_ctrl->p_enhance_file)) {
+      return;
+   }
+   Transform t_keep = p_ctrl->t_xf;
+   p_ctrl->p_ops->abandon_tool(p_ctrl->p_host);
+   g_clear_object(&p_ctrl->p_enhance_file);
+   enhance_ctrl_nav_changed(p_ctrl);
+   _load_current(p_ctrl);
+   if (b_batch && !transform_is_identity(&t_keep)) {
+      enhance_ctrl_set_transform(p_ctrl, &t_keep);
+   }
+   _sync_panel(p_ctrl);
+   _update_header(p_ctrl);
+}
+
+static gboolean
+_same_edit(const EnhanceCtrl *p_ctrl, const _SaveReq *p_req) {
+   return (
+      /* A new crop draft lives in the tool, outside the transform. */
+      (!p_ctrl->b_step_base || p_req->b_tool) &&
+      p_req->u_list_gen == p_ctrl->u_list_gen &&
+      p_req->u_mask == p_ctrl->u_enhance_mask &&
+      _strengths_equal(p_req->d_strength, p_ctrl->d_strength, p_req->u_mask) &&
+      transform_equal(&p_req->t_xf, &p_ctrl->t_xf));
+}
+
 /* A finished export, on a live controller: it leaves the "Saving" line,
  * is reported, and records the pair it wrote as the saved one; the preview
  * is then saved iff the state still is (or comes back to) that pair -- a
@@ -1143,15 +1176,16 @@ static void
 _save_landed(EnhanceCtrl *p_ctrl, const _SaveReq *p_req, gboolean b_ok,
              const GError *p_err) {
    _saving_remove(p_ctrl, p_req->p_out);
-   _save_report(p_ctrl, p_req->p_out, b_ok, p_err);
-   if (b_ok && _save_is_the_saved_state(p_ctrl, p_req)) {
+   if (b_ok && g_file_equal(p_req->p_src, p_req->p_out)) {
+      enhance_ctrl_replaced(p_ctrl, p_req->p_src, FALSE);
+   } else if (b_ok && _save_is_the_saved_state(p_ctrl, p_req)) {
       _record_saved(p_ctrl, p_req);
    }
    if (b_ok) {
       _record_repeat(p_ctrl, p_req);
    }
    _sync_panel(p_ctrl); /* "Saving …" goes, whatever the outcome */
-   /* The reserved name is on disk now, or free again: -1, -2 ... */
+   _save_report(p_ctrl, p_req->p_out, b_ok, p_err);
    enhance_ctrl_refresh_save_target(p_ctrl);
 }
 
@@ -1164,17 +1198,30 @@ _save_done_cb(GObject *p_src, GAsyncResult *p_res, gpointer p_data) {
    _SaveReq    *p_req  = (_SaveReq *)p_data;
    EnhanceCtrl *p_ctrl = p_req->p_ctrl;
    GError      *p_err  = NULL;
-   gboolean     b_ok   = enhancer_export_chain_finish(p_res, &p_err);
+   /* finish publishes a staged replacement. A newer edit must neither
+    * disappear nor be applied a second time to an already edited base. */
+   gboolean b_changed = !_disposed(p_ctrl) &&
+                        g_file_equal(p_req->p_src, p_req->p_out) &&
+                        p_ctrl->p_enhance_file != NULL &&
+                        g_file_equal(p_req->p_src, p_ctrl->p_enhance_file) &&
+                        !_same_edit(p_ctrl, p_req);
+   gboolean b_ok = !b_changed && enhancer_export_chain_finish(p_res, &p_err);
    if (p_ctrl->p_save_reqs != NULL) { /* NULL: disposed meanwhile */
       g_ptr_array_remove(p_ctrl->p_save_reqs, p_req);
    }
    if (!_disposed(p_ctrl)) {
-      _save_landed(p_ctrl, p_req, b_ok, p_err);
+      if (b_changed) {
+         _saving_remove(p_ctrl, p_req->p_out);
+         _sync_panel(p_ctrl);
+         _show_status(p_ctrl,
+                      "The edit changed while saving — original unchanged");
+      } else {
+         _save_landed(p_ctrl, p_req, b_ok, p_err);
+      }
    } else if (!b_ok) {
       /* The window is gone and with it the status line: a copy that could
        * not be written must not vanish without a trace. */
-      g_warning("ggaze: saving the edited copy failed: %s",
-                p_err != NULL ? p_err->message : "?");
+      g_warning("ggaze: save failed: %s", p_err != NULL ? p_err->message : "?");
    }
    if (p_req->fn_done != NULL) {
       /* "Saved" is a go-ahead for the caller's continuation (the save
@@ -1203,6 +1250,7 @@ _save_req_new(EnhanceCtrl *p_ctrl, GFile *p_out, EnhanceSaveDoneFn fn_done,
    p_req->p_out    = p_out;
    p_req->u_mask   = p_ctrl->u_enhance_mask;
    p_req->t_xf     = p_ctrl->t_xf;
+   p_req->b_tool   = p_ctrl->b_step_base;
    p_req->p_presets =
       g_ptr_array_ref((GPtrArray *)enhance_ctrl_get_presets(p_ctrl));
    texturecache_stamp_read(p_req->p_src, &p_req->t_source);
@@ -1243,14 +1291,6 @@ _save_launch(EnhanceCtrl *p_ctrl, _SaveReq *p_req) {
       p_ctrl); /* the next save gets the name after it */
 }
 
-/* Export the previewed image with the enabled-preset chain to a non-colliding
- * "<stem>-enhanced[-<n>].<ext>" in the same folder, in a worker. The original
- * file is never touched: the worker reads it (enhancer_load) and writes only
- * to the freshly computed destination, whose name is RESERVED from here to
- * the export's end (enhancer_export_reserve_dest: the file itself appears
- * only when it is complete, so a second save while this one runs must be
- * told the name is taken). The subject is p_enhance_file, the file the
- * preview belongs to -- see enhance_ctrl_can_save. */
 /* The export in flight that is writing exactly the state on screen --
  * same image, same preset rows, same mask, strengths and transform -- or
  * NULL. The newest first: that is the one whose landing makes the screen
@@ -1261,11 +1301,8 @@ _same_state_in_flight(const EnhanceCtrl *p_ctrl) {
    for (guint u = (p_reqs != NULL) ? p_reqs->len : 0; u > 0; u--) {
       _SaveReq *p_req = (_SaveReq *)g_ptr_array_index(p_reqs, u - 1);
       if (g_file_equal(p_req->p_src, p_ctrl->p_enhance_file) &&
-          p_req->u_list_gen == p_ctrl->u_list_gen &&
-          p_req->u_mask == p_ctrl->u_enhance_mask &&
-          _strengths_equal(p_req->d_strength, p_ctrl->d_strength,
-                           p_req->u_mask) &&
-          transform_equal(&p_req->t_xf, &p_ctrl->t_xf) &&
+          g_file_equal(p_req->p_out, p_req->p_src) &&
+          _same_edit(p_ctrl, p_req) &&
           texturecache_stamp_matches(p_req->p_src, &p_req->t_source)) {
          return (p_req);
       }
@@ -1300,22 +1337,32 @@ _join_save_in_flight(EnhanceCtrl *p_ctrl, EnhanceSaveDoneFn fn_done,
 }
 
 void
-enhance_ctrl_save_async(EnhanceCtrl *p_ctrl, EnhanceSaveDoneFn fn_done,
-                        gpointer p_done_data) {
+enhance_ctrl_save_async(EnhanceCtrl *p_ctrl, GFile *p_dest,
+                        EnhanceSaveDoneFn fn_done, gpointer p_done_data) {
    g_return_if_fail(p_ctrl != NULL);
+   const char *c_error = NULL;
+   GFile      *p_out   = NULL;
    if (!enhance_ctrl_can_save(p_ctrl)) {
-      _show_status(p_ctrl, "Nothing to save \u2014 no edits yet");
-      if (fn_done != NULL) {
-         fn_done(FALSE, p_done_data);
+      c_error = "Nothing to save — no edits yet";
+   } else if (p_dest != NULL) {
+      if (enhancer_export_reserve_file(p_dest)) {
+         p_out = g_object_ref(p_dest);
+      } else {
+         c_error = "Save As needs a new local filename";
       }
+   } else if (p_ctrl->b_step_base && fn_done == NULL) {
+      c_error = "Apply or cancel the current tool before replacing the photo";
+   } else if (_join_save_in_flight(p_ctrl, fn_done, p_done_data)) {
       return;
+   } else if (p_ctrl->p_orig_tex != NULL &&
+              !texturecache_texture_matches(p_ctrl->p_orig_tex,
+                                            p_ctrl->p_enhance_file)) {
+      c_error = "Original changed — reload before saving";
+   } else {
+      p_out = g_object_ref(p_ctrl->p_enhance_file);
    }
-   if (_join_save_in_flight(p_ctrl, fn_done, p_done_data)) {
-      return;
-   }
-   GFile *p_out = enhancer_export_reserve_dest(p_ctrl->p_enhance_file);
-   if (p_out == NULL) {
-      _show_status(p_ctrl, "Saving the copy failed: no free file name");
+   if (c_error != NULL) {
+      _show_status(p_ctrl, c_error);
       if (fn_done != NULL) {
          fn_done(FALSE, p_done_data);
       }
@@ -1411,12 +1458,7 @@ _sync_history(EnhanceCtrl *p_ctrl) {
    }
 }
 
-/* Name the file the next Save would write under the Save button: the
- * export's own non-colliding destination for the current file
- * (enhancer_export_dest_for), so what the button promises is what `s`
- * writes. It probes the folder for a free name, so it runs only when that
- * can change -- the panel opening, another file, a save landing -- not on
- * every state change. A no-op while the panel is closed. */
+/* Show what Save will replace before the user presses it. */
 void
 enhance_ctrl_refresh_save_target(EnhanceCtrl *p_ctrl) {
    g_return_if_fail(p_ctrl != NULL);
@@ -1424,11 +1466,18 @@ enhance_ctrl_refresh_save_target(EnhanceCtrl *p_ctrl) {
       return;
    }
    GFile *p_cur  = _current_file(p_ctrl);
-   GFile *p_dest = p_cur != NULL ? enhancer_export_dest_for(p_cur) : NULL;
-   char  *c_name = p_dest != NULL ? pathutil_display_basename(p_dest) : NULL;
+   char  *c_name = p_cur != NULL && enhancer_can_replace(p_cur)
+                      ? pathutil_display_basename(p_cur)
+                      : NULL;
    enhance_ui_set_save_target(p_ctrl->p_save_target, c_name);
    g_free(c_name);
-   g_clear_object(&p_dest);
+}
+
+GFile *
+enhance_ctrl_save_suggestion(EnhanceCtrl *p_ctrl) {
+   return (enhance_ctrl_can_save(p_ctrl)
+              ? enhancer_export_dest_for(p_ctrl->p_enhance_file)
+              : NULL);
 }
 
 /* --- the managed original (hold-Space on a colour-managed render) -------- */
@@ -1559,10 +1608,11 @@ _apply_landed(EnhanceCtrl *p_ctrl, const _Req *p_req, GdkTexture *p_tex,
    if (p_req->b_hint) {
       /* Without the panel nothing on screen says how to compare or keep
        * the result; say it once, when the first preview of a file lands. */
-      _show_status(p_ctrl, hints_enabled()
-                              ? "Edited preview — hold Space to compare, "
-                                "s saves a copy, a shows the presets"
-                              : "Edited preview");
+      _show_status(p_ctrl,
+                   hints_enabled()
+                      ? "Edited preview — hold Space to compare, "
+                        "s saves, Ctrl+Alt+s saves a copy, a shows the presets"
+                      : "Edited preview");
    }
    /* A scaled-preview warning at manual zoom takes priority. */
    _show_texture(p_ctrl, p_tex);

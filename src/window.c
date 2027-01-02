@@ -1979,7 +1979,7 @@ _proceed_slideshow_start(gpointer p_data) {
  * through the save gate: over an unsaved edit it asks Save / Discard /
  * Cancel like every other way of leaving the image. It used to start at
  * once, and the first tick threw the edit and its undo history away --
- * Shift+s is one slip from `s`, "save a copy". (The auto-advance of a
+ * Shift+s is one slip from `s`, "save". (The auto-advance of a
  * RUNNING slideshow still discards silently: nobody is there to answer.) */
 static void
 _action_slideshow(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
@@ -2033,10 +2033,12 @@ _back_enhance_step(GgazeWindow *p_win) {
    if (_get_view(p_win) == GGAZE_VIEW_LARGE &&
        enhance_ctrl_close(p_win->p_enhance_ctrl)) {
       if (enhance_ctrl_is_active(p_win->p_enhance_ctrl)) {
-         _show_status(p_win, !hints_enabled()
-                                ? "Edit kept"
-                                : "Edit panel closed — the edit is kept "
-                                  "(s saves a copy, a reopens the panel)");
+         _show_status(
+            p_win,
+            !hints_enabled()
+               ? "Edit kept"
+               : "Edit panel closed — the edit is kept "
+                 "(s saves, Ctrl+Alt+s saves a copy, a reopens the panel)");
       }
       return (TRUE);
    }
@@ -2454,21 +2456,82 @@ _action_panel_op(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
    }
 }
 
-/* win.enhance-save (keys 's' / Ctrl+S, and the panel's Save button): export
- * the current image with the enabled-preset chain to a non-colliding
- * <stem>-enhanced[-<n>].<ext>. Never overwrites the original or an existing
- * enhanced copy; on success the preview counts as saved, so moving on no
- * longer prompts for it. No-op (with a status line) when no preset is
- * enabled. */
+/* Save As captures the photo, not just the window. A monitor can move
+ * the cursor while the chooser is open, including over a pending gate. */
+typedef struct {
+   GgazeWindow      *p_win;
+   GFile            *p_src;
+   EnhanceSaveDoneFn fn_done;
+   gpointer          p_data;
+} SaveAsRequest;
+
 static void
-_action_enhance_save(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
-   (void)p_a;
-   (void)p_v;
-   GgazeWindow *p_win = GGAZE_WINDOW(p_data);
-   if (!_require_folder(p_win)) {
+_save_as_cb(GObject *p_src, GAsyncResult *p_res, gpointer p_data) {
+   SaveAsRequest *p_req = p_data;
+   GgazeWindow   *p_win = p_req->p_win;
+   GError        *p_err = NULL;
+   GFile         *p_out =
+      gtk_file_dialog_save_finish(GTK_FILE_DIALOG(p_src), p_res, &p_err);
+   GFile *p_cur = p_win->b_disposed ? NULL : _ec_current_file(p_win);
+   if (p_out != NULL && p_cur != NULL && g_file_equal(p_cur, p_req->p_src)) {
+      enhance_ctrl_save_async(p_win->p_enhance_ctrl, p_out, p_req->fn_done,
+                              p_req->p_data);
+   } else {
+      if (!p_win->b_disposed && p_out != NULL) {
+         _show_status(p_win, "Photo changed — Save As cancelled");
+      } else if (!p_win->b_disposed && p_err != NULL &&
+                 !g_error_matches(p_err, GTK_DIALOG_ERROR,
+                                  GTK_DIALOG_ERROR_DISMISSED)) {
+         _show_status(p_win, p_err->message);
+      }
+      if (p_req->fn_done != NULL) {
+         p_req->fn_done(FALSE, p_req->p_data);
+      }
+   }
+   g_clear_error(&p_err);
+   g_clear_object(&p_out);
+   g_object_unref(p_req->p_src);
+   g_object_unref(p_win);
+   g_free(p_req);
+}
+
+static void
+_save_photo(GgazeWindow *p_win, gboolean b_as, EnhanceSaveDoneFn fn_done,
+            gpointer p_data) {
+   EnhanceCtrl *p_ctrl = p_win->p_enhance_ctrl;
+   GFile       *p_cur  = _ec_current_file(p_win);
+   if (!enhance_ctrl_can_save(p_ctrl) || p_cur == NULL ||
+       (!b_as && enhancer_can_replace(p_cur))) {
+      enhance_ctrl_save_async(p_ctrl, NULL, fn_done, p_data);
       return;
    }
-   enhance_ctrl_save_async(p_win->p_enhance_ctrl, NULL, NULL);
+   SaveAsRequest *p_req = g_new0(SaveAsRequest, 1);
+   p_req->p_win         = g_object_ref(p_win);
+   p_req->p_src         = g_object_ref(p_cur);
+   p_req->fn_done       = fn_done;
+   p_req->p_data        = p_data;
+   GtkFileDialog *p_dlg = gtk_file_dialog_new();
+   gtk_file_dialog_set_title(p_dlg, "Save As — new JPEG, PNG or WebP");
+   gtk_file_dialog_set_accept_label(p_dlg, "Save As");
+   GFile *p_name = enhance_ctrl_save_suggestion(p_ctrl);
+   if (p_name != NULL) {
+      gtk_file_dialog_set_initial_file(p_dlg, p_name);
+      g_object_unref(p_name);
+   }
+   gtk_file_dialog_save(p_dlg, GTK_WINDOW(p_win), NULL, _save_as_cb, p_req);
+   g_object_unref(p_dlg);
+}
+
+static void
+_action_enhance_save(GSimpleAction *p_a, GVariant *p_v, gpointer p_data) {
+   (void)p_v;
+   GgazeWindow *p_win = GGAZE_WINDOW(p_data);
+   if (!_require_folder(p_win) || _modal_dialog_outstanding(p_win)) {
+      return;
+   }
+   gboolean b_as =
+      g_str_equal(g_action_get_name(G_ACTION(p_a)), "enhance-save-as");
+   _save_photo(p_win, b_as, NULL, NULL);
 }
 
 /* A batch can take the name shown under Save. Refresh once when the
@@ -2756,7 +2819,7 @@ _space_released_cb(GtkEventControllerKey *p_c, guint u_keyval, guint u_kc,
 
 /* The one handler behind every edit action in this build: a (the panel),
  * x (revert), the menu's edit undo / redo, c / r / [ / ] (the tools are
- * GEGL operations too) and s (save the edited copy). The actions exist in
+ * GEGL operations too) and s (save the edit). The actions exist in
  * every build so the key table's rows resolve; here each of them can only
  * say why nothing happens. They were nine functions with this one body
  * (1p4). */
@@ -4113,6 +4176,7 @@ static const GActionEntry ACTIONS[] = {
    {.name = "raw-export", .activate = _action_batch_export},
 #endif
    {.name = "enhance-save", .activate = _action_enhance_save},
+   {.name = "enhance-save-as", .activate = _action_enhance_save},
    {.name = "edit-revert", .activate = _action_edit_revert},
    {.name = "edit-undo", .activate = _action_edit_undo},
    {.name = "edit-redo", .activate = _action_edit_redo},
@@ -4178,7 +4242,7 @@ _drop_leave_cb(GtkDropTarget *p_t, gpointer p_data) {
  * ever firing for the new file. Both controllers are told on every call
  * and decide for themselves. "changed" fires for every navigator rescan,
  * not only an actual move to a different current file -- notably,
- * win.enhance-save writes the "-enhanced" copy into the SAME live-monitored
+ * Save As can write the "-enhanced" copy into the SAME live-monitored
  * folder, whose GFileMonitor then schedules a debounced rescan that
  * re-emits "changed" a few hundred ms later even though navigator.current
  * never moved. The enhance controller's nav_changed resets only on an
@@ -5394,7 +5458,8 @@ _sg_save_landed(gboolean b_ok, gpointer p_data) {
  * the very same state again, to X-enhanced-1.jpg (6o4). The status line
  * already names the copy ("Saved ..."), so nothing is said over it. */
 static void
-_sg_do_save(gpointer p_host, SaveGateSaveDoneFn fn_done, gpointer p_done_data) {
+_sg_do_save(gpointer p_host, gboolean b_as, SaveGateSaveDoneFn fn_done,
+            gpointer p_done_data) {
    GgazeWindow *p_win = GGAZE_WINDOW(p_host);
    if (!enhance_ctrl_can_save(p_win->p_enhance_ctrl)) {
       _show_status(p_win, "Nothing to save \u2014 the preview is gone");
@@ -5409,7 +5474,7 @@ _sg_do_save(gpointer p_host, SaveGateSaveDoneFn fn_done, gpointer p_done_data) {
    p_gs->p_win       = p_win; /* kept alive by the gate's own context */
    p_gs->fn_done     = fn_done;
    p_gs->p_done_data = p_done_data;
-   enhance_ctrl_save_async(p_win->p_enhance_ctrl, _sg_save_landed, p_gs);
+   _save_photo(p_win, b_as, _sg_save_landed, p_gs);
 }
 
 static void
@@ -5420,8 +5485,10 @@ _sg_discard(gpointer p_host) {
 /* Without GEGL is_dirty is always FALSE, so the gate never prompts and these
  * are never called -- stubs that keep the ops table whole in every build. */
 static void
-_sg_do_save(gpointer p_host, SaveGateSaveDoneFn fn_done, gpointer p_done_data) {
+_sg_do_save(gpointer p_host, gboolean b_as, SaveGateSaveDoneFn fn_done,
+            gpointer p_done_data) {
    (void)p_host;
+   (void)b_as;
    fn_done(TRUE, p_done_data);
 }
 
@@ -5613,7 +5680,8 @@ static const MenuEntry _MENU_EDIT[] = {
    {"win.straighten", "Straighten"},
    {"win.rotate-ccw", "Rotate left"},
    {"win.rotate-cw", "Rotate right"},
-   {"win.enhance-save", "Save edited copy"},
+   {"win.enhance-save", "Save over original"},
+   {"win.enhance-save-as", "Save As…"},
    {"win.edit-revert", "Revert or restore edits"},
    {"win.edit-undo", "Undo edit"},
    {"win.edit-redo", "Redo edit"},

@@ -352,11 +352,12 @@ key '1' → the image's preview SOURCE, built once per image  [GTask thread]
           [GTask thread] → GdkTexture standing for the export's size
           → viewer (non-destructive); pending > 300 ms: "Rendering…"
         → second press toggles off. In the panel, x reverts and Esc closes it.
-key 's' → decode the file, the chain at full resolution, save [GTask thread]
-        → on success the preview is SAVED: still shown, no longer dirty
-        → writes IMG_0001-enhanced.<ext> beside the source; original untouched
-        → a later export uses a new name on collision
-navigate with dirty preview → prompt: Save (export) / Discard / Cancel
+key 's' → decode and render at full resolution in a worker
+        → stage a private file, check source and edit, replace original
+        → reset the edit history and reload the saved photo
+Save As → choose a fresh path, reserve it and publish without replacement
+        → the original stays on screen with its saved preview
+navigate with dirty preview → prompt for Save / Save As / Discard / Cancel
         (all nav paths incl. grid/thumbnail selection, plus quit via 'q' or
          the WM close button; slideshow auto-advance discards silently)
 GEGL disabled? → 'a' shows "Editing is not available in this build" toast
@@ -407,12 +408,14 @@ the same scoped table as the edit tools.
 The modal `batch-export` dialog keeps eligible paths and a snapshot of
 the resolved preset graphs. JPEG enhancement requires active presets.
 For DNG and RAF export, the user can opt into those presets. Each worker
-gets one image, an identity transform and its own reserved JPEG name.
+gets one image and an identity transform. JPEG Save replaces each source
+after checks. Save As and RAW export use a reserved new JPEG name.
 An empty preset mask writes the developed buffer directly. Completions
 update the progress bar and start the next file on the main thread.
 Stopping lets the current file finish. A failed file increments the
-failure count and the final dialog shows the first error. No batch action
-changes the edit controller’s saved flag.
+failure count and the final dialog shows the first error. Replacing the
+current JPEG reloads its pixels and resets the saved state. Any unapplied
+geometry remains an edit. Saving copies leaves the editor unchanged.
 
 ## Concurrency model
 

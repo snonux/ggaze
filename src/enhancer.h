@@ -171,6 +171,14 @@ GFile *enhancer_export_dest_for(GFile *p_src);
  * a caller that does not must release it itself. Thread-safe. */
 GFile *enhancer_export_reserve_dest(GFile *p_src);
 
+/* Reserve the exact new path chosen in Save As. Never replace a file
+ * under that name, even if it appears while the worker is running. */
+gboolean enhancer_export_reserve_file(GFile *p_out);
+
+/* Whether the name has a native output format. The worker also checks
+ * the file contents before replacing a still image. */
+gboolean enhancer_can_replace(GFile *p_src);
+
 /* Give a reserved destination back (a no-op for a name that is not
  * reserved). Thread-safe. */
 void enhancer_export_release_dest(GFile *p_out);
